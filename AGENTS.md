@@ -42,7 +42,9 @@ first, with the reasoning.
 
 ## Building and testing
 
-Not built yet. Milestone 1 is a throwaway spike; milestone 2 starts the real code. Planned:
+Not built yet. Milestone 1, a throwaway spike, is done: its outcome is
+[docs/decisions/0001-encrypt-with-sops-in-process.md](docs/decisions/0001-encrypt-with-sops-in-process.md).
+Milestone 2 starts the real code. Planned:
 
 - Go, one module, one binary (`cmd/mintmark`), everything else under `internal/`.
 - `go build ./...` and `go test ./...` must pass before any change is proposed.

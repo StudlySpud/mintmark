@@ -851,9 +851,9 @@ log:
 Two kinds of problem, handled differently:
 
 - **Fatal: the process exits.** The operational configuration does not parse or has unknown
-  keys; a supplied signing key file is readable by group or others; or the data directory is
-  not writable. Nothing can be fixed from inside the container, so exiting is the honest
-  signal.
+  keys; a supplied signing key file is readable by group or others; the data directory is
+  not writable; or `/etc/sops/audit.yaml` exists (SOPS's own audit feature, out of scope,
+  section 10). Nothing can be fixed from inside the container, so exiting is the honest signal.
 - **Not ready: the process stays up but mints nothing.** No operator key is trusted yet; the
   policy, or a `.sops.yaml` it relies on, is missing or lacks a valid operator signature; a host
   has no usable recipients; or a `sops_config` host has no matching rule in `.sops.yaml`.
@@ -883,16 +883,28 @@ Two kinds of problem, handled differently:
   construction.
 - **N8 (must). Least privilege in the container:** runs as a non-root user, read-only root
   filesystem, all Linux capabilities dropped, `no-new-privileges`, no Docker socket, a minimal
-  image (distroless or scratch) with no shell.
+  image (distroless or scratch) with no shell. At startup the minter makes itself non-dumpable
+  and sets its core-dump limit to zero, whatever the host's settings, so plaintext held briefly
+  in memory (F8) never reaches a crash dump, and other unprivileged processes cannot attach to
+  it and read its memory. Root on the host still can; that is outside what any process can
+  prevent (section 9).
 - **N9 (must).** Response headers: `Cache-Control: no-store` on every response; no server or
   version banner.
 - **N10 (must). Supply chain:** dependencies pinned and locked; the image built in CI from a
-  tagged release; an SBOM published with each release.
+  tagged release; an SBOM published with each release. **SOPS upgrades** follow a written
+  runbook (section 13): read the upstream release notes, move the Go module and the `sops`
+  command line used in tests to the same new version together, pass the full test suite
+  including the SOPS compatibility tests in N12, and record the upgrade in the changelog. SOPS
+  gives no compatibility promise for the library code the minter uses, so an upgrade is never
+  merged on a passing build alone.
 - **N11 (should).** Release images signed (for example with cosign), so an operator can check an
   image came from the project's own build.
 - **N12 (must). Tests that enforce the promises,** not only the features:
   - a minted file decrypts with a test recipient's key to exactly the requested names, with
     values of the requested type and size;
+  - **SOPS compatibility:** a minted file decrypts with the pinned `sops` command line, with each
+    recipient's key, to the exact plaintext bytes; and its SOPS metadata carries the same fields
+    as a file the same `sops` version encrypts from the same input;
   - with every log level, after every success and failure path, no generated value appears in
     captured logs or responses;
   - each validation rule rejects its counterexamples (fuzzing the request parser);
@@ -978,6 +990,7 @@ services:
     user: "65532:65532"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    ulimits: { core: 0 }                        # no crash dumps (N8)
     ports:
       - "8080:8080"
     volumes:
@@ -997,7 +1010,9 @@ services:
 - **N25 (must).** The README covers: what it is and is not for; the threat model (section 9); a
   quick start; configuration reference; signing the policy; token administration and the
   emergency stop; integrating with a repository (section 8); choosing `rotation`; verifying a
-  receipt by hand; signing-key rotation; installing the binary; installing the skill.
+  receipt by hand; signing-key rotation; installing the binary; installing the skill; and host
+  advice for the minter: no swap, or encrypted swap, since plaintext briefly in memory (F8)
+  could otherwise be written to disk.
 - **N26 (must). The binary installs as an ordinary command,** runnable from any directory:
   - each release publishes prebuilt binaries for Linux, macOS and Windows (amd64 and arm64),
     with SHA-256 checksums and signatures;
@@ -1155,13 +1170,18 @@ flowchart LR
 - **Secrets a person must know** (admin passwords). Would need delivery to a password manager,
   and therefore credentials for one. Not planned.
 - **Formats other than dotenv** (SOPS YAML and JSON). Easy to add later if asked for.
-- **Recipients other than age** (PGP, cloud KMS).
+- **Recipients other than age** (PGP, cloud KMS). A candidate after v1: the SOPS code the minter
+  links already supports them (section 12), so the work would be in the policy, verification and
+  tests, not in encryption.
 - **Scheduled rotation.** Rotation is a new mint request; scheduling it belongs to the requester.
 - **Placing secrets anywhere.** Mintmark returns ciphertext and a receipt. It never writes to a
   vendor, a secret store or a repository, and so holds no credential that could.
 - **Knowing what secrets are for.** No built-in lists of protected names or secret classes. What
   a secret is for is recorded by the requester (`rotation`) and enforced in CI, not known to the
   minter.
+- **Audit integrations** (SOPS's Postgres audit feature, shipping the audit log to an external
+  system). v1 writes its own audit log (section 7.3). Supporting established auditing norms is a
+  candidate for later.
 - **Metrics endpoint.** The audit log covers v1; a Prometheus endpoint may follow.
 - **Limiting which secrets each service can read (future direction).** Any service on a host
   can read any of that host's secrets through compose interpolation. This is true of almost
@@ -1219,18 +1239,36 @@ ciphertext for a Git repository, and holds no credential that can decrypt or wri
 
 ## 12. Open questions
 
-1. **Encrypting with SOPS in-process.** SOPS's Go packages are mostly used to *decrypt*. The
-   likely route for encrypting: `github.com/getsops/sops/v3/stores/dotenv` to load the plain
-   dotenv text into a SOPS tree and emit the encrypted file, with the steps in between (a new
-   data key, age master keys for the recipients, encrypting the tree, computing the MAC)
-   assembled from SOPS's own packages, following what its `encrypt` command does. If that
-   proves fragile across SOPS versions, the fallback is running the `sops` binary from inside
-   the minter, which puts it in the image. Settled by milestone 1.
+None at present.
 
 ### Settled
 
 - **Implementation language: Go.** SOPS and age are Go libraries, so the minter can encrypt
   in-process, and Go builds the single static binary that N23 and a distroless image need.
+- **Encryption: SOPS in-process, as a library.** Milestone 1
+  ([decision record](decisions/0001-encrypt-with-sops-in-process.md)) encrypted a dotenv file in
+  Go to two age recipients with SOPS's own packages, following what `sops encrypt` does, and the
+  `sops` command line decrypted it with each key: byte-identical, LF only, every value
+  encrypted. The same code compiles unchanged against SOPS 3.9 to 3.13. Consequences:
+  - **Size accepted.** SOPS is one Go module with every backend, so the binary links the cloud
+    KMS clients, Vault, PGP, gRPC and Postgres although only age is used: about 340 modules and
+    43 MB. Running the `sops` binary instead is no lighter (52 MB, the same code). Writing our own
+    SOPS-format encryptor was rejected: we would lose upstream security fixes.
+  - **SOPS is pinned and upgraded only by runbook** (N10), with compatibility tests against the
+    pinned `sops` command line (N12). These APIs carry no compatibility promise.
+  - **Metadata states `unencrypted_suffix=_unencrypted`**, as the command line writes it. `sops`
+    assumes it when a file names no such setting, so leaving it out would make the minter and
+    `sops` read the file differently. The name rule (section 5.2) keeps every value encrypted.
+  - **SOPS's audit feature is out of scope** (section 10). Linking SOPS brings an `init()` that
+    reads `/etc/sops/audit.yaml` and connects to the Postgres database it names, recording each
+    encrypted file's name (never values); it exits if the database is unreachable and panics if
+    the file does not parse. That code runs before the minter's own, so the minter cannot
+    prevent the attempt, but it exits if the file exists (section 6.3) and so never runs with an
+    audit backend it does not control. The image contains no such file.
+  - `.sops.yaml` rules are matched with SOPS's own `config.LoadCreationRuleForFile` (F28).
+  - **Plaintext in memory (F8)** can be overwritten only in the minter's own buffers and the
+    data key: SOPS holds values as Go strings, which cannot be. Hence no crash dumps (N8) and
+    the swap advice in the README (N25).
 - **Receipt location: a sidecar `.mint` file per minted file.** One signed manifest per host
   directory would mean fewer files, but two branches minting for the same host at once would
   conflict over it.
@@ -1255,6 +1293,8 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
 - **`AGENTS.md`**: build, test and contribution guidance for agents and people alike, including
   the invariants that must never break (N1, N2). `CLAUDE.md`, if present, only imports it.
 - **`CHANGELOG.md`** or release notes per version.
+- **A SOPS upgrade runbook** (`docs/upgrading-sops.md`), the steps in N10, written by the
+  release milestone and followed for every SOPS version change after it.
 - **The skill** (F56) and **integration examples**: a CI step, a deploy-time verify and decrypt
   script, and a `.gitattributes` and `CODEOWNERS` to copy.
 
@@ -1270,10 +1310,12 @@ Each milestone ends with something that works and can be used on its own, in thi
    trustworthy, it is the smallest, and it fixes the receipt format before anything depends on
    it.
 3. **`mintmark serve` with minting,** tokens through the admin commands, health and audit
-   logs. Mintable with `curl`.
+   logs. Mintable with `curl`. The SOPS compatibility tests (N12) arrive with the first
+   encryption code.
 4. **`mintmark mint`, the client,** and `mintmark trust add`.
 5. **Operator-signed policy, `policy check` and rotation protection.**
-6. **Release:** binaries, signed image, skill, README and integration examples. Ready to share.
+6. **Release:** binaries, signed image, skill, README, integration examples and the SOPS upgrade
+   runbook (N10). Ready to share.
 
 ## 15. Done when (v1)
 
