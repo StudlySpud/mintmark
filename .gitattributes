@@ -1,0 +1,11 @@
+# Text files are stored with LF line endings, whatever the platform.
+* text=auto eol=lf
+
+# Minted files and their receipts are hashed byte for byte, so Git must never convert them.
+# The same rule is what Mintmark asks of every repository that uses it.
+*.env.sops -text
+*.mint -text
+
+# Windows scripts keep CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf

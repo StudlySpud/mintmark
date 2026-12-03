@@ -1,0 +1,28 @@
+# Build output
+/mintmark
+/mintmark.exe
+/dist/
+/bin/
+
+# Go test and coverage output
+*.test
+*.out
+coverage.*
+
+# Plain-text environment files. Encrypted ones (*.env.sops) are fine to commit.
+.env
+*.env
+!*.env.sops
+
+# Private keys: never committed. Tests generate their own at run time.
+keys.txt
+*.agekey
+*.key
+id_ed25519*
+!*.pub
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
