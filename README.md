@@ -11,6 +11,45 @@ end to end without ever seeing a secret value or holding a key that could decryp
 A mint mark is the small stamp on a coin that shows which mint struck it. Mintmark's receipts do
 the same for secrets.
 
+## Why it exists
+
+I run my home services from a Git repository: a compose file per Docker host, a SOPS-encrypted
+`.env` beside it, and a deployment tool that decrypts it on the host. I want to be away from my
+desk, see an app I like, tell an AI agent "add this app to my app server", and have it land end to
+end.
+
+An agent can already write the compose entry, open a pull request and watch CI. It falls over
+at one step: **secrets**. Most apps need a session key, an encryption key or a database password,
+and adding one to an encrypted file means decrypting it, with private keys that live only on
+my computer or my hosts.
+
+The constraints are not negotiable:
+
+1. **The agent never handles a secret value.** Agent transcripts are stored, replayed and
+   summarised; a secret that enters one must be treated as exposed.
+2. **The agent never holds a decryption key**, and nothing it calls holds one on its behalf.
+3. **Nothing is trusted on the agent's word.** The design must hold even if the agent is
+   careless, prompt-injected or hostile.
+4. **Git stays the source of truth.** A host can still be rebuilt from the repository and its
+   private key.
+
+## How it meets them
+
+- **It writes a new file rather than editing one.** Adding a value to an existing SOPS file needs
+  a private key; creating a new file needs only the hosts' public keys. So Mintmark creates one
+  new encrypted file per service, and holds no key that can decrypt anything.
+- **It generates every value itself.** A request names the secrets and their types, never their
+  values, and the response holds only ciphertext. Nothing secret passes through the agent.
+- **It makes ciphertext reviewable.** A reviewer can read a compose change, but not an encrypted
+  file: nothing shows whether the minter made it or someone encrypted a value they chose. Each
+  minted file comes with a signed receipt, and `mintmark verify` checks it in CI and again on the
+  deploy host, against a key pinned there by hand. Human review of the readable parts is then
+  enough.
+- **Recipients come from the operator, never the request.** Who can decrypt is set in an
+  operator-signed policy or the repository's `.sops.yaml`.
+- **The workflow does not change.** The requester commits the files, CI checks them, and the host
+  decrypts with its own key as it always has.
+
 ## Status
 
 **Design stage. Nothing is built yet.** The design is in
