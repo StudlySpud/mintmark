@@ -33,8 +33,12 @@ truth. Section 3 opens with the principle everything serves: make ciphertext rev
    of bounds fail the request (N3).
 5. **Recipients never come from a request.** Only from the operator-signed policy or `.sops.yaml`
    (F5, F28).
+6. **Verification trusts only keys the operator placed.** On deploy hosts, the hand-pinned key;
+   in CI, the trust files from the base branch. Never from the change being checked (F58, F59).
 
-A change that weakens one of these needs the product spec changed first, with the reasoning.
+These mirror principles I and II of the constitution (`.specify/memory/constitution.md`), which
+governs if the two ever differ. A change that weakens one of these needs the product spec changed
+first, with the reasoning.
 
 ## Building and testing
 
