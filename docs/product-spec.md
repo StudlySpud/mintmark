@@ -891,7 +891,10 @@ Two kinds of problem, handled differently:
 - **N9 (must).** Response headers: `Cache-Control: no-store` on every response; no server or
   version banner.
 - **N10 (must). Supply chain:** dependencies pinned and locked; the image built in CI from a
-  tagged release; an SBOM published with each release. **SOPS upgrades** follow a written
+  tagged release; an SBOM published with each release. **Updates** to Go modules, CI actions
+  and the pinned tool versions arrive as Renovate pull requests and pass CI like any change;
+  none merges automatically. Renovate groups the SOPS Go module and the `sops` command line into
+  one pull request, so they always move together. **SOPS upgrades** follow a written
   runbook (section 13): read the upstream release notes, move the Go module and the `sops`
   command line used in tests to the same new version together, pass the full test suite
   including the SOPS compatibility tests in N12, and record the upgrade in the changelog. SOPS
@@ -1297,25 +1300,56 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
   release milestone and followed for every SOPS version change after it.
 - **The skill** (F56) and **integration examples**: a CI step, a deploy-time verify and decrypt
   script, and a `.gitattributes` and `CODEOWNERS` to copy.
+- **The local test kit** (`examples/local/`, section 14): runs the whole system on one computer
+  with throwaway keys, for development and for anyone trying Mintmark before deploying it.
 
 ## 14. Milestones
 
-Each milestone ends with something that works and can be used on its own, in this order.
+Each milestone ends with something that works and can be used on its own, in this order. Each is
+one feature spec (`specs/`).
 
-1. **Spike.** Encrypt a dotenv file with SOPS from Go, to age recipients, and confirm the output
-   decrypts with the `sops` command line and has LF line endings (open question 1). A throwaway
-   program, not product code.
-2. **Receipt format and `mintmark verify`.** Works offline against hand-made test files. Useful
-   in CI before any server exists. Built first because it is the half that makes the system
-   trustworthy, it is the smallest, and it fixes the receipt format before anything depends on
-   it.
-3. **`mintmark serve` with minting,** tokens through the admin commands, health and audit
-   logs. Mintable with `curl`. The SOPS compatibility tests (N12) arrive with the first
-   encryption code.
-4. **`mintmark mint`, the client,** and `mintmark trust add`.
-5. **Operator-signed policy, `policy check` and rotation protection.**
-6. **Release:** binaries, signed image, skill, README, integration examples and the SOPS upgrade
-   runbook (N10). Ready to share.
+**Everything is testable on one workstation.** Mintmark is not used in production, even by its
+author, until v1 is done. Every milestone can be exercised end to end on a single computer, with
+throwaway keys and the example hosts (`app-host-01`, `app-host-02`, `lab-host`), and no real
+infrastructure. A **local test kit** (a script and a compose file under `examples/local/`)
+generates throwaway age keys, an operator SSH key and a signing key, signs an example policy,
+and starts the minter. It arrives with milestone 3 and grows with each milestone after.
+
+**No shortcuts for development.** There is never an unsigned-policy mode, an unauthenticated
+mode, or any other switch that weakens a check "for testing". The local test kit makes the real
+path cheap to run instead. This is why policy signing comes before minting, and tokens arrive
+with minting rather than after it.
+
+1. **Spike (done).** Encrypt a dotenv file with SOPS from Go, to age recipients, and confirm the
+   output decrypts with the `sops` command line and has LF line endings. A throwaway program,
+   not product code. Outcome:
+   [decision record 0001](decisions/0001-encrypt-with-sops-in-process.md).
+2. **Receipt format, `mintmark verify` and the project's CI.** The receipt format (4.2,
+   including `rotation`, F45) and the verifier (4.3), with CI mode (`--base`, F59) and
+   rotation protection (F46 to F48). Works offline against hand-made test files, and is useful in
+   an integrating repository's CI before any server exists. Built first because it is the half
+   that makes the system trustworthy, it is small, and it fixes the receipt format before
+   anything depends on it. Also the first real code, so it brings the repository's own CI: every
+   push and pull request runs the build, `go vet`, the tests and `govulncheck`, with the pinned
+   `sops` command line installed; workflow actions are pinned by commit; and Renovate raises
+   dependency updates (N10).
+3. **Operator-signed policy.** The policy format (4.8), signing and checking it
+   (`mintmark policy check`), signed `.sops.yaml` (F42, F43), and the operator-key commands. No
+   server yet: the commands work on a data directory. Brings the local test kit.
+4. **`mintmark serve`: minting with tokens.** Configuration and startup checks (6.1 to 6.3), the
+   signing key (4.6), host recipients from the signed policy (4.5), API tokens and their admin
+   commands (4.4), and `POST /v1/mint` (4.1, section 5), with the process-level protections in
+   N8. The SOPS compatibility tests (N12) arrive with this first encryption code. Outcome: an
+   authorised `curl` against the local test kit mints a file that `mintmark verify` accepts. The
+   largest milestone; if its task list runs long, tokens can become their own feature spec, as
+   long as they still land before minting is usable.
+5. **Hardening and operations.** Rate limits, timeouts and concurrency caps (N5, N6), response
+   headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
+   (F30) and API discovery (4.7).
+6. **`mintmark mint`, the client,** and `mintmark trust add` (4.10).
+7. **Release:** binaries, signed image, SBOM, skill, README, integration examples and the SOPS
+   upgrade runbook (N10, N11, section 13). Ready to share. Mostly release engineering and
+   writing; its feature spec may be little more than a checklist.
 
 ## 15. Done when (v1)
 

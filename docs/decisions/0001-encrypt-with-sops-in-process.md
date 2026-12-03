@@ -78,7 +78,7 @@ The minter encrypts in-process with SOPS's packages, at a pinned version.
 
 The encryption path, as the spike ran it. It follows what `sops encrypt` does
 (`cmd/sops/encrypt.go` and `common.EncryptTree` in SOPS 3.13.3), without importing the command
-line's own code. It is a starting point for milestone 3, not production code: it does not wipe
+line's own code. It is a starting point for the minting milestone, not production code: it does not wipe
 buffers, check recipient types or load `.sops.yaml`.
 
 ```go
