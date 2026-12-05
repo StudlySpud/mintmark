@@ -9,3 +9,4 @@ All notable changes to Mintmark are recorded here. The format follows
 ### Added
 
 - Product spec (`docs/product-spec.md`), project documentation and Spec Kit setup. No code yet.
+- Logo, wordmark and icon (`docs/assets/`), shown at the top of the README.
