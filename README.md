@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mintmark-lockup-dark.svg">
-    <img alt="Mintmark" src="docs/assets/mintmark-lockup.svg" height="72">
+    <img alt="Mintmark" src="docs/assets/mintmark-lockup.svg" height="160">
   </picture>
 </h1>
 
