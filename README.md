@@ -47,6 +47,10 @@ The constraints are not negotiable:
   enough.
 - **Recipients come from the operator, never the request.** Who can decrypt is set in an
   operator-signed policy or the repository's `.sops.yaml`.
+- **Post-quantum by default.** Hosts' keys are age's hybrid post-quantum keys, and a classic key
+  is refused unless the operator signs a policy allowing it. Changing who can decrypt a file is
+  an ordinary `sops updatekeys`: receipts bind a file's values, not its recipients, so they keep
+  verifying.
 - **The workflow does not change.** The requester commits the files, CI checks them, and the host
   decrypts with its own key as it always has.
 
