@@ -1,10 +1,24 @@
 # Mintmark: product spec
 
-**Status:** Draft v0.2, 2026-12-03. Nothing is built yet.
+**Status:** Draft v0.4, 2026-12-06. Nothing is built yet. v0.3: post-quantum recipients by
+default, receipts that survive a re-key, and hardware-backed operator keys. v0.4: one file per
+secret, so rotation is decided per secret and a service can gain a secret later; receipts no
+longer bind the host, and a policy rule keeps hosts' recipients apart instead; moves are a
+re-key and a `git mv`; operator seals for every hand-written SOPS file, of any format;
+`mintmark render`, the deploy step as one command for any compose layout, with a host ledger
+that enforces rotation protection on the host; operator-signed approvals for a deliberate
+forbidden change; a secrets index for deploy tools that track named files; and operator
+commands (`edit`, `rekey`, `move`) with a runbook for each task.
 
 This is the product-level source of truth: what Mintmark is, why, and what v1 must do. Feature
 specs under `specs/` (made with Spec Kit, one per milestone in section 14) implement parts of it
-and refer to its sections rather than restating them.
+and refer to its sections rather than restating them. It stays the source of truth until v1 is
+released. From then on, the as-built documentation (the README, the operator guide and the
+reference) describes Mintmark, and this document is kept unchanged as the record of its design.
+
+New to it? Read section 1 for the problem, section 3 for the solution and **3.4 for every file
+and key and what each is for**, then section 8 for what using it looks like. Section 16 indexes
+every requirement by number.
 
 > *Mints secrets your agents can deliver but never read, each with a signed mark of origin.*
 
@@ -70,7 +84,7 @@ flowchart LR
     subgraph repo["Git repository (source of truth)"]
         compose["hosts/HOST/docker-compose.yml"]
         envsops["hosts/HOST/.env.sops<br/>(human-entered secrets)"]
-        minted["hosts/HOST/secrets/SERVICE.env.sops<br/>(minted secrets)"]
+        minted["hosts/HOST/secrets/SERVICE/NAME.env.sops<br/>(minted secrets, one per file)"]
         sopscfg[".sops.yaml<br/>(age public keys per host)"]
         signers["allowed_signers<br/>(minter's public signing key)"]
     end
@@ -84,14 +98,17 @@ flowchart LR
     deployer -->|"decrypts with host key,<br/>writes .env, compose up"| host
 ```
 
-- **A Git repository** holding one directory per Docker host, each with a compose file.
+- **A Git repository** holding a directory per Docker host, with one or more compose projects
+  each (one per host, a few, or one per app: section 8).
 - **SOPS with [age](https://age-encryption.org/) keys** for secrets. A `.sops.yaml` file maps each
   host's files to the age **public** keys that may decrypt them: typically the host's own key, the
-  operator's workstation key and an offline recovery key.
+  operator's workstation key and an offline recovery key. The keys are expected to be age's
+  hybrid **post-quantum** keys (`age1pq1…`), the default since age 1.4.0; classic X25519 keys are
+  refused unless the operator allows them (F66).
 - **A deployment tool** that pulls the repository and, on each host, decrypts that host's
   secrets with the host's **private** key into a `.env` file that Docker Compose reads. Komodo
-  with a pre-deploy decrypt script is the reference setup; anything that can run a decrypt step
-  before `docker compose up` works.
+  running `mintmark render` as its pre-deploy command is the reference setup (F71); anything that
+  can run a command before `docker compose up` works.
 - **CI** that runs checks on every push and pull request, and that the deployment path depends
   on (a change does not deploy until CI passes).
 - **An agent** (or any requester) that can write to a branch of the repository and make HTTPS
@@ -108,10 +125,12 @@ recipient's public key. So:
   secret for that host.
 - **Creating a new file** requires only the recipients' **public** keys.
 
-Mintmark therefore creates **one new SOPS file per service** and never opens an existing one.
-This one choice is what lets it hold no decryption key at all. The cost falls on the
-integrating environment: its deploy step must decrypt several files per host instead of one
-(section 8).
+Mintmark therefore creates **one new SOPS file per secret** and never opens an existing one.
+This one choice is what lets it hold no decryption key at all. One file per secret, rather than
+per service, also means each secret has its own receipt and its own rotation rule, and a service
+can gain or lose a secret later without touching the others. The cost falls on the integrating
+environment: its deploy step must decrypt many files per host instead of one, which
+`mintmark render` does for it (F71).
 
 ---
 
@@ -129,20 +148,23 @@ made it, or a requester encrypted a value it chose and therefore knows. That is 
 Mintmark closes. **Its receipts and its verifier turn the one unreadable part of a change into a
 machine check, so that human review of the readable parts is enough.**
 
+The same holds for secret files a person writes by hand: the operator **seals** them (F72), so
+a requester cannot slip in a hand-written-looking file with values it chose.
+
 Everything else in this spec serves that, or makes honest mistakes hard. The operator-signed
-policy (section 4.8) and host-pinned verification (F58) go one step further, and still hold
-when review has been bypassed for the files they protect.
+policy (section 4.8), host-pinned verification (F58) and the host ledger (F73) go one step
+further, and still hold when review has been bypassed for the files they protect.
 
 ### 3.1 In one paragraph
 
 The requester asks the minter for named secrets of given types, for a named service on a named
 host. The minter checks the request strictly, generates each value with a cryptographically
-secure random generator, writes them into a dotenv file, encrypts it with SOPS to **that host's
-recipients from the minter's own configuration**, signs a receipt binding the encrypted file to
-its exact repository path, and returns the encrypted file and the receipt. It keeps no copy of any
-value. The requester commits both files. CI checks them early, for fast feedback. The deploy
-host checks them again **against the minter's public key pinned on that host**, and only then
-decrypts, as it always has. The host's check is the one that cannot be bypassed from Git.
+secure random generator, writes each into its own dotenv file, encrypts it with SOPS to **that
+host's recipients from the minter's own configuration**, signs a receipt binding the file's
+encrypted content to the minter, and returns each encrypted file with its receipt. It keeps no
+copy of any value. The requester commits the files. CI checks them early, for fast feedback. The
+deploy host checks them again **against the minter's public key pinned on that host**, and only
+then decrypts, as it always has. The host's check is the one that cannot be bypassed from Git.
 
 ### 3.2 End-to-end flow
 
@@ -159,17 +181,17 @@ sequenceDiagram
     Op->>Ag: "Add this app to my app server"
     Ag->>Git: Branch: compose entry, config, monitoring check
     Ag->>Mi: mintmark mint (calls POST /v1/mint: host, service, names, types, sizes)
-    Note over Mi: Validate request<br/>Generate values (CSPRNG)<br/>Encrypt to host's recipients<br/>Sign receipt over path + file hash<br/>Forget values
-    Mi-->>Ag: Encrypted file + signed receipt (no plaintext)
-    Note over Ag: mintmark mint checks both<br/>and writes them into the checkout
-    Ag->>Git: Commit secrets/SERVICE.env.sops and its .mint receipt
+    Note over Mi: Validate request<br/>Generate values (CSPRNG)<br/>Encrypt each to host's recipients<br/>Sign a receipt per file over its content hash<br/>Forget values
+    Mi-->>Ag: Encrypted files + signed receipts (no plaintext)
+    Note over Ag: mintmark mint checks them<br/>and writes them into the checkout
+    Ag->>Git: Commit secrets/SERVICE/NAME.env.sops and .mint receipts
     Git->>CI: Push triggers checks
-    CI->>CI: mintmark verify: signature, path binding,<br/>recipients, every value encrypted
+    CI->>CI: mintmark verify: signatures,<br/>recipients, every value encrypted, rotation
     CI-->>Ag: Checks pass
     Ag->>Op: Pull request ready
     Op->>Git: Review and merge (or an auto-merge policy)
     Git->>Dp: Deploy
-    Dp->>Dp: mintmark verify against the host's pinned key,<br/>then decrypt with the host's own key, compose up
+    Dp->>Dp: mintmark render: verify against the host's pinned keys,<br/>check the ledger, decrypt with the host's own key,<br/>write .env, then compose up
 ```
 
 Whether a person merges, or an auto-merge policy does once CI passes, is the integrating
@@ -195,7 +217,7 @@ flowchart TB
     end
 
     subgraph operatorbox["Operator: trusted to decide"]
-        operator["Operator's own key, on their workstation<br/>signs: the policy (which hosts exist)<br/>and .sops.yaml (who can decrypt)"]
+        operator["Operator's own key, on their workstation<br/>signs: the policy (which hosts exist),<br/>.sops.yaml (who can decrypt)<br/>and seals on hand-written secret files"]
     end
 
     subgraph verify["Early feedback: catches mistakes, not a hostile author"]
@@ -204,7 +226,7 @@ flowchart TB
     end
 
     subgraph hosts["Deployment hosts: trusted to verify and decrypt"]
-        host["Each host<br/>holds: its own age PRIVATE key,<br/>the minter's PUBLIC key, pinned by hand<br/>verifies every receipt before decrypting"]
+        host["Each host<br/>holds: its own age PRIVATE key,<br/>the minter's and operator's PUBLIC keys, pinned by hand,<br/>a ledger of what it has deployed<br/>verifies every receipt and seal before decrypting"]
     end
 
     agent -->|"request (names, types)"| minter
@@ -214,6 +236,56 @@ flowchart TB
     review -.guards.-> ci
     operator -.signed policy.-> minter
 ```
+
+### 3.4 Files and roles
+
+Every file Mintmark makes, reads or relies on, where it lives, who writes it, who vouches for
+it, and why it exists. The requirements in section 4 define each in detail.
+
+**In the repository:**
+
+| File | Written by | Signed by | Read by | What it is for |
+|---|---|---|---|---|
+| Minted secret file, `hosts/HOST/secrets/SERVICE/NAME.env.sops` | the minter, committed by the requester | none (its receipt vouches for it) | `render` (decrypts through `sops`), `verify` | One secret's value, encrypted to the host's recipients (F4, F5) |
+| Receipt, `<file>.mint` | the minter | a minter signing key | `verify`, `render` | "The minter generated this value, for this name and host, with this rotation rule" (F11 to F13, F65) |
+| Hand-written secret file: `.env.sops`, or any other SOPS file | the operator, with `mintmark edit` or `sops` | none (its seal vouches for it) | `render`, `verify`, the deploy step | Values a person must type, such as vendor tokens (section 4.13) |
+| Seal, `<file>.seal` | the operator | an operator key | `verify`, `render` | "The operator approved this ciphertext" (F72) |
+| Approval, `<file>.accept` | the operator | an operator key | `verify`, `render` | "The operator approves this one change to a `rotation: forbidden` secret, or this rollback" (F83) |
+| Secrets index, `hosts/HOST/secrets/mintmark.index` | Mintmark's commands | none (derived, checked by `verify`) | the deploy tool | One file that changes whenever a secret changes, for deploy tools that track named files (F81) |
+| `.sops.yaml` and `.sops.yaml.sig` | the operator | an operator key | `sops`, the minter, `verify`, `render` | Who can decrypt each path (F28, F42) |
+| `allowed_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The minter's public signing keys, for CI (F33, F59) |
+| Operator signers file | the operator | none (a trust file) | CI's `verify`, from the base branch | The operator's public keys, for CI (F43, F59) |
+| `.gitignore`, `.gitattributes`, `CODEOWNERS` | the integrator | none | Git, the Git host | Keep `.env` out of Git, line endings untouched, trust files reviewed (section 8) |
+
+**On the minter's host:**
+
+| File | Written by | Signed by | What it is for |
+|---|---|---|---|
+| `policy.yaml` and `policy.yaml.sig` | the operator | an operator key | Which hosts exist, where their recipients come from, the path template and the rules (F38, F39) |
+| `mintmark.yaml` | the operator | none | Operational settings: listen address, proxies, limits, logging (F38) |
+| `/data` | the minter | none | Token store, trusted operator public keys, the signing **private** key, audit log (N24) |
+
+**On each deploy host:**
+
+| File | Written by | What it is for |
+|---|---|---|
+| `/etc/mintmark/allowed_signers` | the operator, by hand | The minter's public signing keys, pinned: whose receipts the host accepts (F58) |
+| `/etc/mintmark/operator_signers` | the operator, by hand | The operator's public keys, pinned: whose seals, approvals and `.sops.yaml` the host accepts (F58) |
+| `/var/lib/mintmark/ledger.json` | `render` | What the host last deployed, without values: rotation protection at the boundary (F73) |
+| The host's age **private** key | the operator, at setup | Decrypts the host's secret files. Read only by `sops` |
+| `.env` | `render` | The decrypted secrets for Docker Compose, mode 0600, never committed (F71, section 8) |
+
+**The private keys, and who uses them.** No Mintmark code reads any of them: decryption goes
+through `sops` and signing through `ssh-keygen` (section 4.15).
+
+| Key | Where it lives | Used for | Used by |
+|---|---|---|---|
+| Minter signing key (SSH) | the minter's `/data` | Signing receipts | the minter only |
+| Operator key (SSH, ideally a security key) | the operator's workstation or security key | Signing the policy, `.sops.yaml`, seals and approvals | `ssh-keygen`, run by `mintmark sign`, `seal`, `edit`, `rekey`, `accept` |
+| Operator age key, and an offline master key | the operator's workstation; the master key offline | Opening any secret file to re-key, move or edit it | `sops`, run by `mintmark edit`, `rekey`, `move` |
+| Host age key | each deploy host | Decrypting that host's secret files | `sops`, run by `mintmark render` |
+
+The requester holds none of these: only an API token, which can mint files it cannot decrypt.
 
 ---
 
@@ -243,16 +315,27 @@ v1 unless it proves costly; **May** is optional.
   Characters that need quoting in a dotenv file (`$`, quotes, spaces, `#`) are never produced, so
   no value can be mangled by variable interpolation in Docker Compose.
 
-- **F4 (must).** Render the plaintext dotenv file in memory, in a fixed format: one `NAME=value`
-  line per secret, in request order, and nothing else. No comment lines: comments, the service
-  name, the time and the request ID all go in the receipt (F13), which is plain text and signed.
-  The encrypted file then holds only secrets, and nothing depends on how SOPS treats comments.
+- **F4 (must). One file per secret.** For each secret in the request, render a plaintext
+  dotenv file in memory, in a fixed format: one `NAME=value` line, and nothing else. No comment
+  lines: the comment, the service name, the time and the request ID go in the receipt (F13),
+  which is plain text and signed. The encrypted file then holds only its secret, and nothing
+  depends on how SOPS treats comments. A request for several secrets returns several files, each
+  with its own receipt, and the client writes all of them or none (F51).
+
+  Why one per secret: a minted file can never be added to or partly changed, because that needs
+  its data key (section 2). With one file per service, an app that later needs a new secret
+  would have to replace the whole file, giving every existing secret a new value, and a service
+  mixing a key that must never change with one that may would be stuck: rotating the second
+  would destroy the first. With one file per secret, adding, rotating or removing a secret
+  touches that secret alone.
 - **F5 (must).** Encrypt the file with SOPS, dotenv format, to the **recipients configured for
   that host** (section 6.2). The request never names recipients. **Every value is encrypted**,
   whatever partial-encryption settings (`unencrypted_suffix`, `encrypted_regex` and similar) a
   `.sops.yaml` rule may carry.
-- **F6 (must).** Compute the file's **repository path** from the configured path template (for
-  example `hosts/{host}/secrets/{service}.env.sops`) and return it with the file.
+- **F6 (must).** Compute each file's **repository path** from the configured path template,
+  which must contain `{host}`, `{service}` and `{name}` (for example
+  `hosts/{host}/secrets/{service}/{name}.env.sops`), and return it with the file. The path is
+  where the file is meant to go; it is not signed into the receipt as a binding (F12).
 - **F7 (must).** Produce a signed **receipt** (section 4.2) and return it with the file.
 - **F8 (must).** Persist **no** plaintext value: not on disk, not in logs, not in error messages,
   not in crash output. Plaintext exists only in memory for the duration of the request, and is
@@ -262,7 +345,8 @@ v1 unless it proves costly; **May** is optional.
 - **F10 (should).** Mint a fresh value on every request. There is no idempotency or caching: a
   retry produces new values, and the requester commits the last response it received. Replacing
   a minted file this way is also how a minted secret is **rotated**, unless it was minted with
-  rotation forbidden (section 4.9).
+  rotation forbidden (section 4.9). Because each secret is its own file, a rotation names the
+  secrets to rotate and leaves the service's others untouched.
 
 ### 4.2 The signed receipt
 
@@ -277,33 +361,72 @@ receipt closes this gap.
 
   ```text
   mintmark/v1
-  path: hosts/app-host-02/secrets/myapp.env.sops
-  sha256: 9f2c...e41a
-  host: app-host-02
+  content_sha256: 9f2c...e41a
+  name: MYAPP_JWT_SECRET
   service: myapp
-  names: MYAPP_JWT_SECRET,MYAPP_DB_PASSWORD
+  minted_for: app-host-02
   rotation: allowed
   requester: agent-cloud
   request_id: 0b7d6c1e-...-3f2a
   minted_at: 2026-12-03T04:05:06Z
-  comment.MYAPP_JWT_SECRET: Signs login sessions. Changing it logs everyone out.
+  comment: Signs login sessions. Changing it logs everyone out.
 
   -----BEGIN SSH SIGNATURE-----
   ...
   -----END SSH SIGNATURE-----
   ```
 
-- **F12 (must).** The manifest binds the signature to the **repository path** as well as the
-  file's hash. A validly signed file copied to another service's path, or another host's,
-  fails verification. This is an integrity and audit property, not a strong security one: it
-  catches a misplaced file and keeps every receipt truthful about where its file lives. A file
-  copied to another host would fail to decrypt there anyway, because the recipients differ. It
-  does not stop a requester from reaching an existing secret by other means (section 9).
-- **F13 (must).** The receipt contains names, never values. It also carries each secret's
-  optional comment, as `comment.NAME: text`, so reviewers can read what each secret is for and
-  the signature covers it. Because comments are free text in a signed line-based file, the
-  request rules matter here: no newline or control character can reach the receipt, so a
-  comment can never forge an extra receipt line (section 5.2).
+- **F12 (must). The receipt binds the content and the name, not the location.** What the
+  signature vouches for is: *the minter generated the value in this file, for this variable
+  name, with this rotation rule.* `minted_for` records which host the secret was minted for, for
+  the people reading it, and is signed so it cannot be falsified, but `mintmark verify` does not
+  require the file to still be on that host. The receipt holds **no path at all**: where a file
+  sits in the repository is the repository's business, so a file can be renamed, reorganised or
+  moved without touching its receipt. With `--base`, a minted file that has moved is reported,
+  never refused ("moved from hosts/app-host-01/…; minted for app-host-01"), so a moved file
+  explains itself in CI output and in review, and Git history shows when and by whom it moved.
+
+  This is safe because **keeping a file on its host is the encryption's job, not the
+  receipt's.** A file copied to another host decrypts there only if that host's key is among
+  its recipients, and adding a recipient needs a private key (section 4.9). Verification also
+  requires the recipients to equal exactly what `.sops.yaml` assigns to the file's actual path
+  (F14, check 4), so an unchanged copy passes at another host's path only if the two hosts have
+  identical recipients, which the policy refuses (F74). Binding the path in v0.3 added nothing
+  beyond this, and cost an operator-signed move note for every move.
+- **F13 (must).** The receipt contains the name, never the value. It also carries the secret's
+  optional comment, as `comment: text`, so reviewers can read what the secret is for and the
+  signature covers it. Because comments are free text in a signed line-based file, the request
+  rules matter here: no newline or control character can reach the receipt, so a comment can
+  never forge an extra receipt line (section 5.2).
+
+- **F65 (must). The receipt binds the content, not the recipients.** `content_sha256` is the
+  SHA-256 of **every line of the file except its recipient lines**, in file order. The recipient
+  lines are exactly the pairs `sops_age__list_N__map_recipient` and `sops_age__list_N__map_enc`,
+  one pair per recipient, each holding the file's data key encrypted to that recipient. Who can
+  decrypt a file is checked separately, against `.sops.yaml` or the policy (F14, check 4), so
+  the receipt does not need to fix it. This is what lets a file be **re-keyed** (section 4.9)
+  without its receipt breaking: `sops updatekeys` rewrites only the recipient lines.
+
+  The hash is defined by what it **leaves out**, never by what it selects: anything that is
+  not a recipient line is covered, including the values, the MAC, its time, and every other
+  `sops_` setting (such as `sops_unencrypted_suffix`, which decides which values `sops` treats as
+  encrypted). A verifier that selected lines could be fooled by a line it did not know about.
+  For the same reason, the verifier **parses strictly** before hashing: a file with a duplicate
+  key, a `sops_` key it does not recognise for the pinned SOPS version, a recipient pair with
+  either half missing, or numbering that is not `0, 1, 2…` fails (F14, check 5). The canonical
+  line handling is fixed by the milestone 2 feature spec, with a test that re-keying with the
+  pinned `sops` leaves `content_sha256` unchanged and that changing any value, the MAC, its time
+  or any other `sops_` line changes it.
+
+  Leaving the recipient lines out does not let anyone change what a file decrypts to. Every
+  value is encrypted with one data key and the MAC is checked with it, so a recipient line that
+  carries a different data key yields a file that fails to decrypt for that recipient, and adding
+  a recipient that receives the real data key needs that data key, which only a holder of a
+  private key has. What it does allow is **breaking** a recipient line without changing the hash:
+  the file still verifies, then fails to decrypt on the host. That is a denial of service, never a
+  disclosure, and two checks narrow it: with `--base`, recipient lines may change only when the
+  set of recipients changes (F67), and the host refuses to deploy, keeping the old `.env`, when
+  any file fails to decrypt (F71).
 
 Signing uses a key **pair**. The **private** signing key stays on the minter and creates
 signatures. The **public** key goes into the repository's `allowed_signers` file, where CI uses
@@ -316,9 +439,11 @@ The minter is only half the protection; the other half is verification. The same
 verifier, so integrators do not have to reimplement it. It runs in two places, for two different
 reasons:
 
-- **On each deploy host, before decrypting: the security boundary.** It checks receipts against
-  the minter's public key **pinned on that host by hand** (F58). Nothing in the repository can
-  change that key, so a forged file can be merged but not deployed.
+- **On each deploy host, before decrypting: the security boundary.** `mintmark render` (F71)
+  runs it on the host's files before it decrypts anything, checking receipts against the
+  minter's public key and seals against the operator's, both **pinned on that host by hand**
+  (F58). Nothing in the repository can change those keys, so a forged file can be merged but not
+  deployed.
 - **In CI: early feedback.** It catches mistakes in minutes instead of at deploy time. It cannot
   stop a hostile change on its own, because CI is defined by files in the repository, and a
   change can edit those too, including the workflow that runs the check.
@@ -327,33 +452,72 @@ Every chain of checks has to end at something the attacker cannot write. A reque
 any file in its own branch. It cannot write the deploy hosts, the minter's data directory or the
 Git host's settings, so those are where the roots of trust sit.
 
-- **F14 (must).** `mintmark verify` checks each minted file in a repository and fails with a clear
-  message on the first problem:
-  1. A `.mint` receipt exists next to every file under the minted-secrets path, and every receipt
-     has its file.
-  2. The signature is valid, for namespace `mintmark/v1`, by a key in the given
-     `allowed_signers` file: on a host, the pinned file (`--allowed-signers
-     /etc/mintmark/allowed_signers`); in CI, the copy read from the base branch (F59).
-  3. The receipt's `path` equals the file's actual path, and its `sha256` equals the file's hash.
+- **F14 (must).** `mintmark verify` checks every **secret file** under the paths it is given
+  (default: the whole repository), and fails with a clear message on the first problem. A
+  secret file is **any SOPS-encrypted file**, recognised by its SOPS metadata whatever its name
+  or format: a minted file, a hand-written `.env.sops`, or an encrypted YAML or JSON
+  configuration file. Most checks below concern the **dotenv** secret files (`.env.sops` and
+  `*.env.sops`), the ones `render` decrypts; checks 1, 2, 3, 4 and 10 apply to every secret file.
+
+  The verifier needs no path template and no layout flag. It tells hosts apart by their
+  **recipients**: every host has a recipient set of its own (F74), so files with the same
+  recipients belong to the same host.
+  1. Every secret file has **exactly one** of a `.mint` receipt (minted, F11) or a `.seal`
+     (approved by the operator, F72), and every receipt and seal has its file. A secret file
+     with neither fails: this is the check that stops a file a requester encrypted itself,
+     whatever its name, format or location.
+  2. A receipt's signature is valid, for namespace `mintmark/v1`, by a key in the given
+     `allowed_signers` file: on a host, the pinned file (`/etc/mintmark/allowed_signers`); in
+     CI, the copy read from the base branch (F59). A seal's signature is valid, for namespace
+     `mintmark-seal/v1`, by an operator key: on a host, the pinned file
+     (`/etc/mintmark/operator_signers`); in CI, the operator signers file read from the base
+     branch.
+  3. The receipt's or seal's `content_sha256` equals the file's content hash (F65, or the whole
+     file for a sealed file that is not dotenv, F72). With `--base`, a minted file that has moved
+     since the base ref is reported, with its `minted_for`, not refused (F12).
   4. The SOPS metadata's age recipients equal **exactly** the recipients that the repository's
-     `.sops.yaml` assigns to that path: no extra, none missing.
-  5. Every value in the file is encrypted (`ENC[...]`).
-  6. The variable names in the file equal the receipt's `names`.
-  7. With `--base <ref>`: no file whose receipt at that ref says `rotation: forbidden` has been
-     changed or replaced (section 4.9).
+     `.sops.yaml` assigns to the file's actual path: no extra, none missing. Every one is a
+     post-quantum recipient, unless `--allow-classic-recipients` is given (F66).
+  5. A dotenv secret file parses strictly as F65 describes, and every value in it is encrypted
+     (`ENC[...]`).
+  6. A minted file holds exactly one variable, named as its receipt's `name`. A sealed dotenv
+     file's variable names equal its seal's `names`.
+  7. With `--base <ref>`: rotation protection (section 4.9). No minted secret whose receipt at
+     that ref says `rotation: forbidden` has been given different content, unless an operator
+     approval allows exactly that change (F83). A minted secret is identified by its receipt's
+     signed **`minted_for` and `name`**, not by its file path, so renaming or moving the file
+     does not escape the check, and a fresh mint of the same name for the same host collides
+     with it. A **re-key**, where only the recipient lines changed, is not a change of content,
+     and recipient lines may change only when the set of recipients changes (F67).
   8. With `--operator-signers <file>`: `.sops.yaml` carries a valid operator signature (section
      4.8).
-  9. No variable name appears in more than one of a host's secret files: the hand-written
-     `.env.sops` and every minted file. Variable names in SOPS dotenv files are stored
-     unencrypted, so this needs no key, and it catches a collision before merge instead of at
-     deploy time.
-  10. The minted file and its receipt use LF line endings. A carriage return fails with a hint
-     naming the cause and the `.gitattributes` fix (F60), not a bare hash mismatch.
+  9. No variable name appears in more than one dotenv secret file of the same host. Variable
+     names in SOPS dotenv files are stored unencrypted, so this needs no key, and it catches a
+     collision before merge instead of at deploy time.
+  10. Secret files, receipts, seals and approvals use LF line endings. A carriage return fails
+     with a hint naming the cause and the `.gitattributes` fix (F60), not a bare hash mismatch.
+  11. Every secrets index (F81) lists exactly the secret files under its directory, with their
+     current content hashes.
+
+  When check 4 fails on a newly minted file whose recipients match the base ref's **previous**
+  `.sops.yaml` rather than the current one, the message says so: *"this file was encrypted to
+  the recipients before the last re-key: the minter has not loaded the new `.sops.yaml`"*
+  (F82), rather than a bare mismatch.
+
+  Alongside its verdict, `verify` prints a **summary of the change** when given `--base`:
+  secrets added, rotated, re-keyed, moved (with where each was minted for) and deleted, with
+  every deleted `rotation: forbidden` secret listed first. A reviewer reads that summary instead
+  of a diff of ciphertext. `--json` gives the same for tools.
 - **F15 (must).** The verifier needs no network access and no private key. It reads only the
   repository.
-- **F16 (should).** The receipt format is simple enough to verify by hand with `ssh-keygen -Y
-  verify` and `sha256sum`, and the README shows how, so nobody depends on the minter's own code to
-  check the minter.
+- **F16 (should).** Receipts and seals are simple enough to verify by hand, and the README shows
+  how, so nobody depends on Mintmark's own code to check Mintmark: `ssh-keygen -Y verify` for
+  the signature, and for the content hash
+
+  ```bash
+  grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' FILE | sha256sum
+  ```
+
 - **F17 (may).** `mintmark verify --max-age <duration>` rejects receipts on **newly added** files
   minted longer ago than the given age, to narrow replay of an old minted file, such as one dug
   out of Git history after its value may have leaked. **Off by default:** it runs only when
@@ -370,24 +534,38 @@ Git host's settings, so those are where the roots of trust sit.
   - **It applies only to files added by the change being checked,** so it needs `--base` and runs
     in CI only. A deploy host never applies it: redeploying or rebuilding a host from the
     repository must not fail because its secrets are old.
+  - **A moved or renamed file is not newly added:** its content hash matches a file in the base
+    ref, so it is recognised as a move (check 7) and keeps its original age.
   - **It reports the file's age and which of these applies,** so a refusal is understood, not
     worked around.
+
+  On a deploy host, the ledger (F73) covers the replay this check is after, more precisely: a
+  host refuses any secret older than the one it last deployed under the same name.
 - **F59 (must).** With `--base <ref>`, the verifier reads its **trust files** (`allowed_signers`,
   the operator signers file and `.sops.yaml`) **from the base ref, never from the change being
   checked**, so a change cannot vouch for itself. A change that modifies any trust file fails
   with *"trust file changed: needs operator review"*, naming the file. The integrating
-  repository's CI must pass `--base` (section 8).
-- **F60 (must). Line endings.** The receipt hashes the file's exact bytes, but Git on Windows
-  can convert line endings when it checks files out (`core.autocrlf`), which would change the
-  hash of a perfectly good file. So:
+  repository's CI must pass `--base` (section 8). Hand-written secret files are not trust files,
+  but a change to one passes only with a valid seal by an operator key from the base ref (check
+  2), so a requester cannot change one either.
+
+  **One exception, for re-keying (F67):** with `--operator-signers`, a change to `.sops.yaml` is
+  accepted when the new `.sops.yaml` carries a valid operator signature by a key in the
+  operator signers file **read from the base ref**. The changed `.sops.yaml` is then used for
+  check 4. A change to `allowed_signers` or to the operator signers file itself always fails.
+  The operator's signature is the same proof the minter already requires before it trusts
+  `.sops.yaml` (F42), so CI asks for nothing less than the minter does.
+- **F60 (must). Line endings.** The content hash covers the file's exact bytes, line endings
+  included, but Git on Windows can convert line endings when it checks files out
+  (`core.autocrlf`), which would change the hash of a perfectly good file. So:
   - the minter and the client always write LF line endings;
-  - the integrating repository marks minted files and receipts as never converted, in
+  - the integrating repository marks secret files, receipts and seals as never converted, in
     `.gitattributes` (section 8);
   - the verifier detects a carriage return and names the cause (F14, check 10).
 - **F61 (must). Format versions.** Every receipt states its format version in its first line
   (`mintmark/v1`). A verifier accepts **every receipt version ever issued**, so upgrading
   Mintmark never invalidates files already committed. A new version is added alongside, never
-  in place of, an old one. The same applies to the policy signature namespace.
+  in place of, an old one. The same applies to seals and to the policy signature namespaces.
 
 ### 4.4 API tokens and their administration
 
@@ -465,10 +643,32 @@ outside Mintmark.
     means the request is refused.
 
   `sops_config` is recommended: the recipients then have **one source of truth**, the same file
-  the operator already maintains, and the minter cannot drift from it.
-- **F29 (must).** Recipients are age public keys only in v1. Any other recipient type in a
-  matched rule (PGP, cloud KMS) makes the request fail, rather than silently encrypting to fewer
-  recipients than the rule lists.
+  the operator already maintains, and the minter cannot drift from it. Whichever source a host
+  uses, the repository's `.sops.yaml` must assign the same recipients to the host's paths,
+  because `mintmark verify`, `render` and `sops` itself all read `.sops.yaml`; `mintmark policy
+  check` and the minter refuse a host whose inline recipients differ from it.
+- **F29 (must).** Recipients are native age public keys only in v1: hybrid post-quantum
+  (`age1pq1…`, ML-KEM-768 with X25519) and, only where the policy allows them (F66), classic
+  X25519 (`age1…`). Any other recipient type in a matched rule (PGP, cloud KMS, an age plugin
+  recipient) makes the request fail, rather than silently encrypting to fewer recipients than the
+  rule lists. A post-quantum recipient is about 1,960 characters long: no length limit anywhere
+  in the minter, the policy parser or the verifier may be shorter. The minter parses recipients
+  through SOPS's own age package (decision record 0001), never age's classic-only functions, which
+  age 1.4.0 deprecates.
+- **F66 (must). Post-quantum by default.** The policy setting `allow_classic_recipients`
+  (default **off**) decides whether a classic X25519 recipient may be used. With it off, a host
+  whose recipients include any classic key is refused at policy load (`mintmark policy check`
+  names it, F62) and the minter serves it no mints. `mintmark verify` applies the same rule unless
+  given `--allow-classic-recipients`.
+
+  The reason is that a SOPS file is only as strong as its weakest recipient. SOPS encrypts the
+  file's data key separately to each recipient, so the classic one alone opens the file. A
+  sufficiently large quantum computer could work out a classic key's private half from its public
+  half, and public keys sit in the repository, copied wherever it is copied. A file committed
+  today could then be opened years later. SOPS itself accepts a mix of classic and post-quantum
+  recipients without warning (checked with sops 3.13.3 and age 1.4.0), so the refusal has to come
+  from here. The setting exists for repositories still moving off classic keys, and turning it on
+  is the operator's signed decision.
 - **F30 (should).** Configuration reloads on change, or on `SIGHUP`, without a restart. A reload
   that fails validation keeps the previous configuration and logs the error.
 
@@ -483,6 +683,13 @@ outside Mintmark.
   can pin it on each deploy host (F58) and add it to the repository's `allowed_signers` for CI.
   `docker exec mintmark mintmark signing-key show` prints the same, from inside the container,
   for checking a fingerprint against something the network cannot alter.
+- **Signatures and quantum computers.** The signing key and operator keys are Ed25519 (or a
+  hardware-backed equivalent, F39), which is not post-quantum. That is accepted for v1, because a
+  signature can only be forged by a quantum computer that exists at the moment of the attack:
+  a receipt copied today gives a future attacker nothing it can use. When OpenSSH ships a
+  post-quantum signature type (a hybrid ML-DSA and Ed25519 type is queued for its next release),
+  moving to it is an addition, not a migration: `allowed_signers` holds several keys at once
+  (F34) and every receipt version ever issued keeps verifying (F61).
 - **F34 (must).** The signing key is **replaceable, not precious.** If it is lost, the minter makes
   a new one, and the operator pins the new public key on every deploy host again (F58) and adds
   it to the repository's `allowed_signers`. Receipts signed by the old key keep verifying as long
@@ -502,6 +709,12 @@ outside Mintmark.
   critical path. The pinned file is placed by the operator, like the host's age key. It must
   **never** arrive through the GitOps deploy: a file deployed from the repository would make the
   repository the root of trust again.
+
+  Each host also pins the operator's public key or keys, the same way and for the same reason,
+  in a second file (`mintmark trust add-operator "<public key>" --out
+  /etc/mintmark/operator_signers`, run by the operator on the host). The host needs it to check
+  the seals on hand-written secret files (F72). A host with no pinned operator key accepts no
+  seal, so a hand-written file there fails closed.
 
 ### 4.7 API discovery for agents
 
@@ -532,6 +745,13 @@ or a recipient unless the operator signed it.
   ssh-keygen -Y sign -f ~/.ssh/mintmark-operator -n mintmark-policy/v1 policy.yaml
   ```
 
+  The operator key **should be hardware-backed**: an OpenSSH security-key type
+  (`sk-ssh-ed25519@openssh.com`, or `sk-ecdsa-sha2-nistp256@openssh.com` where the device lacks
+  Ed25519), made with `ssh-keygen -t ed25519-sk`. Its private half cannot be copied off the
+  device, and every signature needs a touch, so malware on the operator's workstation cannot sign
+  a policy silently. The minter, `mintmark policy check` and the verifier **must** accept these
+  key types and their signatures, alongside plain `ssh-ed25519`.
+
 - **F40 (must).** The minter learns the operator's **public** key only through the admin
   command line inside the container, never from a mounted file, so a change to the integrating
   repository cannot swap in a different operator key. More than one operator key may be trusted
@@ -559,7 +779,7 @@ or a recipient unless the operator signed it.
   An invalid signature is treated as in F41.
 - **F43 (should).** `mintmark verify --operator-signers <file>` checks the `.sops.yaml` signature
   in CI as well, against an operator `allowed_signers` file in the repository. That file is then
-  as review-critical as `.sops.yaml` itself (section 8, item 6).
+  as review-critical as `.sops.yaml` itself (section 8, item 5).
 - **F62 (must). Checking a policy before signing it.** `mintmark policy check` runs every check
   the minter applies when it loads a policy, without a running minter or any key:
 
@@ -572,6 +792,74 @@ or a recipient unless the operator signed it.
   policy change. The minter itself runs the same code on every load, so the three can never
   disagree.
 
+- **F68 (must). Operator recipients.** The policy may list the operator's own age **public**
+  keys under `operator_recipients` (their workstation key, an offline master key). They are
+  recipients like any other: listed so the policy can check for them, never added by the
+  minter. The setting `operator_recipient_check` decides what happens when a host's recipients
+  include none of them:
+  - **`error`** (the default): the host is refused at policy load, as in F41, and
+    `mintmark policy check` names it;
+  - **`warn`**: the host is served, and `policy check`, every policy load and `/readyz`'s detail
+    in the log say that no operator key can open that host's files.
+
+  Why it matters: re-keying (F67) and moving (F69) a secret file need a private key that is
+  already one of its recipients. If only the host's own key can open its files, the operator
+  can re-key or move them only by working as root on that host, and a lost host key makes a
+  `rotation: forbidden` secret unrecoverable. With an offline master key listed, every minted file
+  can be recovered from the repository and that one key. The operator role itself is not
+  optional: the policy must be operator-signed (F41). What `warn` allows is an operator who
+  chooses to hold no key that can decrypt.
+
+- **F70 (must). Operator key lifecycle.** An operator's **public** key is trusted in three
+  places, each placed by the operator and never deployed from the repository's content alone:
+  the minter (`operator-key add`, F40), each deploy host (`/etc/mintmark/operator_signers`,
+  F58), and the repository's operator signers file used by CI (F43). The README documents, and
+  the commands support, each change across all three:
+  - **Adding a key**, including a **second key, recommended**: a second security key, or an
+    offline key file kept in the operator's password manager. With two keys trusted, losing one
+    is an inconvenience, not a rebuild of trust.
+  - **Replacing a key, in this order:** add the new key in all three places; re-sign the policy,
+    `.sops.yaml` and every seal with it (`mintmark sign`, F75, does all of them in one run);
+    check (`mintmark policy check`, `mintmark verify`); only then retire or remove the old one.
+    Removing first would make the minter reject its current policy on the next reload and
+    quietly keep an old one (F41), and make every hand-written file fail on the hosts.
+  - **Retiring a healthy key:** it stays trusted for seals it has already signed but is refused
+    for new ones, using SSH's `valid-before` option in the hosts' and repository's files. An SSH
+    signature carries no time of its own, so the verifier judges a seal by its signed
+    `sealed_at`. The policy and `.sops.yaml` carry no signed time, so they are always re-signed
+    with the new key before an old one is retired.
+  - **Revoking a compromised key:** it is removed everywhere, after everything it signed has been
+    re-signed with a trusted key.
+  - **Losing the only key:** recoverable, because adding a key needs access to the minter's host
+    and the deploy hosts, not the old key. The operator makes a new key, adds it in all three
+    places, and re-signs.
+
+  `mintmark verify --signed-by <fingerprint>` lists every policy, `.sops.yaml` and seal in a
+  repository signed by a given key, so re-signing before a removal works from a list, not from
+  memory.
+
+- **F74 (must). Hosts' recipients are kept apart.** Because receipts do not bind the host
+  (F12), keeping a secret on its host rests on the hosts having different recipients. At policy
+  load, and in `mintmark policy check`, the minter computes every host's recipients (from inline
+  keys or from `.sops.yaml`, for a sample path under that host) and:
+  - **refuses** the policy if two hosts have **identical** recipients. A copy of one host's file
+    at the other's path would then pass every check and decrypt there;
+  - **warns** if a recipient other than the `operator_recipients` appears on more than one host:
+    each host can then decrypt the other's files from the repository, which is rarely intended.
+
+  Two machines that really should share secrets are the v2 host group (section 10), not two
+  hosts with the same keys.
+
+- **F75 (should). `mintmark sign`.** One command signs the policy, `.sops.yaml` and seals,
+  using `ssh-keygen -Y sign` underneath with the right namespace for each, so the operator never
+  types a namespace and cannot sign a file under the wrong one. It runs `mintmark policy check`
+  first and signs nothing if that fails. With a security-key operator key, each signature needs
+  a touch.
+
+  ```bash
+  mintmark sign --key ~/.ssh/mintmark-operator policy.yaml .sops.yaml
+  ```
+
 The cost is deliberate: adding a host or changing recipients needs the operator's workstation.
 That is rare, and deciding where secrets may go is exactly the decision that should need a person.
 
@@ -580,21 +868,86 @@ That is rare, and deciding where secrets may go is exactly the decision that sho
 Some secrets must never change once used. If a key encrypts an app's stored data, a new value
 makes that data permanently unreadable. Mintmark cannot know which secrets are like this, and
 should not: it is blind to what the values are for. The requester knows, because it read the
-app's documentation. So the requester records it at creation, the minter signs it, and CI, which
-can see history, enforces it.
+app's documentation. So the requester records it at creation, the minter signs it, CI enforces
+it before merge, and each deploy host enforces it again before it deploys (F73), so a change
+that gets past CI still cannot destroy data.
 
-- **F44 (must).** Every mint request states `"rotation": "allowed"` or `"rotation": "forbidden"`.
-  There is no default: a requester has to decide, which means it has to check.
-- **F45 (must).** The value is written into the signed receipt (`rotation:`), so it cannot be
-  changed without invalidating the signature.
-- **F46 (must).** `mintmark verify --base <ref>` refuses any change that modifies or replaces a
-  minted file, or its receipt, whose receipt at `<ref>` says `rotation: forbidden`.
-- **F47 (must).** **Deleting** a forbidden file is allowed, because removing a service is
-  legitimate, but the verifier reports it prominently. A deliberate rotation of a forbidden
-  secret (after a suspected leak, say, accepting the data loss or migrating the data first) is
-  therefore two visible, separately reviewed changes: delete, then mint again.
+- **F44 (must).** Every secret in a mint request states `"rotation": "allowed"` or
+  `"rotation": "forbidden"`. There is no default: a requester has to decide, which means it has
+  to check. A service may mix both: its encryption key forbidden, its session key allowed. Each is
+  its own file (F4), so rotating one never touches the other.
+- **F45 (must).** The value is written into the secret's signed receipt (`rotation:`), so it
+  cannot be changed without invalidating the signature.
+- **F46 (must).** `mintmark verify --base <ref>` refuses any change that gives a secret whose
+  receipt at `<ref>` says `rotation: forbidden` different content (F65), or a different receipt.
+  The secret is identified by its receipt's `minted_for` and `name` (F14, check 7), so moving
+  or renaming its file does not escape the check. A re-key changes neither the content nor the
+  receipt, and is accepted as F67 describes. A change the operator has approved with a signed
+  approval (F83) is accepted.
+- **F47 (must).** **Deleting** a forbidden secret is allowed, because removing a service is
+  legitimate, but the verifier's summary lists it first and prominently. A deliberate **rotation**
+  of a forbidden secret (after a suspected leak, say, accepting the data loss or migrating the
+  data first) needs the operator's signed approval (F83): the requester mints the new value with
+  `--replace`, the operator runs `mintmark accept`, and both go in one pull request that CI
+  and every host accept. Deleting in one change and minting again in a later one does not get
+  round it: CI compares with the base ref, which no longer holds the deleted secret, so CI alone
+  would let the second change through, but every host's ledger still holds the old content
+  under the same `minted_for` and `name`, and refuses the new value without an approval (F73).
 - **F48 (must).** Without `--base`, the verifier cannot see history; it says that the rotation
   check was skipped, rather than passing silently.
+
+**Changing who can decrypt: re-keying.** Recipients change for ordinary reasons: a host is
+rebuilt with a new key, the operator's workstation key is replaced, a key is retired, or the
+whole repository moves to new key types. A secret file must follow, including one marked
+`rotation: forbidden`, without its value changing. A SOPS file holds its values encrypted with one
+data key, and that data key encrypted separately to each recipient. Re-keying unlocks the data key
+with **one existing private key**, then encrypts the same data key to the new list of recipients.
+The values and the MAC are untouched. `sops updatekeys` does exactly this, reading the new list
+from `.sops.yaml`.
+
+- **F67 (must). A re-key keeps its receipt.** Re-keying is done by someone who holds a private
+  key, which the minter never does (N1). So the minter has no re-key operation: the operator
+  edits `.sops.yaml` (adding and removing recipients), signs it (F42), and runs
+  `sops updatekeys` on the affected files with their own key; `mintmark rekey` (F78) does all of
+  it after the edit. The receipt or seal is **not**
+  re-issued: it binds the content, not the recipients (F65). `mintmark verify` then accepts the
+  change, for a `rotation: forbidden` secret too, when:
+  - the content hash still matches the receipt or seal, which is unchanged;
+  - the file's recipients now equal exactly what the operator-signed `.sops.yaml` assigns to its
+    path (check 4, with F59's re-key exception);
+  - with `--base`, the file's recipient lines changed **only if its set of recipients changed**.
+    Recipient lines rewritten for the same recipients are refused, since no legitimate tool
+    does that and a broken line would only be found at deploy time (F65);
+  - nothing else in the change touches the file or its receipt.
+
+  For a host using inline recipients in the policy, the same applies with the signed policy in
+  place of `.sops.yaml`. The README documents the procedure, including that a re-key protects
+  every future copy of the file but **not copies already made**: the old recipients can still
+  open those, so a secret whose old recipient key may be exposed must be minted again, not only
+  re-keyed.
+
+**Moving a secret to another host.** A service moves to another host, and its
+`rotation: forbidden` secret must go with it unchanged, or its data becomes unreadable. Minting
+again is the answer for anything rotatable; for a forbidden secret it is not.
+
+- **F69 (must). A move is a re-key and a rename.** The operator moves a secret file in two
+  steps, none of which the minter takes part in:
+  1. `git mv` the file and its receipt (or seal), unchanged, to the new host's path;
+  2. `sops updatekeys` the file at its new path, with their own key, which reads the new host's
+     recipients from `.sops.yaml`.
+
+  `mintmark move` (F79) does both steps, for a file or a whole service. `mintmark verify`
+  accepts the file at its new path through its ordinary checks: the receipt
+  is valid and unchanged, the content hash matches, and the recipients are the new host's
+  (check 4). With `--base`, it reports the move ("moved from hosts/app-host-01/…; minted for
+  app-host-01"), and rotation protection follows the secret, because the content is unchanged.
+
+  No signed move note is needed. A requester cannot make a move work: the copy would carry the
+  old host's recipients and fail check 4 at the new path, and changing them needs a private key
+  that only the operator and the old host hold. Hosts with identical recipients, the one case
+  where a copy would pass, are refused by the policy (F74). The trail of a move is the Git
+  commit that made it, the verifier's summary in that commit's CI run, and the receipt's signed
+  `minted_for`, which always says which host the secret started on.
 
 ### 4.10 The mint client
 
@@ -607,13 +960,16 @@ the API directly.
 ```bash
 mintmark mint --host app-host-02 --service myapp \
   --secret MYAPP_JWT_SECRET:base64:32 --secret MYAPP_DB_PASSWORD:alphanumeric:32 \
-  --rotation allowed
+  --secret MYAPP_DATA_KEY:base64:32 \
+  --rotation allowed --rotation MYAPP_DATA_KEY=forbidden
 ```
 
 - **F49 (must).** Takes the same inputs as the API: host, service, one `--secret
-  NAME:TYPE[:SIZE]` per secret (with an optional `--comment NAME=text`), `--rotation`, and
-  `--dry-run`. The client checks them against the same rules before sending (section 5.2), so
-  most mistakes fail locally with a clear message.
+  NAME:TYPE[:SIZE]` per secret (with an optional `--comment NAME=text`), rotation, and
+  `--dry-run`. `--rotation allowed|forbidden` sets every secret in the call, and
+  `--rotation NAME=allowed|forbidden` sets one; every secret must end up with a value, so there
+  is still no default (F44). The client checks everything against the same rules before sending
+  (section 5.2), so most mistakes fail locally with a clear message.
 - **F50 (must).** The server address comes from `--server` or `MINTMARK_URL`. The token comes
   only from `MINTMARK_TOKEN` or `--token-file`, **never from a command-line flag**, because
   flags show up in process lists and shell history. **The token is optional to the client:**
@@ -633,15 +989,17 @@ mintmark mint --host app-host-02 --service myapp \
     (`--repo`, default the current directory);
   - the receipt's signature is valid, when an `allowed_signers` file is given
     (`--allowed-signers`, or the repository's own if it is at the conventional path);
-  - the file and receipt pass the same checks `mintmark verify` applies to a single file.
+  - each file and receipt passes the same checks `mintmark verify` applies to a single file.
 
-  Any failure writes nothing.
-- **F52 (must).** Refuses to overwrite an existing minted file unless `--replace` is given, so
-  a rotation is always a deliberate act. It does not enforce `rotation: forbidden` itself: it
-  cannot know what the target branch holds. CI does that (section 4.9).
+  Any failure in any file writes nothing, so a request for several secrets lands whole or not
+  at all.
+- **F52 (must).** Refuses to overwrite an existing secret file unless `--replace` is given, so
+  a rotation is always a deliberate act, and names exactly the secrets it replaces. It does not
+  enforce `rotation: forbidden` itself: it cannot know what the target branch or the hosts hold.
+  CI and each host's ledger do that (section 4.9, F73).
 - **F53 (must).** Writes files only. It never runs Git: committing, pushing and opening a pull
   request stay with the requester and their own workflow.
-- **F54 (must).** Prints a short summary (paths written, names, request ID), or with `--json` the
+- **F54 (must).** Prints a short summary (paths written, names, rotation, request ID), or with `--json` the
   same as machine-readable JSON. It never receives a value, so it can never print one. Exit codes
   distinguish: success, invalid input, refused by the server, failed response checks, and
   could not reach the server, so a script or an agent can tell what went wrong.
@@ -666,11 +1024,16 @@ Agents are the main requesters, so they are a first-class audience, not an after
   - how to read an app's documentation to choose secret names, types and sizes, and to name
     them with the service's prefix (`MYAPP_JWT_SECRET`), mapping each to the name the app
     expects in its compose entry (F64);
-  - **how to decide `rotation`**: forbidden for anything that encrypts stored data or signs
-    something already distributed; allowed for session keys and internal passwords that can be
-    reset;
-  - the rules: commit both files exactly as written, never try to decrypt, never edit a minted
-    file, run `mintmark verify` before pushing;
+  - **how to decide `rotation`, per secret**: forbidden for anything that encrypts stored data
+    or signs something already distributed; allowed for session keys and internal passwords that
+    can be reset; when unsure, forbidden, since that mistake costs a review and the other costs
+    data;
+  - the rules: commit every file exactly as written, never try to decrypt, never edit or create
+    a secret file by hand, run `mintmark verify` before pushing;
+  - adding a secret to an existing service is a new mint of that name alone, never a
+    `--replace` of the others;
+  - a merge conflict in `mintmark.index` is resolved by running `mintmark index`, never by
+    editing it (F81);
   - what each error means and what to do next.
 - **F57 (should).** The skill is tested: an agent given only the skill, a token and an app's
   documentation completes the "Done when" scenario (section 15).
@@ -698,6 +1061,301 @@ services:
   `SECRET_KEY`. Collisions between minted files are then impossible by construction. A
   collision with a hand-written name is still caught by `mintmark verify` (F14, check 9).
 
+### 4.13 Hand-written secret files: seals
+
+Not every secret can be minted (section 1): a vendor's API token or an admin password is typed
+by a person into the hand-written `.env.sops`, with `sops edit`. Those files are ciphertext a
+reviewer cannot read, exactly like a minted file without its receipt. Without a check, a
+requester could replace one with a file it encrypted itself, holding values it chose, and the
+deploy host would decrypt it. A seal closes that gap the way a receipt does for minted files.
+
+- **F72 (must). The operator seals hand-written secret files.** After editing one, the
+  operator seals it. `mintmark edit` (F77) edits and seals in one step; `mintmark seal <file>`
+  seals a file edited some other way. Either writes `<file>.seal` beside it, signed with the
+  operator key, namespace `mintmark-seal/v1`:
+
+  ```text
+  mintmark-seal/v1
+  content_sha256: 41d0...7be2
+  names: SMTP_PASSWORD,VENDOR_API_TOKEN
+  sealed_at: 2026-12-06T09:10:11Z
+
+  -----BEGIN SSH SIGNATURE-----
+  ...
+  -----END SSH SIGNATURE-----
+  ```
+
+  For a dotenv file, `content_sha256` is computed exactly as for a receipt (F65), so a re-key
+  keeps the seal too. For any other SOPS file (YAML, JSON or binary) it is the SHA-256 of the
+  whole file, and `names` is left out: leaving the recipients out of those formats would need a
+  canonical form of each, which is where subtle bugs live. A re-key therefore changes the hash
+  of such a file, and `mintmark rekey` seals it again in the same run (F78).
+  `mintmark seal` reads the file's names and content hash and decrypts nothing. The verifier
+  checks seals as F14 describes, against the operator's key pinned on the host (F58) or read
+  from the base ref in CI. A seal says *the operator approved this ciphertext*; it says nothing
+  about how the values were made, so it never stands in for a receipt.
+- **F76 (must). Adopting Mintmark on an existing repository** means sealing its existing
+  hand-written secret files once, every SOPS file of any format: `mintmark seal --all` finds and
+  seals every secret file with no receipt or seal. The README's setup walkthrough
+  includes it (section 8.1).
+
+### 4.14 Deploying: `mintmark render`
+
+The deploy step on each host is where the security boundary sits (section 4.3), and it has
+several rules to get right: verify before decrypting, decrypt every file, refuse duplicate
+names, fail closed, and enforce rotation protection. Asking every integrator to write that as a
+shell script would make the boundary only as good as the weakest script. So the binary does it.
+
+- **F71 (must). One command turns a host's secret files into its `.env`.**
+
+  ```bash
+  mintmark render --dir hosts/app-host-02 --out hosts/app-host-02/.env
+  ```
+
+  `--dir` is the folder whose secrets this deploy needs: usually a host's folder, which may hold
+  several compose projects that share one `.env`, as Compose reads `.env` from the project's
+  folder. For a repository with a folder per app, `--service myapp` narrows it to that service's
+  minted secrets, plus any hand-written dotenv files given with `--include`, so each app's `.env`
+  holds only what it needs. Mintmark does not dictate the layout: whatever folders the
+  integrator already deploys from, `render` is pointed at them.
+
+  In order, and stopping at the first failure:
+  1. takes the ledger's lock (F73), waiting a bounded time, so two deploys on one host never
+     interleave;
+  2. runs every `mintmark verify` check that needs no history (F14, checks 1 to 6 and 8 to 11)
+     on **every** secret file under `--dir`, of any format, against the pinned keys in
+     `/etc/mintmark/`, even the ones it will not decrypt. Check 8 uses the pinned operator key,
+     so the `.sops.yaml` behind the recipient check is one the operator signed, not merely one
+     that reached the repository;
+  3. checks the host ledger (F73);
+  4. decrypts each dotenv secret file in scope by running the `sops` command line
+     (`sops decrypt`), which finds the host's age key itself (`SOPS_AGE_KEY_FILE` or its default
+     location). **`render` never reads, accepts or handles a private key:** it hands decryption
+     to `sops` and reads only the plaintext output;
+  5. refuses any variable name that appears in more than one file;
+  6. writes the combined `.env` atomically (a temporary file, mode 0600, renamed into place),
+     then records what it deployed in the ledger.
+
+  On any failure it writes nothing, the previous `.env` stays in place, and it exits non-zero,
+  so a deploy tool that runs it before `docker compose up` stops the deploy. Its output names
+  files and variables, never values (N2). It is a separate role of the one binary (N23), run on
+  deploy hosts; the minter (`mintmark serve`) never runs it and has no code path into it.
+
+  Other SOPS files (an encrypted YAML configuration, say) are not decrypted by `render`, but
+  they are verified by it: an integrator whose deploy step also decrypts such files runs that
+  step after `render` has passed.
+- **F73 (must). The host ledger: rotation protection at the boundary.** CI enforces rotation
+  protection (F46), but CI can be bypassed (section 4.3). Each host therefore keeps a small
+  ledger, `/var/lib/mintmark/ledger.json`, of what it last deployed: for each secret, its
+  `minted_for` and `name` (or, for a sealed file, its path), its content hash, its `rotation`,
+  and its `minted_at` or `sealed_at`. No values. Before decrypting, `render` refuses:
+  - a `rotation: forbidden` secret whose content differs from the ledger's, including one that
+    was deleted and has come back with a new value;
+  - any secret whose receipt or seal is **older** than the one the host last deployed for it,
+    which is a rollback to an earlier value (one that may since have been rotated because it
+    leaked).
+
+  Either passes only with the operator's signed approval for exactly that change (F83), which
+  travels in the pull request, so a destroyed encryption key or a rolled-back secret needs the
+  operator's key, never only a merged change. A deleted secret stays in the ledger as a record.
+  A rebuilt host starts with an empty ledger and accepts what the repository holds, which is
+  what rebuilding means.
+
+  The ledger is shared by every `render` on the host, so access to it is **locked**: deploys of
+  two projects on one host, or a deploy by hand during one by the deploy tool, take turns. A
+  run with `--service` reads and updates only the entries in its own scope, and never treats
+  another service's secrets as deleted.
+
+  **Break glass:** where an approval cannot be made, because the operator's key is not to hand
+  during an incident, the operator can approve on the host itself: `mintmark ledger accept NAME`
+  records the new content as accepted, then the deploy is run again. This needs a shell on the
+  host, not a container: the ledger and the binary are on the host's own filesystem (section 8).
+
+  The ledger is replaceable state, like `/data` on the minter: losing it loses this protection
+  until the next deploy, and nothing else. But losing it must never happen **silently**: where
+  `render` runs in a container (section 8), a ledger directory that is not mounted from the host
+  would vanish with every container update. So `render` refuses to run when the ledger file is
+  missing, unless given `--init-ledger`, which the operator passes once, on a new or rebuilt
+  host.
+
+- **F81 (must). A secrets index per host, for deploy tools that watch files.** Many deploy tools
+  redeploy only when a file they track changes, and track named files, not folders (Komodo
+  tracks a stack's compose file and its listed configuration files). With one file per secret,
+  every new secret would otherwise need the deploy tool's configuration changed too, or it would
+  never deploy. So the folder the path template puts a host's services in (`hosts/{host}/secrets/`
+  in the example) holds `mintmark.index`: one line per secret file under it, its path and content
+  hash, sorted. The deploy tool tracks that one file:
+
+  ```text
+  myapp/MYAPP_DATA_KEY.env.sops 9f2c...e41a
+  myapp/MYAPP_JWT_SECRET.env.sops 41d0...7be2
+  ```
+
+  `mintmark mint`, `move`, `edit` and `rekey` update it as they write. A rotation changes a
+  content hash and so the index; a re-key does not, and needs no redeploy, since the values are
+  unchanged. `mintmark verify` fails when an index does not match its folder (F14, check 11),
+  so it cannot drift and silently stop deploys. It is unsigned and derived: two branches that
+  mint for one host at once may conflict over it, and `mintmark index` rewrites it from the
+  files. A deploy tool that watches folders can ignore it.
+
+- **F82 (must). The minter shows which trust files it has loaded.** After a re-key, the minter
+  keeps encrypting to the old recipients until it loads the new `.sops.yaml`, and every mint
+  then fails in CI. To make that visible rather than puzzling:
+  - `/readyz`'s detail and `GET /v1/hosts` report the SHA-256 and signer of the `.sops.yaml` and
+    policy the minter has loaded, and `mintmark mint --list-hosts` prints them;
+  - `mintmark minter-status --server <url>` compares them with the local files and says which
+    is out of date;
+  - the verifier names the cause when a new mint used the previous `.sops.yaml` (F14);
+  - `mintmark rekey` ends with a prominent reminder to update the minter, and checks it when
+    given `--server`.
+
+  How the minter gets the new file depends on how it is run, and the runbook covers both: a
+  minter deployed as a stack from the repository has `.sops.yaml` and its signature among the
+  files that redeploy it (section 8); a minter installed by hand has them copied in, and picks
+  them up without a restart (F30).
+
+- **F83 (must). The operator approves a forbidden change with a signed approval.** When a
+  `rotation: forbidden` secret must change on purpose, or a rotation must be rolled back, the
+  operator approves exactly that change from their workstation:
+
+  ```bash
+  mintmark accept hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops
+  ```
+
+  It compares the file with its version on the base branch (`--base`, default `main`), shows
+  what will be approved, and writes `<file>.accept` beside the file, signed with the operator
+  key, namespace `mintmark-accept/v1`:
+
+  ```text
+  mintmark-accept/v1
+  minted_for: app-host-02
+  name: MYAPP_DATA_KEY
+  from_sha256: 9f2c...e41a
+  to_sha256: 77ab...0c19
+  reason: suspected leak; data re-encrypted with the new key first
+  accepted_at: 2026-12-06T09:10:11Z
+  ```
+
+  For a sealed file, whose rollback the ledger also refuses, the approval names the file's
+  `path` in place of `minted_for` and `name`.
+
+  CI (with `--base`) and `render` accept the change when the approval is signed by an operator
+  key (from the base ref in CI; pinned on the host) and its `from_sha256` and `to_sha256` match
+  the change exactly: in CI against the base ref, on a host against its ledger. It approves that one transition and nothing else: once deployed, it is
+  inert, and the next change needs a new one. The same approval lets a rollback through, with
+  `from` the current value and `to` the older one. It is the same trust as a seal: only the
+  operator's key, with a touch, can make one.
+
+### 4.15 Operator commands
+
+Re-keying, moving and editing hand-written secrets each need a private key, so the minter can
+never do them (N1). Done by hand, each is a sequence of `sops` and `ssh-keygen` steps that is
+easy to get half right. These commands make each task one command on the operator's
+workstation. They follow the rule `render` follows (F71): **they run `sops` and `ssh-keygen`
+and never read, accept or handle a private key themselves.** `sops` finds the operator's age
+key where it always does (`SOPS_AGE_KEY_FILE` or its default location), and `ssh-keygen` signs
+with the operator SSH key named by `--key` or `MINTMARK_OPERATOR_KEY`, asking for a touch on a
+security key.
+
+All of them share these rules:
+
+- **Recipients come only from `.sops.yaml`.** No command takes a recipient key as input, so
+  there is never a second, unsigned place where recipients are decided (F5, F28).
+- **They change files and never run Git** (as F53). The operator reviews `git diff` and commits.
+  Where they add, move or change a secret file, they update the secrets index (F81).
+- **They finish by running `mintmark verify`** on what they changed, and report its result.
+- **`--dry-run`** shows what would change and changes nothing. Where they would sign or re-key,
+  they show the plan and ask for confirmation first; `--yes` skips the question for scripts.
+- **They are safe to run again.** A run interrupted halfway is completed by running it again,
+  because each step acts only on files not yet in the intended state.
+- **Agents never run them.** They need the operator's private keys, which no agent holds (section
+  1). An agent may prepare the rest of a change, such as the compose edits for a move, and
+  leave the operator command to the operator.
+
+- **F77 (should). `mintmark edit FILE`: edit a hand-written secret file and seal it.**
+
+  ```bash
+  mintmark edit hosts/app-host-02/.env.sops
+  ```
+
+  1. Refuses a minted file (one with a `.mint` receipt): an edit would break its receipt. The
+     message points to `mintmark mint --replace`.
+  2. Runs `sops edit` on the file, which decrypts it into the operator's `$EDITOR` and encrypts
+     it again on save. A path that does not exist yet becomes a new file, encrypted to the
+     recipients `.sops.yaml` assigns to it.
+  3. If the content did not change, stops, leaving the file and its seal as they were.
+  4. Otherwise checks the file (every value encrypted, recipients as `.sops.yaml` assigns, no
+     name shared with another secret file on the host) and writes and signs its seal (F72).
+
+  No input beyond the file. It works on any SOPS file, dotenv or not (an encrypted YAML
+  configuration, say), and seals it as F72 describes for its format. Plaintext exists only in
+  the temporary file `sops edit` manages, as it would without Mintmark.
+
+- **F78 (should). `mintmark rekey`: apply a change of recipients.** The operator first edits
+  `.sops.yaml` by hand: the only place a key is ever entered. Then:
+
+  ```bash
+  mintmark rekey
+  ```
+
+  1. Runs `mintmark policy check` against the edited `.sops.yaml` (F62): post-quantum keys
+     only (F66), operator recipients present (F68), no two hosts identical (F74).
+  2. Shows, per host, the recipients added and removed and how many minted and sealed files are
+     affected, and asks for confirmation.
+  3. Signs `.sops.yaml` (F42).
+  4. Runs `sops updatekeys` on every secret file whose recipients differ from what `.sops.yaml`
+     now assigns to it, and seals again each sealed file that is not dotenv, whose whole-file
+     seal the re-key changes (F72): one touch per such file.
+  5. Verifies, and prints a summary.
+  6. Ends with a prominent reminder that **the minter still encrypts to the old recipients until
+     it loads the new `.sops.yaml`**, and how to update it (F82). Given `--server`, it checks the
+     minter and says whether it is up to date.
+
+  The operator commits `.sops.yaml`, its signature and the re-keyed files together; CI accepts
+  them through F59's re-key exception, and receipts and seals are unchanged (F67). The usual
+  cases, each a `.sops.yaml` edit followed by `mintmark rekey`: a rebuilt host with a new key,
+  a new operator or offline master key, and retiring a key. Its output repeats the caveat of
+  F67: copies of the files in Git history still open with the removed keys, so a removed key
+  that may be **compromised**, rather than retired, also means minting its rotatable secrets
+  again.
+
+- **F79 (should). `mintmark move SOURCE --to HOST`: move secrets to another host.**
+
+  ```bash
+  mintmark move hosts/app-host-01/secrets/myapp --to app-host-02
+  ```
+
+  `SOURCE` is a secret file or a directory of them. The destination host must already exist in
+  `.sops.yaml` and the policy; adding a new host is a signed policy change first (`mintmark
+  sign`). No key is an input: the destination's recipients come from `.sops.yaml`.
+
+  1. Computes each file's new path from the path template, read from the local `policy.yaml`
+     or given with `--path-template`.
+  2. Refuses if any variable name would then appear twice on the destination host (F14,
+     check 9).
+  3. Moves each file with its receipt or seal, unchanged. A hand-written `.env.sops` is never
+     moved whole: values that belong to the service are moved with `mintmark edit` on both
+     files.
+  4. Runs `sops updatekeys` on each file at its new path (F69).
+  5. Updates both hosts' secrets indexes (F81), verifies, and prints a summary: the secrets
+     moved, which are `rotation: forbidden`, and the host each was minted for.
+
+  It does not touch compose files: moving the service's compose entry is an ordinary change in
+  the same pull request. On deploy, the destination host's ledger accepts the secrets as new,
+  and the source host's ledger keeps them as a record (F73).
+
+- **F80 (must). Every operator command has a runbook.** The operator guide (section 13) has a
+  runbook per task, written for the operator at the moment they need it: when to use it, what
+  it needs (keys, access, a security key to touch), the exact commands, what each step does and
+  what it changes, what to commit, how CI and the hosts will react, how to tell it worked, and
+  what to do when it fails halfway. At least: first setup (section 8.1), adding a host,
+  rebuilding a host, adding or retiring an operator or master key, moving a service, editing a
+  hand-written secret, rotating a secret, deliberately rotating a `rotation: forbidden` secret
+  or rolling one back (F47, F83, and the break-glass `mintmark ledger accept` on a host),
+  updating the minter after a re-key (F82), replacing the minter's signing key (F34), the
+  operator key lifecycle (F70), and the emergency stop (F24). Each command's `--help` names its
+  runbook.
+
 ---
 
 ## 5. API
@@ -723,11 +1381,12 @@ Nothing else is routed. Unknown paths return 404 and unsupported methods 405, wi
   "host": "app-host-02",
   "service": "myapp",
   "secrets": [
-    { "name": "MYAPP_JWT_SECRET", "type": "base64", "bytes": 32,
+    { "name": "MYAPP_JWT_SECRET", "type": "base64", "bytes": 32, "rotation": "allowed",
       "comment": "Signs login sessions. Changing it logs everyone out." },
-    { "name": "MYAPP_DB_PASSWORD", "type": "alphanumeric", "length": 32 }
+    { "name": "MYAPP_DB_PASSWORD", "type": "alphanumeric", "length": 32, "rotation": "allowed" },
+    { "name": "MYAPP_DATA_KEY", "type": "base64", "bytes": 32, "rotation": "forbidden",
+      "comment": "Encrypts stored files. Changing it makes them unreadable." }
   ],
-  "rotation": "allowed",
   "dry_run": false
 }
 ```
@@ -744,11 +1403,11 @@ Validation, all of it **must**, every failure refusing the whole request:
 | `type` | One of the types in F3 |
 | `bytes` / `length` | Present for the types that take it, absent otherwise, within bounds |
 | `comment` | Optional; at most 200 characters; printable characters only, no newline or control characters. Written into the receipt, never into the encrypted file (F13) |
-| `rotation` | Required; `allowed` or `forbidden`; applies to the whole file (section 4.9) |
+| `rotation` | Required on every secret; `allowed` or `forbidden` (section 4.9) |
 | `dry_run` | Optional boolean |
 
-The validated `host` and `service` are the only request values that reach a file path, and both
-have passed the rules above before the path template is filled in. The minter never writes to
+The validated `host`, `service` and each `name` are the only request values that reach a file
+path, and all have passed the rules above before the path template is filled in. The minter never writes to
 the requester's repository or filesystem: the path is returned as data for the requester to use.
 
 ### 5.3 Mint response
@@ -758,18 +1417,24 @@ the requester's repository or filesystem: the path is returned as data for the r
 ```json
 {
   "request_id": "0b7d6c1e-...-3f2a",
-  "path": "hosts/app-host-02/secrets/myapp.env.sops",
-  "file": "<the SOPS-encrypted dotenv file, as text>",
-  "receipt_path": "hosts/app-host-02/secrets/myapp.env.sops.mint",
-  "receipt": "<the receipt, as text>",
-  "names": ["MYAPP_JWT_SECRET", "MYAPP_DB_PASSWORD"],
-  "signing_key_fingerprint": "SHA256:..."
+  "signing_key_fingerprint": "SHA256:...",
+  "files": [
+    {
+      "name": "MYAPP_JWT_SECRET",
+      "rotation": "allowed",
+      "path": "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops",
+      "file": "<the SOPS-encrypted dotenv file, as text>",
+      "receipt_path": "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops.mint",
+      "receipt": "<the receipt, as text>"
+    }
+  ]
 }
 ```
 
-The requester writes `file` to `path` and `receipt` to `receipt_path`, byte for byte. The
-`mintmark mint` client (section 4.10) does this, so most requesters never handle the response
-themselves.
+`files` has one entry per requested secret, in request order (the example shows one). The
+requester writes each `file` to its `path` and each `receipt` to its `receipt_path`, byte for
+byte. The `mintmark mint` client (section 4.10) does this, so most requesters never handle the
+response themselves.
 
 ### 5.4 Errors
 
@@ -808,21 +1473,28 @@ and never includes internal paths, stack traces or configuration.
 
 ```yaml
 output:
-  path_template: "hosts/{host}/secrets/{service}.env.sops"
+  path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
   unencrypted_suffixes: ["_unencrypted"]     # names ending with these are refused
 
 require_service_prefix: true                # names must start with SERVICE_ (F64)
 
 sops_config_file: /repo/.sops.yaml          # needed only by hosts using sops_config
 
-hosts:
+allow_classic_recipients: false            # classic X25519 keys refused (F66)
+
+operator_recipients:                       # the operator's own age public keys (F68)
+  - age1pq1examplepcxxxxxxxx...             # workstation
+  - age1pq1examplemasterxxxx...             # offline master key
+operator_recipient_check: error            # or warn
+
+hosts:                                     # no two may have identical recipients (F74)
   app-host-01:
     recipients: sops_config
   app-host-02:
     recipients: sops_config
   lab-host:
     recipients:
-      - age1examplepublickeyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+      - age1pq1examplepublickeyxxxxxxxx...      # a real one is ~1,960 characters
 ```
 
 `mintmark.yaml`, unsigned:
@@ -869,8 +1541,9 @@ Two kinds of problem, handled differently:
 
 - **N1 (must). Holds no decryption key.** No age private key is ever configured, mounted or
   accepted. This is an invariant of the design, not a setting.
-- **N2 (must). Never records a value.** Logs, errors, receipts, metrics and crash output carry
-  names and hashes only. Request bodies are never logged at any level.
+- **N2 (must). Never records a value.** Logs, errors, receipts, seals, approvals, metrics, crash
+  output and the output of every command, `render` included, carry names and hashes only.
+  Request bodies are never logged at any level.
 - **N3 (must). Strict input handling** as in section 5.2. Reject anything unexpected rather than
   cleaning it up.
 - **N4 (must).** Token comparison in constant time, against hashes.
@@ -903,8 +1576,9 @@ Two kinds of problem, handled differently:
 - **N11 (should).** Release images signed (for example with cosign), so an operator can check an
   image came from the project's own build.
 - **N12 (must). Tests that enforce the promises,** not only the features:
-  - a minted file decrypts with a test recipient's key to exactly the requested names, with
-    values of the requested type and size;
+  - each minted file decrypts with a test recipient's key to exactly its one requested name,
+    with a value of the requested type and size; a request for several secrets yields one file
+    and one receipt per secret;
   - **SOPS compatibility:** a minted file decrypts with the pinned `sops` command line, with each
     recipient's key, to the exact plaintext bytes; and its SOPS metadata carries the same fields
     as a file the same `sops` version encrypts from the same input;
@@ -913,15 +1587,65 @@ Two kinds of problem, handled differently:
   - each validation rule rejects its counterexamples (fuzzing the request parser);
   - a `.sops.yaml` rule with `unencrypted_suffix` or `encrypted_regex` still yields a fully
     encrypted file;
-  - the verifier rejects: a missing receipt, a wrong signature, a moved file, an edited file, an
-    extra or missing recipient, an unencrypted value, mismatched names, a changed file whose
-    base receipt forbids rotation;
+  - **post-quantum recipients:** a file minted to `age1pq1…` recipients decrypts with the pinned
+    `sops` command line and each recipient's key; a host with any classic recipient is refused
+    when `allow_classic_recipients` is off (F66), including a mix of classic and post-quantum;
+  - **re-keying (F67):** after `sops updatekeys` with the pinned `sops`, the content hash is
+    unchanged and the verifier passes a `rotation: forbidden` file whose new recipients match an
+    operator-signed `.sops.yaml`; it fails when the recipients do not match, when `.sops.yaml` is
+    changed without a valid operator signature, when any value, the MAC, its time or any other
+    `sops_` line changes, and when recipient lines are rewritten for an unchanged set of
+    recipients;
+  - **strict parsing (F65):** the verifier fails a file with a duplicate key, an unknown `sops_`
+    key, a recipient pair with a half missing, or recipient numbering with a gap;
+  - operator keys of the security-key types (F39) sign policies that the minter and the verifier
+    accept;
+  - **operator recipients (F68):** a host with none is refused under `error` and served with a
+    warning under `warn`;
+  - **operator key lifecycle (F70):** `verify --signed-by` lists exactly the policy, `.sops.yaml`
+    and seals signed by a key; a key past its `valid-before` date is refused for a seal whose
+    `sealed_at` is later and accepted for one whose `sealed_at` is earlier; a replacement in the
+    documented order never leaves the minter without a valid policy;
+  - **moves (F69):** the verifier passes a file moved with `git mv` and re-keyed for the new
+    host, and reports it as moved with its `minted_for`; it fails an unchanged copy at another
+    host's path, because its recipients do not match (check 4);
+  - **separate hosts (F74):** a policy giving two hosts identical recipients is refused; one
+    sharing a non-operator recipient between hosts loads with a warning;
+  - **seals (F72):** the verifier and `render` pass a sealed hand-written file, including after a
+    re-key, and fail one with no seal, a seal by the minter's key or an untrusted key, or a
+    changed value; a YAML or JSON SOPS file with no receipt or seal fails both, whatever its
+    name; `rekey` seals such a file again and it passes;
+  - **render (F71):** writes nothing and keeps the old `.env` on any verification failure,
+    decryption failure or duplicate name; writes the `.env` with mode 0600; never opens an age
+    key file itself (the test gives `sops` the key through its environment and checks that
+    `render` never reads that path); no value appears in its output or logs; `--service` writes
+    only that service's secrets; two runs at once on one host take turns on the ledger;
+  - **operator commands (F77 to F79):** each passes `verify` after a run against the local test
+    kit; `edit` refuses a minted file and leaves the seal alone when nothing changed; `rekey`
+    re-keys exactly the files whose recipients differ and is a no-op when run twice; `move`
+    refuses a name collision at the destination; an interrupted run completes on a second run;
+    none of them opens an age key file itself;
+  - **ledger (F73):** `render` refuses a forbidden secret with new content, including after a
+    delete and re-add, and a secret older than the one last deployed; a run with `--service`
+    leaves other services' entries alone; a missing ledger fails without `--init-ledger`;
+    `mintmark ledger accept` lets exactly the named change through;
+  - **approvals (F83):** CI and `render` accept a forbidden change or a rollback with a valid
+    approval whose hashes match, and refuse one signed by an untrusted key, one whose hashes do
+    not match the change, and the same approval reused for a later change;
+  - **secrets index (F81):** `mint`, `move`, `edit` and `rekey` keep it exact; the verifier fails
+    a missing, extra or out-of-date line; a re-key leaves it unchanged;
+  - **minter status (F82):** `/readyz` and `GET /v1/hosts` report the loaded `.sops.yaml`'s hash;
+    the verifier names the cause when a new mint used the previous `.sops.yaml`;
+  - the verifier rejects: a secret file with no receipt or seal, a wrong signature, an edited
+    file, an extra or missing recipient, an unencrypted value, mismatched names, and a secret
+    whose base receipt forbids rotation given new content, including under a new file name;
   - the minter rejects a policy or `.sops.yaml` that is unsigned, signed by an untrusted key,
     signed under the wrong namespace, or edited after signing, and keeps its last valid policy;
   - with `--base`, the verifier ignores trust files from the change and fails on any change to
     them; a receipt signed by a key added in the same change is rejected;
   - the client writes nothing when a response has a path outside the checkout, a bad
     signature, or a file that fails verification, and refuses to overwrite without `--replace`;
+    it updates the secrets index (F81);
   - the client refuses a plain `http://` address other than loopback without `--allow-http`;
   - the verifier passes a file whose receipt is in every earlier format version, and names the
     cause when a file has CRLF line endings;
@@ -934,8 +1658,9 @@ Two kinds of problem, handled differently:
   else, so the container is not restarted for problems a restart cannot fix.
 - **N14 (must).** `GET /readyz` returns `200` only when the configuration is loaded and valid,
   a validly signed policy is in force, every configured host has resolvable recipients, the
-  signing key is loaded, and the token store is readable. Otherwise `503`. The body lists each check as `ok` or `failing`, with no further
-  detail (details go to the log).
+  signing key is loaded, and the token store is readable. Otherwise `503`. The body lists each
+  check as `ok` or `failing`, and the SHA-256 and signer of the loaded policy and `.sops.yaml`
+  (F82), which are public; any other detail goes to the log.
 - **N15 (must).** The binary has a `mintmark healthcheck` subcommand that calls `/readyz` locally
   and exits 0 or 1, so the image's `HEALTHCHECK` works in an image with no shell or `curl`.
 - **N16 (should).** Both health endpoints are cheap enough for an external monitor to poll every
@@ -951,8 +1676,9 @@ Two kinds of problem, handled differently:
   {"ts":"2026-12-03T04:05:06Z","level":"info","event":"mint","outcome":"minted",
    "request_id":"0b7d...","token_id":"tok_7Q2mX4","token_name":"agent-cloud",
    "client":"203.0.113.9","host":"app-host-02","service":"myapp",
-   "names":["MYAPP_JWT_SECRET","MYAPP_DB_PASSWORD"],"rotation":"allowed","dry_run":false,
-   "file_sha256":"9f2c...e41a","duration_ms":41}
+   "secrets":[{"name":"MYAPP_JWT_SECRET","rotation":"allowed","content_sha256":"9f2c...e41a"},
+              {"name":"MYAPP_DB_PASSWORD","rotation":"allowed","content_sha256":"77ab...0c19"}],
+   "dry_run":false,"duration_ms":41}
   ```
 
   `outcome` is one of `minted`, `validated` (dry run), `refused` (with the error code) or
@@ -972,7 +1698,9 @@ Two kinds of problem, handled differently:
   path prefix. Optional native TLS for use without a proxy. How the operator exposes it, and what
   protection sits in front, is outside the minter's design.
 - **N23 (must).** One static binary for every role: the service (`mintmark serve`), the client
-  (`mintmark mint`), the verifier (`mintmark verify`) and the admin commands. Idle memory under
+  (`mintmark mint`), the verifier (`mintmark verify`), the deploy step (`mintmark render`), the
+  operator's commands (`sign`, `seal`, `edit`, `rekey`, `move`, `policy check`, `trust`) and the
+  admin commands. Idle memory under
   50 MB; starts in under a second. The image's start command is `mintmark serve`, so nobody types
   it. Running `mintmark` with no subcommand prints help and starts nothing, so the binary never
   starts a server by accident in CI or on a workstation.
@@ -1012,8 +1740,9 @@ services:
 
 - **N25 (must).** The README covers: what it is and is not for; the threat model (section 9); a
   quick start; configuration reference; signing the policy; token administration and the
-  emergency stop; integrating with a repository (section 8); choosing `rotation`; verifying a
-  receipt by hand; signing-key rotation; installing the binary; installing the skill; and host
+  emergency stop; integrating with a repository (section 8), with a Komodo walkthrough;
+  choosing `rotation`; adding, rotating, moving and deleting a secret, pointing to the operator
+  guide's runbooks (F80); verifying a receipt by hand; signing-key rotation; installing the binary; installing the skill; and host
   advice for the minter: no swap, or encrypted swap, since plaintext briefly in memory (F8)
   could otherwise be written to disk.
 - **N26 (must). The binary installs as an ordinary command,** runnable from any directory:
@@ -1030,67 +1759,137 @@ services:
 ## 8. Integrating a repository
 
 Mintmark produces sound files. Whether they are **used** soundly depends on the integrating
-repository. The README must list these obligations, and v1 should ship examples of each.
+repository. The README must list these obligations, and v1 ships an example of each.
 
-1. **A path convention** for minted files, matching the minter's `path_template`, and a
-   `.sops.yaml` rule whose `path_regex` covers it, listing the same recipients as the host's
-   other secrets (so the operator can still re-key or inspect minted files with their own key).
-2. **Each deploy host verifies before it decrypts. This is the security boundary.** The
-   operator pins the minter's public key on each host once, by hand (F58), and the deploy step
-   runs `mintmark verify --allowed-signers /etc/mintmark/allowed_signers` before decrypting any
-   minted file. A file without a valid receipt is not decrypted, and the deploy stops. The pinned
-   file must never be deployed from the repository.
-3. **CI runs `mintmark verify` on every change, with `--base` set to the target branch**, so the
-   trust files are read from the base branch and rotation protection is enforced (F59, section
-   4.9). This is early feedback for mistakes, not the guard against a hostile change: a change can
-   edit the CI workflow too.
-4. **The deploy step decrypts all of a host's secret files**, the hand-written `.env.sops` plus
-   every minted file, into the single `.env` that Docker Compose reads, and **fails if any
-   variable name appears in more than one file**. A silent "last one wins" would let a minted
-   file override a hand-entered secret.
-5. **The deploy step fails closed:** if any file fails verification or fails to decrypt, the
-   previous `.env` stays in place and the deploy stops.
-6. **Trust files and CI workflows need the operator's review, enforced by the Git host.** The
+1. **A path convention** for secret files, matching the minter's `path_template`, and a
+   `.sops.yaml` rule per host whose `path_regex` covers **the host's whole directory**, listing
+   the host's own key and the operator's keys (F68), so the operator can re-key, move or
+   inspect any of them. A repository whose rules name single files (such as
+   `hosts/app-host-02/\.env\.sops$`) widens each to the directory
+   (`hosts/app-host-02/.*`) when it adopts Mintmark, or minted files under `secrets/` match no
+   rule and every mint is refused. No two hosts may have identical recipients (F74). Every
+   host that decrypts needs a `sops` that reads post-quantum age keys (3.12.0 or later), and new
+   keys are made post-quantum: `age-keygen` does so by default from age 1.4.0, and needs `-pq`
+   on 1.3.
+2. **Each deploy host runs `mintmark render` before `docker compose up`. This is the security
+   boundary.** The operator pins the minter's and the operator's public keys on each host once,
+   by hand (F58), and the deploy step runs `mintmark render` (F71), which verifies, checks the
+   ledger, decrypts and writes the `.env`, failing closed. The pinned files must never be
+   deployed from the repository.
+3. **CI runs `mintmark verify` on every change, with `--base` set to the target branch** and
+   `--operator-signers` set, so the trust files are read from the base branch, rotation is
+   enforced, and the change summary is printed for the reviewer (F14, F59). This is early
+   feedback for mistakes, not the guard against a hostile change: a change can edit the CI
+   workflow too. The host's `render` is the guard.
+4. **The decrypted `.env` is never committed.** `render` writes plaintext into the repository
+   checkout on the host, so `.gitignore` must exclude every `.env` it writes (`hosts/*/.env`, or
+   the layout's equivalent). As a guard for hosts that can push, `mintmark verify` fails if the
+   repository holds any file named `.env` that is not SOPS-encrypted.
+5. **Trust files and CI workflows need the operator's review, enforced by the Git host.** The
    trust files are `.sops.yaml` (who can decrypt), `allowed_signers` (whose receipts count in
    CI) and the operator signers file. A `CODEOWNERS` rule naming the operator for those files and
    for the CI workflow files, plus a branch rule requiring code-owner review, is strongly
    recommended. GitHub reads `CODEOWNERS` from the **base** branch, so a change cannot remove
-   itself from the rule. The operator signatures on the policy and on `.sops.yaml` are a further
-   line behind that review (section 4.8): a bad change that is merged anyway is refused by the
-   minter unless the operator signed it. Changing `.sops.yaml` therefore also means signing it
-   again.
-7. **Compose files reference minted secrets the strict way:** `${MYAPP_JWT_SECRET:?minted}`, so a
-   missing value stops the deploy instead of starting the app without it.
-8. **Minted files stay minted.** A person never edits one by hand: its receipt would stop
-   verifying. A value that must be hand-set belongs in the hand-written `.env.sops`.
-9. **Minted files are never converted by Git.** `.gitattributes` marks them so line endings are
+   itself from the rule. The operator signatures on the policy, `.sops.yaml` and seals are a
+   further line behind that review (section 4.8): a bad change that is merged anyway is refused
+   by the minter or the host unless the operator signed it.
+6. **Compose files reference minted secrets the strict way:** `${MYAPP_JWT_SECRET:?minted}`, so a
+   missing value stops the deploy instead of starting the app without it. Two services on one
+   host that need the same value (an app and its database) both reference the one minted name.
+7. **Secret files are never edited by hand, except hand-written ones, which are sealed after
+   every edit.** A minted file edited by hand stops verifying. A value a person must set belongs
+   in the hand-written `.env.sops`, edited with `mintmark edit`, which seals it (F72, F77).
+8. **Secret files are never converted by Git.** `.gitattributes` marks them so line endings are
    left alone on every platform (F60):
 
    ```text
    *.env.sops -text
+   .env.sops -text
+   *.sops.yaml -text
+   *.sops.json -text
    *.mint -text
+   *.seal -text
+   *.accept -text
+   mintmark.index -text
    ```
 
-10. **A change to a minted file alone triggers a deploy.** Adding a service changes its compose
-    file too, so any deploy tool notices. Rotating a secret does not: the only change is the
-    minted file. A deploy tool that redeploys only when its tracked files change (Komodo, for
-    example, deploys a change only to files it is configured to watch) would never apply the
-    new value, and the app would keep running with the old one. The deploy tool must treat a
-    change to any file under the minted-secrets path as a change to that host: watch the
-    directory, or list each file, whichever the tool supports.
+9. **A change to a secret file alone triggers a deploy.** Adding a service changes its compose
+   file too, so any deploy tool notices. Rotating a secret does not: the only change is a secret
+   file. A deploy tool that redeploys only when its tracked files change would never apply the
+   new value, and the app would keep running with the old one. The deploy tool tracks the
+   host's secrets index (F81) and its hand-written `.env.sops`, or watches the folder if it can.
+10. **The minter follows `.sops.yaml`.** Where the minter is deployed from the same repository,
+    its deployment tracks `.sops.yaml` and `.sops.yaml.sig`, so a re-key redeploys it. Where it
+    is installed by hand, the operator copies both files to it after every re-key (F82).
+11. **Re-keying follows section 4.9:** edit `.sops.yaml`, run `mintmark rekey` (F78), commit the
+    result, and update the minter (item 10). CI passes it through F59's re-key exception, and
+    the host's check is unchanged, since receipts and dotenv seals are unchanged.
+12. **Moving a secret to another host follows F69:** `mintmark move` (F79), with the compose
+    changes, in one commit.
+
+**Layouts.** Mintmark fits the folders an integrator already deploys from, rather than
+dictating them. Common shapes:
+
+- **A folder per host** holding one or more compose projects that share the folder's `.env`
+  (Compose reads `.env` from a project's folder): `render --dir hosts/app-host-02`, run before
+  each project's deploy. Two projects deploying at once take turns on the ledger (F73).
+- **A folder per app**, each with its own compose file and `.env`: `render --dir
+  hosts/app-host-02 --service myapp --include hosts/app-host-02/myapp/.env.sops --out
+  hosts/app-host-02/myapp/.env`, so each app's `.env` holds only its own secrets.
+- **A project deployed by hand** next to one the deploy tool manages runs the same `render` by
+  hand before `docker compose up`.
+
+**The reference setup: Komodo.** Komodo pulls the repository on a push and redeploys a stack.
+The integration is:
+
+- **Make `mintmark` and `sops` available where Komodo runs a stack's pre-deploy command**, at
+  pinned, checksum-verified versions. Komodo's Periphery agent usually runs as a container, and
+  runs the command inside it. `mintmark` is a static binary that runs in any Linux container,
+  so the recommended way is to keep both binaries on the host and bind-mount them, which
+  survives Periphery upgrades with no custom image:
+
+  ```yaml
+  # added to the Periphery container's compose entry
+  volumes:
+    - /opt/mintmark/bin:/opt/mintmark/bin:ro        # mintmark and sops, pinned versions
+    - /etc/mintmark:/etc/mintmark:ro                # pinned minter and operator keys (F58)
+    - /var/lib/mintmark:/var/lib/mintmark           # the ledger, which must persist (F73)
+    - /etc/age/host.key:/etc/age/host.key:ro        # the host's age key, wherever it lives
+  environment:
+    SOPS_AGE_KEY_FILE: /etc/age/host.key
+  ```
+
+  `/etc/mintmark` comes from the host, never from the repository. Running the Mintmark image
+  through the Docker socket instead works too, but pulls an image on every deploy and needs
+  host and container paths to match.
+- **Set the stack's pre-deploy command** to `/opt/mintmark/bin/mintmark render --dir . --out
+  .env`, run in the stack's run directory (the host's folder, or the app's), replacing any
+  decrypt script. A non-zero exit stops the deploy, and the running containers keep their old
+  configuration.
+- **Track the secrets in the stack's configuration files**, so a secret change redeploys it
+  (item 9): `secrets/mintmark.index` and `.env.sops`, each requiring a redeploy. Komodo tracks
+  named files, so the index is what makes a newly minted secret deploy without editing the
+  stack.
+- **If the minter itself is a Komodo stack,** track `.sops.yaml` and `.sops.yaml.sig` in its
+  configuration files the same way (item 10).
+- **Gate deploys on CI** where possible: deploy from a branch that only receives merges that
+  passed CI. The host's `render` does not depend on this; it only saves a failed deploy.
+
+The same steps (install, pre-deploy command, redeploy on secret changes, and the minter
+following `.sops.yaml`) apply to any deploy tool. The README carries the Komodo walkthrough and a generic shell example.
 
 ```mermaid
 flowchart TD
     pr["Change pushed"] --> v{"CI: mintmark verify --base<br/>(early feedback)"}
-    v -->|"missing receipt, bad signature,<br/>moved or edited file, wrong recipients,<br/>plaintext value, forbidden rotation,<br/>trust file changed"| fail["CI fails"]
-    v -->|pass| other["Other repository checks"]
-    other --> merge["Merge"]
-    merge --> deploy["Deploy step on host"]
-    deploy --> hv{"Host: mintmark verify<br/>against the pinned key<br/>(security boundary)"}
-    hv -->|"no valid receipt"| stop
-    hv -->|pass| dec{"Decrypt .env.sops +<br/>secrets/*.env.sops"}
+    v -->|"no receipt or seal, bad signature,<br/>edited file, wrong recipients,<br/>plaintext value, forbidden rotation,<br/>trust file changed"| fail["CI fails"]
+    v -->|"pass: summary of added, rotated,<br/>moved and deleted secrets"| review["Review"]
+    review --> merge["Merge"]
+    merge --> deploy["Deploy tool pulls"]
+    deploy --> r{"Host: mintmark render<br/>verify against pinned keys,<br/>check ledger (security boundary)"}
+    r -->|"no valid receipt or seal,<br/>forbidden change, rollback"| stop
+    r -->|pass| dec{"Decrypt every secret file<br/>with sops and the host key"}
     dec -->|"decrypt error or<br/>duplicate name"| stop["Deploy stops,<br/>old .env kept"]
-    dec -->|ok| up["Write .env, compose up"]
+    dec -->|ok| up["Write .env, update ledger,<br/>compose up"]
 ```
 
 ### 8.1 First setup
@@ -1100,27 +1899,35 @@ order. Each step depends on the one before it. The README turns this into a walk
 
 1. **Deploy the container** with `mintmark.yaml` and an unsigned draft `policy.yaml`.
    `/readyz` reports which checks are failing.
-2. **Make an operator key** on your workstation (`ssh-keygen -t ed25519 -f
-   ~/.ssh/mintmark-operator`) and trust its public half on the minter: `docker exec mintmark
-   mintmark operator-key add "<public key>"`.
-3. **Check and sign the policy:** `mintmark policy check`, then `ssh-keygen -Y sign`. Sign
-   `.sops.yaml` too if hosts use it (F42). Deploy the signatures. `/readyz` turns green.
-4. **Record the minter's signing key.** Note the fingerprint from `docker exec mintmark mintmark
+2. **Make an operator key** on your workstation, preferably on a security key (`ssh-keygen -t
+   ed25519-sk -f ~/.ssh/mintmark-operator`; plain `-t ed25519` works too, F39) and trust its
+   public half on the minter: `docker exec mintmark
+   mintmark operator-key add "<public key>"`. Commit the public half to the repository's
+   operator signers file too.
+3. **Check and sign the policy and `.sops.yaml`:** `mintmark sign` (F75), which runs
+   `mintmark policy check` first. Deploy the signatures. `/readyz` turns green.
+4. **Widen `.sops.yaml`'s rules** to cover each host's whole directory (section 8, item 1),
+   then **seal the existing hand-written secret files**, of every format: `mintmark seal --all`
+   (F76). Each needs one touch.
+5. **Record the minter's signing key.** Note the fingerprint from `docker exec mintmark mintmark
    signing-key show`. Commit the public key to the repository's `allowed_signers` for CI.
-5. **Pin it on each deploy host:** `mintmark trust add`, confirming the fingerprint from step 4
-   (F58). Add the verify step to each host's deploy (section 8, item 2).
-6. **Issue a token** for each requester: `docker exec -it mintmark mintmark token create`.
-7. **Mint a test secret** with `--dry-run`, then for real, and watch it through CI and a
+6. **Set up each deploy host:** pin the minter's key with `mintmark trust add`, confirming the
+   fingerprint from step 5 (F58), and the operator's key with `mintmark trust add-operator`;
+   start its ledger with `render --init-ledger` on its first deploy; then replace the host's
+   deploy step with `mintmark render` (section 8, item 2).
+7. **Issue a token** for each requester: `docker exec -it mintmark mintmark token create`.
+8. **Mint a test secret** with `--dry-run`, then for real, and watch it through CI and a
    deploy.
 
 ```mermaid
 flowchart LR
     a["1. Deploy<br/>(not ready)"] --> b["2. Trust<br/>operator key"]
-    b --> c["3. Check and<br/>sign policy<br/>(ready)"]
-    c --> d["4. Record<br/>signing key"]
-    d --> e["5. Pin key on<br/>each host"]
-    e --> f["6. Issue<br/>tokens"]
-    f --> g["7. Test mint"]
+    b --> c["3. Sign policy<br/>and .sops.yaml<br/>(ready)"]
+    c --> d["4. Seal hand-<br/>written files"]
+    d --> e["5. Record<br/>signing key"]
+    e --> f["6. Set up<br/>each host"]
+    f --> g["7. Issue<br/>tokens"]
+    g --> h["8. Test mint"]
 ```
 
 ---
@@ -1130,28 +1937,41 @@ flowchart LR
 | Threat | Mitigation |
 |---|---|
 | Requester asks for its own key to be added as a recipient | Requests cannot name recipients (F5); recipients come only from the operator-signed policy or `.sops.yaml` (F28, F42) |
-| Requester commits a file it made itself, with a value it knows | Every minted file needs a valid receipt from the minter's key (F11, F14). The deploy host checks it against a key pinned by hand, so the file can be merged but not deployed (F58, section 8) |
+| Requester commits a file it made itself, with a value it knows | Every secret file needs a valid receipt from the minter's key or a seal from the operator's (F11, F72, F14 check 1). The deploy host checks both against keys pinned by hand, so the file can be merged but not deployed (F58, F71) |
+| Requester replaces the hand-written `.env.sops` with one it encrypted itself | The replacement has no valid operator seal, so CI and the host refuse it (F72) |
+| Requester adds an encrypted configuration file (YAML, JSON) with values it chose, and mounts it into a container | Every SOPS file of any format needs a receipt or a seal, and `render` checks them all, even those it does not decrypt (F14, F71) |
+| Requester commits a plaintext `.env`, or a host with push rights commits the one `render` wrote | `.env` is git-ignored (section 8, item 4); `mintmark verify` fails on any unencrypted `.env` in the repository |
 | Requester adds its own key to `allowed_signers` in the same change, and signs its own receipt | CI reads trust files from the base branch and fails on any change to them (F59). The deploy host never reads `allowed_signers` from the repository: it uses its pinned key |
-| Requester edits the CI workflow so the check passes without checking | CI is early feedback only; the deploy host's check is the boundary. Code-owner review of workflow files (section 8, item 6) |
+| Requester edits the CI workflow so the check passes without checking | CI is early feedback only; the deploy host's check is the boundary. Code-owner review of workflow files (section 8, item 5) |
 | Requester smuggles a chosen value through the request | There is no value field and no template syntax (F2); unknown fields are rejected |
 | Requester names a variable with the SOPS unencrypted suffix, leaving it in plain text | Such names are refused (5.2), and every value is encrypted whatever the rule says (F5); the verifier checks (F14) |
-| A signed file copied to another service or host | The receipt binds the path (F12); the verifier checks it and the recipients (F14) |
-| An old minted file committed again (rollback of a secret) | Visible in the Git diff; optional maximum receipt age for rotatable secrets (F17). Restoring a `rotation: forbidden` file is allowed, because it is the only way to restore a service with its data |
+| A minted file copied to another host, to expose it to that host's containers | The copy keeps the old host's recipients, so it fails the recipient check at the new path (F14, check 4) and could not be decrypted there anyway; changing recipients needs a private key. Hosts with identical recipients, where a copy would pass, are refused by the policy (F74) |
+| A minted file copied or renamed within one host | Harmless: every container on a host can already read every secret on it (section 3.2). The duplicate-name check catches a copy (F14, check 9) |
+| An old secret file committed again (rollback to a value that may have leaked) | The host refuses a secret older than the one it last deployed, unless the operator signed an approval for exactly that change (F73, F83); the verifier's summary shows it; optional maximum receipt age in CI (F17). Restoring a deleted `rotation: forbidden` secret with its original value is allowed, because it is the only way to restore a service with its data |
 | A minted file overrides a hand-entered secret of the same name | Service-prefixed names (F64); `mintmark verify` catches any collision before merge (F14, check 9); the deploy step fails on duplicate names as a last line (section 8) |
-| A rotated secret that never reaches the host, so the app keeps the old value | The deploy tool treats a change to any minted file as a change to the host (section 8, item 10) |
+| A rotated secret that never reaches the host, so the app keeps the old value | The deploy tool tracks the host's secrets index, which every rotation changes (F81, section 8, item 9) |
 | Token sent in clear text over plain HTTP | The client refuses `http://` except to loopback, unless explicitly allowed (F63) |
-| Re-minting a secret that must never change (one that encrypts stored data) | Marked `rotation: forbidden` at creation, signed into the receipt; `mintmark verify --base` refuses the change (section 4.9) |
-| Requester edits `.sops.yaml` (who can decrypt) in its own branch | CI fails on the changed trust file (F59); code-owner review (section 8, item 6); and the minter refuses it without a valid operator signature (F42) |
+| Re-minting a secret that must never change (one that encrypts stored data) | Marked `rotation: forbidden` at creation, signed into the receipt; `mintmark verify --base` refuses the change (section 4.9), including under a new file name or after a delete; and the host refuses it too (F73), so a merged change past CI still cannot destroy the data. A deliberate change needs the operator's signed approval (F83) |
+| A forged approval for a forbidden change | Approvals are signed by the operator key, checked against the base ref in CI and the pinned key on the host, and bind the exact old and new content hashes, so one cannot be reused (F83) |
+| The minter keeps encrypting to old recipients after a re-key | New mints fail the recipient check in CI with the cause named; the minter reports which `.sops.yaml` it has loaded; `rekey` reminds the operator (F82) |
+| A newly minted secret never deploys, because the deploy tool does not track its file | The secrets index changes with every mint and is the file the deploy tool tracks; the verifier keeps it exact (F81) |
+| Requester edits `.sops.yaml` (who can decrypt) in its own branch | CI fails on the changed trust file (F59); code-owner review (section 8, item 5); and the minter refuses it without a valid operator signature (F42) |
 | Requester edits the minter's policy, where it is deployed from the same repository (adding a host, or an inline recipient) | The minter refuses any policy not signed by a trusted operator key, and keeps its last valid one (F41). The operator key can only be changed from inside the container (F40) |
 | Requester adds a container that reads an existing secret via compose interpolation | **Outside the minter.** Review of compose changes before merge (section 3.2) |
 | Stolen API token | Token can only mint files the thief cannot decrypt; scoped to hosts; expires; revocable individually, or all at once as an emergency stop (F24); rate-limited; every use audited |
-| Compromise of the operator's key | The attacker can sign a policy, but still needs a change deployed to the minter and every new mint still passes through CI and review. Remove the key (F40) and add a new one |
+| Compromise of the operator's key | The attacker can sign a policy, a `.sops.yaml` or a seal, but still needs a change deployed to the minter or merged, every change still passes through CI and review, and re-keying or moving a file needs an age private key, which the operator key is not. A forged seal on a hand-written file is the most direct use of a stolen key, which is why it should be a security key. Re-sign with a trusted key, then revoke the stolen one in all three places (F70). A security-key operator key cannot be copied, only stolen with the device and its PIN (F39) |
 | Host enumeration | One response for unknown and unpermitted hosts (F27) |
 | Values leaking through logs or errors | Never logged or echoed (N2, 5.4), enforced by tests (N12) |
 | Malformed input exploiting the parser | Strict schema, size and time limits, fuzzing (N3, N6, N12) |
 | Server-side request forgery | The minter makes no outbound requests (N7) |
 | **Compromise of the minter's host** | **Accepted risk.** An attacker controlling it sees values minted from then on and can sign arbitrary receipts. Not mitigated in v1. Previously minted secrets are not exposed, because the minter keeps no values and holds no decryption key. Run it on a host already trusted with comparable secrets |
 | Compromise of the signing key alone | Rotate it (F34): remove the old key from every host's pinned file and from `allowed_signers`, or give it a `valid-before` date |
+| A future quantum computer opens files copied from the repository today, by working out a private key from a public key in `.sops.yaml` | Post-quantum recipients by default; a classic recipient is refused unless the operator signs a policy allowing it, because SOPS lets the weakest recipient open the file (F66) |
+| A re-key used to slip in a changed value, or a recipient the operator did not choose | The receipt still binds every line but the recipients, so any value or setting change fails (F65); the new recipients must match an operator-signed `.sops.yaml` (F59, F67); the minter never re-keys and holds no key that could (N1) |
+| A recipient line broken on purpose, so the file verifies but will not decrypt | Denial of service only, never disclosure (F65). With `--base`, recipient lines may change only with the recipient set (F67); the host fails closed and keeps the old `.env` (F71) |
+| A file crafted so the verifier and `sops` read it differently (an extra `sops_` line, a duplicate key) | The content hash covers every line but the recipient lines, and the verifier parses strictly and refuses anything it does not recognise (F65) |
+| A host's own key is lost, taking its `rotation: forbidden` secrets with it | Operator recipients on every host, enforced by default (F68), so the operator's key can always re-key the file for a rebuilt host |
+| Malware on the operator's workstation signs a policy | A security-key operator key needs a touch for every signature and cannot be copied (F39) |
 | A substituted key at pinning time (something impersonating the minter during `trust add`) | The operator confirms the fingerprint against `signing-key show` run on the minter's own host before the key is written (F58) |
 | Denial of service | Rate limits, concurrency cap, timeouts (N5, N6). The minter is never on a deploy's critical path: if it is down, new secrets wait, and running services are unaffected |
 
@@ -1164,15 +1984,31 @@ flowchart LR
   and then single sign-on, which is a large new attack surface on a service whose value is being
   trustworthy. Revisit only with a strong use case.
 - **Human authentication of any kind** beyond host access for token administration.
+- **Protecting the operator's private keys.** The operator's signing key and their age keys are the
+  operator's responsibility, outside Mintmark: where they are kept, how they are backed up and
+  who can reach them. Mintmark recommends a security key (F39) and a second trusted key (F70),
+  and enforces neither. It can see an operator key's **type** (`sk-ssh-ed25519@openssh.com`), not
+  where the private half lives: a software authenticator can produce the same type. Device
+  attestation is therefore out of scope, and no setting requires `sk-` key types, since that would
+  add friction without adding proof.
 - **Writing to Git.** The minter never pushes, opens pull requests or holds repository
   credentials. The requester commits.
-- **Decrypting, reading or changing existing files.** Never, by design (N1).
+- **Decrypting, reading or changing existing files, by the minter.** Never, by design (N1).
+  That includes re-keying and moving, which need a private key: they are `sops updatekeys`, run
+  by the operator, through `mintmark rekey` and `mintmark move` on the operator's workstation
+  (F78, F79). On deploy hosts, `mintmark render` has decryption done by the
+  `sops` command line with the host's key, which `render` itself never touches (F71).
+- **One secret shared by several hosts** (a database password that an app on one host and the
+  database on another must both know). v1 mints for one host at a time. A candidate for v2: a
+  policy-defined group of hosts whose recipients are combined, minted as one file with one
+  receipt, `minted_for` naming the group.
 - **Key pairs** (a secret with a public half the app also needs in plain configuration, such as
   VAPID or JWT signing key pairs). A strong candidate for v2: return the public half unencrypted
   alongside the file.
 - **Secrets a person must know** (admin passwords). Would need delivery to a password manager,
   and therefore credentials for one. Not planned.
-- **Formats other than dotenv** (SOPS YAML and JSON). Easy to add later if asked for.
+- **Minting formats other than dotenv** (SOPS YAML and JSON). Easy to add later if asked for.
+  Hand-written files of any format are already covered by seals (F72).
 - **Recipients other than age** (PGP, cloud KMS). A candidate after v1: the SOPS code the minter
   links already supports them (section 12), so the work would be in the policy, verification and
   tests, not in encryption.
@@ -1180,8 +2016,8 @@ flowchart LR
 - **Placing secrets anywhere.** Mintmark returns ciphertext and a receipt. It never writes to a
   vendor, a secret store or a repository, and so holds no credential that could.
 - **Knowing what secrets are for.** No built-in lists of protected names or secret classes. What
-  a secret is for is recorded by the requester (`rotation`) and enforced in CI, not known to the
-  minter.
+  a secret is for is recorded by the requester (`rotation`) and enforced in CI and on each host
+  (F73), not known to the minter.
 - **Audit integrations** (SOPS's Postgres audit feature, shipping the audit log to an external
   system). v1 writes its own audit log (section 7.3). Supporting established auditing norms is a
   candidate for later.
@@ -1208,6 +2044,13 @@ flowchart LR
 | Minter holds a host's age private key and adds values to the existing encrypted file | It could then read and **overwrite** every existing secret for that host, and the key becomes a high-value target behind a network listener. One accidental "mint" of an existing name could destroy an app's data, where that secret encrypts stored data |
 | A CI job (e.g. a GitHub Actions workflow) that mints and commits | Viable, with nothing to host. Rejected for this project: plaintext values would exist on the forge's CI runners, it ties the tool to one forge, and a self-hosted service is the point of the exercise |
 | Generate secrets on the host at deploy time, never in Git | The common Kubernetes pattern (secret generators). Needs no endpoint at all, but secrets then live only on the host and in its backups, so the repository is no longer enough to rebuild a host |
+| Binding the receipt to the file's path, with an operator-signed move note to change it (v0.3) | Keeping a file on its host is already the encryption's job: a copy carries the old host's recipients and fails the recipient check, and changing them needs a private key. The binding added nothing beyond that, and made every move a three-step signed ritual with an operator key pinned on every host for it. Replaced by a policy rule that keeps hosts' recipients apart (F74), with `minted_for` kept in the receipt as a signed record (F12) |
+| One minted file per service, with `rotation` for the whole file (v0.3) | A service could not gain a secret later without every existing one getting a new value, and a service mixing a forbidden key with a rotatable one could not rotate the second without destroying the first. One file per secret (F4) costs more files and a few kilobytes each |
+| Approving a forbidden change on each host's shell (`render --accept`) | Needed a shell on every affected host, inside a container where the deploy tool runs `render` there, and in the middle of an incident. A signed approval in the pull request (F83) carries the same trust (the operator key) to every host at once and is visible in review. The host shell remains as break glass (`mintmark ledger accept`) |
+| A layout flag (`--path-template`) for the verifier to tell hosts apart | A second place for the layout, editable by a change. Hosts are told apart by their recipients, which F74 keeps unique, and minted secrets by their signed `minted_for` and `name` |
+| Seals on YAML and JSON files that ignore their recipients, as dotenv seals do | Needs a canonical form of each format's nested metadata, where subtle bugs hide. Whole-file seals, re-sealed by `rekey`, cost one touch per such file per re-key |
+| A deploy script per integrator, from a documented example | The deploy step is the security boundary and has several rules (verify first, every file, duplicates, fail closed, rotation). A script copied and adapted by each integrator would make the boundary only as good as the weakest copy. `mintmark render` (F71) does it in one tested place, and leaves decryption to `sops` so it never handles a key |
+| A re-key operation in the minter, or a `rekey` that takes recipient keys as arguments | Re-keying needs a private key to unlock the data key, and the minter accepts none (N1). Recipients given as arguments would be a second, unsigned source of truth beside `.sops.yaml`. So `mintmark rekey` (F78) runs on the operator's workstation, reads recipients only from the `.sops.yaml` the operator edited and signs, and leaves the key-handling to `sops updatekeys`. What the verifier had to add was the ability to *recognise* a re-key: receipts that bind content rather than recipients (F65) and acceptance of an operator-signed recipient change (F67) |
 | A full secrets manager (Vault, Infisical and similar) | Solves a larger problem with a larger system: a server that holds every secret, in place of the SOPS files the environment already uses. Mintmark adds one narrow capability to an existing SOPS workflow |
 
 ### Prior art
@@ -1272,9 +2115,23 @@ None at present.
   - **Plaintext in memory (F8)** can be overwritten only in the minter's own buffers and the
     data key: SOPS holds values as Go strings, which cannot be. Hence no crash dumps (N8) and
     the swap advice in the README (N25).
+- **Receipts bind content, not recipients (F65).** Checked on 2026-12-05 with sops 3.13.3 and
+  age 1.4.0: `sops updatekeys`, moving a file from one recipient to another, rewrote only the
+  recipient lines (`sops_age__list_N__map_recipient` and `__map_enc`). Both encrypted values,
+  `sops_mac` and `sops_lastmodified` stayed byte-for-byte identical, and the removed recipient could
+  no longer decrypt. Hashing the whole file would have made every re-key look like a new value.
+- **Post-quantum by default (F66).** Checked the same day: a minted-size file with one
+  post-quantum recipient is about 5 KB, and each further recipient adds about 4.4 KB. SOPS
+  accepted a file locked to one classic and one post-quantum key without warning, and the classic
+  key alone opened it.
 - **Receipt location: a sidecar `.mint` file per minted file.** One signed manifest per host
   directory would mean fewer files, but two branches minting for the same host at once would
   conflict over it.
+- **One file per secret (F4).** With the post-quantum file sizes above, a secret file with the
+  usual three recipients is about 14 KB, plus a receipt of about 1 KB. A host with twenty
+  services of four secrets each holds about 1.2 MB of them: no burden for Git. `render` runs
+  `sops` once per file; milestone 6 measures that on a host of this size and batches it if the
+  time matters.
 - **Comments: in the receipt, not the encrypted file.** Readable by reviewers, covered by the
   signature, never mistaken for secret content, and independent of how SOPS handles comment
   lines in dotenv files.
@@ -1298,6 +2155,9 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
 - **`CHANGELOG.md`** or release notes per version.
 - **A SOPS upgrade runbook** (`docs/upgrading-sops.md`), the steps in N10, written by the
   release milestone and followed for every SOPS version change after it.
+- **The operator guide** (`docs/operator-guide.md`): the runbooks of F80, one per operator
+  task, each written and checked against the local test kit in the milestone that builds its
+  commands, and collected for the release.
 - **The skill** (F56) and **integration examples**: a CI step, a deploy-time verify and decrypt
   script, and a `.gitattributes` and `CODEOWNERS` to copy.
 - **The local test kit** (`examples/local/`, section 14): runs the whole system on one computer
@@ -1326,16 +2186,25 @@ with minting rather than after it.
    [decision record 0001](decisions/0001-encrypt-with-sops-in-process.md).
 2. **Receipt format, `mintmark verify` and the project's CI.** The receipt format (4.2,
    including `rotation`, F45) and the verifier (4.3), with CI mode (`--base`, F59) and
-   rotation protection (F46 to F48). Works offline against hand-made test files, and is useful in
-   an integrating repository's CI before any server exists. Built first because it is the half
-   that makes the system trustworthy, it is small, and it fixes the receipt format before
-   anything depends on it. Also the first real code, so it brings the repository's own CI: every
+   rotation protection (F46 to F48), keyed by variable name. Works offline against hand-made test
+   files, and is useful in an integrating repository's CI before any server exists. Built first
+   because it is the half that makes the system trustworthy, it is small, and it fixes the
+   receipt format before anything depends on it. The receipt binds content rather than
+   recipients or location (F12, F65), with strict parsing; the verifier recognises a re-key (F67)
+   and a move (F69), prints the change summary, and applies the post-quantum rule (F66) from the
+   start.
+   Also the first real code, so it brings the repository's own CI: every
    push and pull request runs the build, `go vet`, the tests and `govulncheck`, with the pinned
    `sops` command line installed; workflow actions are pinned by commit; and Renovate raises
    dependency updates (N10).
 3. **Operator-signed policy.** The policy format (4.8), signing and checking it
-   (`mintmark policy check`), signed `.sops.yaml` (F42, F43), and the operator-key commands. No
-   server yet: the commands work on a data directory. Brings the local test kit.
+   (`mintmark policy check`), signed `.sops.yaml` (F42, F43), `allow_classic_recipients` (F66),
+   operator recipients (F68), separate hosts (F74), and the operator-key commands, accepting
+   security-key operator keys (F39). Brings seals too (F72: `mintmark seal`, `trust
+   add-operator` and the verifier's seal check), since they need operator keys, `mintmark sign`
+   (F75), the operator commands `edit`, `rekey` and `move` (F77 to F79), approvals (F83), and
+   the operator key lifecycle (F70). No server yet: the commands work on a data directory and a test repository.
+   Brings the local test kit, and the first runbooks of the operator guide (F80).
 4. **`mintmark serve`: minting with tokens.** Configuration and startup checks (6.1 to 6.3), the
    signing key (4.6), host recipients from the signed policy (4.5), API tokens and their admin
    commands (4.4), and `POST /v1/mint` (4.1, section 5), with the process-level protections in
@@ -1345,8 +2214,11 @@ with minting rather than after it.
    long as they still land before minting is usable.
 5. **Hardening and operations.** Rate limits, timeouts and concurrency caps (N5, N6), response
    headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
-   (F30) and API discovery (4.7).
-6. **`mintmark mint`, the client,** and `mintmark trust add` (4.10).
+   (F30), API discovery (4.7), and reporting the loaded trust files (F82).
+6. **`mintmark mint`, the client, and `mintmark render`, the deploy step,** with the host
+   ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
+   4.14). With this milestone the local test kit runs the
+   whole loop: mint, verify, render, compose up.
 7. **Release:** binaries, signed image, SBOM, skill, README, integration examples and the SOPS
    upgrade runbook (N10, N11, section 13). Ready to share. Mostly release engineering and
    writing; its feature spec may be little more than a checklist.
@@ -1357,11 +2229,147 @@ with minting rather than after it.
   can add a new app with random secrets to a repository integrated as in section 8, and the app
   starts on the host with those secrets, with no person touching a secret or a key.
 - A deliberately hostile requester, trying each attack in section 9, gets every attempt refused
-  by the minter or caught by `mintmark verify`.
+  by the minter, caught by `mintmark verify`, or refused by `mintmark render` on the host.
 - The test suite in N12 passes, including the no-values-in-logs tests.
 - A merged but unsigned change to the policy or `.sops.yaml` is refused by the running minter,
   and a change to a `rotation: forbidden` file fails CI.
 - A forged file that reaches `main` past a tampered CI is still refused at the deploy host,
-  which decrypts nothing and keeps the old `.env`.
+  which decrypts nothing and keeps the old `.env`. So is a new value for a `rotation: forbidden`
+  secret, until the operator accepts it on the host.
+- The operator can add a secret to an existing service, rotate one secret of several, move a
+  service with its forbidden secrets to another host (`mintmark move`), rebuild a host with a new
+  key (`mintmark rekey`), and edit a hand-written secret (`mintmark edit`), each by following its
+  runbook (F80) and without touching anything else.
+- The reference Komodo setup (section 8) deploys the local test kit's example host with
+  `mintmark render` as its pre-deploy command, with Periphery as a container, two compose
+  projects sharing the host's `.env`, and a newly minted secret deploying through the secrets
+  index with no change to the stack's configuration.
+- A deliberate rotation of a `rotation: forbidden` secret goes through as one pull request with
+  the operator's signed approval, and reaches every host without a shell on any of them.
 - The README lets someone new to the project deploy it, sign a policy, integrate a repository
   and issue a token.
+
+## 16. Requirement index
+
+Every numbered requirement, in number order, with the section that holds it. Numbers are never
+reused or renumbered, so later additions sit out of order in the text; this index is how to find
+them. Feature specs cite these numbers.
+
+### Functional requirements
+
+| Number | Level | Requirement | Section |
+|---|---|---|---|
+| F1 | must | Mint request: host, service, secrets | 4.1 |
+| F2 | must | No secret values in a request | 4.1 |
+| F3 | must | Values from a secure random generator; types | 4.1 |
+| F4 | must | One file per secret | 4.1 |
+| F5 | must | Encrypt to the host's configured recipients | 4.1 |
+| F6 | must | Repository path from the path template | 4.1 |
+| F7 | must | Return a signed receipt | 4.1 |
+| F8 | must | Persist no plaintext | 4.1 |
+| F9 | must | Dry run | 4.1 |
+| F10 | should | Fresh value every request; rotation by replacing | 4.1 |
+| F11 | must | Receipt format | 4.2 |
+| F12 | must | Receipt binds content and name, not location | 4.2 |
+| F13 | must | Names and comments, never values, in receipts | 4.2 |
+| F14 | must | `mintmark verify` and its checks | 4.3 |
+| F15 | must | Verifier needs no network and no key | 4.3 |
+| F16 | should | Verifiable by hand | 4.3 |
+| F17 | may | Optional maximum receipt age | 4.3 |
+| F18 | must | Bearer token on every API request | 4.4 |
+| F19 | must | Token administration only inside the container | 4.4 |
+| F20 | must | Token format | 4.4 |
+| F21 | must | Token shown once, stored hashed | 4.4 |
+| F22 | must | Tokens scoped to hosts | 4.4 |
+| F23 | must | Tokens expire | 4.4 |
+| F24 | must | Revocation, and the emergency stop | 4.4 |
+| F25 | should | One token per requester | 4.4 |
+| F26 | should | Last-used time per token | 4.4 |
+| F27 | must | Only hosts in the signed policy | 4.5 |
+| F28 | must | Recipient sources: inline or `.sops.yaml` | 4.5 |
+| F29 | must | Native age recipients only; long keys | 4.5 |
+| F30 | should | Reload configuration without restart | 4.5 |
+| F31 | must | Signing key generated on first start | 4.6 |
+| F32 | must | Signing key never leaves the minter | 4.6 |
+| F33 | must | Public signing key endpoint | 4.6 |
+| F34 | must | Signing key replaceable | 4.6 |
+| F35 | should | List permitted hosts | 4.7 |
+| F36 | should | List secret types | 4.7 |
+| F37 | should | OpenAPI description | 4.7 |
+| F38 | must | Configuration split: operational and policy | 4.8 |
+| F39 | must | Policy signed by the operator key | 4.8 |
+| F40 | must | Operator keys added only inside the container | 4.8 |
+| F41 | must | Unsigned policy rejected; last valid kept | 4.8 |
+| F42 | must | `.sops.yaml` signed by the operator | 4.8 |
+| F43 | should | CI checks the `.sops.yaml` signature | 4.8 |
+| F44 | must | Rotation stated per secret | 4.9 |
+| F45 | must | Rotation signed into the receipt | 4.9 |
+| F46 | must | CI refuses changes to forbidden secrets | 4.9 |
+| F47 | must | Deleting and deliberately rotating forbidden secrets | 4.9 |
+| F48 | must | Rotation check skipped without history, and said so | 4.9 |
+| F49 | must | `mintmark mint` inputs | 4.10 |
+| F50 | must | Server address and token for the client | 4.10 |
+| F51 | must | Client treats responses as untrusted | 4.10 |
+| F52 | must | No overwrite without `--replace` | 4.10 |
+| F53 | must | Client never runs Git | 4.10 |
+| F54 | must | Client summary and exit codes | 4.10 |
+| F55 | must | Command line suited to agents | 4.11 |
+| F56 | must | Agent skill | 4.11 |
+| F57 | should | Skill tested end to end | 4.11 |
+| F58 | must | Pinning keys on a deploy host | 4.6 |
+| F59 | must | CI reads trust files from the base branch | 4.3 |
+| F60 | must | Line endings | 4.3 |
+| F61 | must | Format versions | 4.3 |
+| F62 | must | `mintmark policy check` | 4.8 |
+| F63 | must | No plain HTTP by accident | 4.10 |
+| F64 | must | Service-prefixed names | 4.12 |
+| F65 | must | Content hash: every line but the recipients | 4.2 |
+| F66 | must | Post-quantum recipients by default | 4.5 |
+| F67 | must | A re-key keeps its receipt | 4.9 |
+| F68 | must | Operator recipients | 4.8 |
+| F69 | must | A move is a re-key and a rename | 4.9 |
+| F70 | must | Operator key lifecycle | 4.8 |
+| F71 | must | `mintmark render`: the deploy step | 4.14 |
+| F72 | must | Operator seals on hand-written secret files | 4.13 |
+| F73 | must | Host ledger | 4.14 |
+| F74 | must | Hosts' recipients kept apart | 4.8 |
+| F75 | should | `mintmark sign` | 4.8 |
+| F76 | must | Adopting on an existing repository | 4.13 |
+| F77 | should | `mintmark edit` | 4.15 |
+| F78 | should | `mintmark rekey` | 4.15 |
+| F79 | should | `mintmark move` | 4.15 |
+| F80 | must | A runbook per operator task | 4.15 |
+| F81 | must | Secrets index | 4.14 |
+| F82 | must | Minter reports its loaded trust files | 4.14 |
+| F83 | must | Operator-signed approvals | 4.14 |
+
+### Non-functional requirements
+
+| Number | Level | Requirement | Section |
+|---|---|---|---|
+| N1 | must | Holds no decryption key | 7.1 |
+| N2 | must | Never records a value | 7.1 |
+| N3 | must | Strict input handling | 7.1 |
+| N4 | must | Constant-time token comparison | 7.1 |
+| N5 | must | Rate limits | 7.1 |
+| N6 | must | Timeouts and concurrency cap | 7.1 |
+| N7 | must | No outbound network access | 7.1 |
+| N8 | must | Least privilege in the container | 7.1 |
+| N9 | must | Response headers | 7.1 |
+| N10 | must | Supply chain and SOPS upgrades | 7.1 |
+| N11 | should | Signed release images | 7.1 |
+| N12 | must | Tests that enforce the promises | 7.1 |
+| N13 | must | Liveness endpoint | 7.2 |
+| N14 | must | Readiness endpoint | 7.2 |
+| N15 | must | `mintmark healthcheck` | 7.2 |
+| N16 | should | Cheap health endpoints | 7.2 |
+| N17 | must | JSON logs to stdout | 7.3 |
+| N18 | must | Audit event per mint | 7.3 |
+| N19 | must | Audit events for administration | 7.3 |
+| N20 | should | Audit log file | 7.3 |
+| N21 | must | Container image, exact versions | 7.4 |
+| N22 | must | Behind a reverse proxy | 7.4 |
+| N23 | must | One binary for every role | 7.4 |
+| N24 | must | Replaceable state | 7.4 |
+| N25 | must | README contents | 7.5 |
+| N26 | must | Installs as an ordinary command | 7.5 |
