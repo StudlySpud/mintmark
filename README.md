@@ -1,4 +1,9 @@
-# Mintmark
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mintmark-lockup-dark.svg">
+    <img alt="Mintmark" src="docs/assets/mintmark-lockup.svg" height="160">
+  </picture>
+</h1>
 
 > *Mints secrets your agents can deliver but never read, each with a signed mark of origin.*
 
