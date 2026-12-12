@@ -18,6 +18,12 @@ its requirements milestone 2 delivers, fixes the details the product spec leaves
 how each is shown to work. Where it names a requirement (F14, N12, ...), the product spec's text
 applies unchanged and is not repeated here.
 
+## Clarifications
+
+### Session 2026-12-12
+
+- Q: While operator signatures don't exist yet, should CI in milestone 2 fail every `.sops.yaml` change (including a re-key's), or pull the operator signature check for `.sops.yaml` into milestone 2? → A: Fail every `.sops.yaml` change under `--base`; F59's re-key exception arrives with operator keys in milestone 3.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A forged or altered secret file is refused (Priority: P1)
@@ -251,7 +257,9 @@ passing change; check that the first is marked failed and the second passed.
 - **FR-010**: Without `--base`, verify MUST say that the rotation check was skipped (F48).
 - **FR-011**: With `--base <ref>`, verify MUST read `allowed_signers` and `.sops.yaml` from that
   ref, never from the change, and fail on any change to them with "trust file changed: needs
-  operator review", naming the file (F59).
+  operator review", naming the file (F59). In this milestone there is no exception: a
+  `.sops.yaml` change made for a re-key fails too, until milestone 3 adds F59's signed-re-key
+  exception.
 - **FR-012**: With `--base`, verify MUST apply rotation protection keyed by each receipt's
   `minted_for` and `name`, as F46 and F14 check 7 describe, and refuse recipient lines rewritten
   for an unchanged set of recipients (F67).
@@ -261,6 +269,8 @@ passing change; check that the first is marked failed and the second passed.
 - **FR-014**: With `--base`, verify MUST print the change summary of F14 (added, rotated,
   re-keyed, moved with `minted_for`, deleted, deleted forbidden secrets first). With `--json` it
   MUST print the verdict and summary as JSON in a documented, versioned structure.
+- **FR-014a**: Verify MUST fail if the repository holds any file named `.env` that is not
+  SOPS-encrypted, naming it (section 8, item 4).
 - **FR-015**: Verify MUST need no network access and no private key, and read only the
   repository and the files named on its command line (F15). It MUST NOT print any decrypted
   value, because it never decrypts.
