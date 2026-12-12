@@ -148,8 +148,10 @@ and the SOPS 3.13.3 source from the Go module proxy.
 - **Go**: 1.27.5 (latest 1.27 patch on the Go module proxy), in `go.mod`'s `toolchain` line
   and CI. SOPS 3.13.3 requires Go 1.25.8 or later.
 - **SOPS**: Go module and command line both at 3.13.3 (decision record 0001), grouped in Renovate.
-- **age** command line 1.4.0 for tests (post-quantum keys need it; the distribution's 1.1.1
-  cannot make them).
+- **age**: no command line. Tests make age keys with the `filippo.io/age` Go library, already
+  in the module graph through SOPS and verified by Go's checksum database; required at v1.4.0
+  (decision record 0001). The release binaries were checked against age's Sigsum proofs on
+  2026-12-12 before this decision, and are no longer used.
 - **govulncheck**: `golang.org/x/vuln` v1.11.0.
 - **OpenSSH**: the runner's `ssh-keygen` (Ubuntu 24.04 ships 9.6, which has `-Y`). Not pinned:
   it is the operating system's tool, as on deploy hosts.
@@ -159,10 +161,12 @@ and the SOPS 3.13.3 source from the Go module proxy.
 ## R12. Test approach
 
 - **Decision**: Tests build every repository they need at run time, in temporary directories:
-  `age-keygen` for age keys, `ssh-keygen` for a throwaway signing key and for signing receipts,
-  the pinned `sops` to encrypt and re-key, and `git` for base/change pairs. No key, encrypted
-  file or receipt is committed. Test code, like product code, never parses a private key: it
-  passes key paths to the tools.
+  the `filippo.io/age` library for age keys (`GenerateHybridIdentity`, `GenerateX25519Identity`),
+  `ssh-keygen` for a throwaway signing key and for signing receipts, the pinned `sops` to encrypt
+  and re-key, and `git` for base/change pairs. No key, encrypted file or receipt is committed.
+  Only `internal/testkit` touches a private key, to write a throwaway age identity to a temp file
+  for `sops`; it never parses an SSH private key. The architecture test keeps every other package,
+  and all product code, free of private-key generation and parsing.
 - **Traceability**: test names carry the requirement they cover
   (`TestVerify_F46_ForbiddenRotationUnderNewPath`), per FR-020.
 - **Architecture test**: a test fails if any non-test package under `internal/` or `cmd/` names an

@@ -7,8 +7,10 @@ hand, and for the reviewer of the milestone's pull request.
 ## Prerequisites
 
 - Go 1.27.5 (or any Go that downloads the pinned toolchain from `go.mod`)
-- `sops` 3.13.3, `age` / `age-keygen` 1.4.0, `ssh-keygen` (OpenSSH 8.9 or later), `git`
-- The CI workflow installs the same versions; its install steps are the reference.
+- `sops` 3.13.3, `ssh-keygen` (OpenSSH 8.9 or later), `git`: `scripts/install-tools.sh`
+  installs the pinned ones
+- For the hand checks below only: `age-keygen` 1.4.0 or later, to make post-quantum keys. The
+  automated tests do not need it.
 
 ## 1. Build and run the tests
 

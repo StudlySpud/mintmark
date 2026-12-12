@@ -55,9 +55,9 @@ Milestone 2 starts the real code. Planned:
 
 - Go, one module, one binary (`cmd/mintmark`), everything else under `internal/`.
 - `go build ./...` and `go test ./...` must pass before any change is proposed.
-- Tests need `sops` 3.13.3, `age-keygen` 1.4.0, `ssh-keygen` and `git` on `PATH`.
-  `scripts/install-tools.sh` installs them (and `govulncheck`) at the pinned versions; CI uses it
-  too. Call `sops` on `.env.sops` files with
+- Tests need `sops` 3.13.3, `ssh-keygen` and `git` on `PATH`. `scripts/install-tools.sh`
+  installs them (and `govulncheck`) at the pinned versions; CI uses it too. After a `sops`
+  version change, `scripts/update-tool-sums.sh` pins the new checksums. Call `sops` on `.env.sops` files with
   `--input-type dotenv`, since it guesses the format from the extension.
 - Tests enforce the promises, not only the features (N12). In particular, every success and
   failure path is checked for secret values leaking into logs and responses.

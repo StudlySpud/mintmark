@@ -15,8 +15,8 @@ the repository's own CI and Renovate setup.
 The approach, from [research.md](research.md): strict parsers for receipts and dotenv SOPS files
 written from the contracts; SSH signature verification in Go with public keys only,
 cross-checked against `ssh-keygen`; `.sops.yaml` matched by SOPS's own code; the base ref read
-through the `git` command line; and tests that drive the real `sops`, `age-keygen`,
-`ssh-keygen` and `git`.
+through the `git` command line; and tests that drive the real `sops`, `ssh-keygen` and `git`,
+with age keys made by the age Go library.
 
 ## Technical Context
 
@@ -30,7 +30,7 @@ modules.
 **Storage**: None. Reads files and Git objects. Writes nothing to the repository; its only write
 is one private temporary directory for the base's `.sops.yaml`, removed on exit (research R6).
 
-**Testing**: `go test`, with the pinned `sops` 3.13.3, `age-keygen` 1.4.0, the system
+**Testing**: `go test`, with the pinned `sops` 3.13.3 (from `scripts/install-tools.sh`), the system
 `ssh-keygen` and `git` on `PATH`. Test repositories built in temporary directories (research R12).
 
 **Target Platform**: Linux (CI runners, deploy hosts). macOS builds should work but are not tested
