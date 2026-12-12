@@ -1,0 +1,186 @@
+// Package sshsig verifies SSH signatures (OpenSSH PROTOCOL.sshsig) against an allowed_signers
+// file, in process and with public keys only (research R4, R5). Signing is never done here: it
+// is ssh-keygen's job (invariant 2).
+package sshsig
+
+import (
+	"bytes"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	armorBegin   = "-----BEGIN SSH SIGNATURE-----"
+	armorEnd     = "-----END SSH SIGNATURE-----"
+	armorLineLen = 70
+	magic        = "SSHSIG"
+
+	// HashAlg is the only hash accepted in this version: ssh-keygen's default.
+	HashAlg = "sha512"
+	// KeyType is the only key type accepted in this version.
+	KeyType = ssh.KeyAlgoED25519
+)
+
+// Signature is a decoded SSHSIG blob.
+type Signature struct {
+	PublicKey ssh.PublicKey
+	Namespace string
+	HashAlg   string
+	Sig       *ssh.Signature
+}
+
+// Unarmor decodes an armored SSH signature exactly as ssh-keygen -Y sign writes it: the BEGIN
+// line, base64 lines of 70 characters except the last (1 to 70), the END line, each ending in
+// LF, and nothing else.
+func Unarmor(armored []byte) ([]byte, error) {
+	s := string(armored)
+	if !strings.HasSuffix(s, "\n") {
+		return nil, errors.New("signature does not end in LF")
+	}
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	if len(lines) < 3 || lines[0] != armorBegin {
+		return nil, errors.New("signature does not start with " + armorBegin)
+	}
+	if lines[len(lines)-1] != armorEnd {
+		return nil, errors.New("signature does not end with " + armorEnd + " (or has content after it)")
+	}
+	body := lines[1 : len(lines)-1]
+	var b strings.Builder
+	for i, l := range body {
+		last := i == len(body)-1
+		if len(l) == 0 || len(l) > armorLineLen || (!last && len(l) != armorLineLen) {
+			return nil, fmt.Errorf("signature line %d is not %d characters", i+2, armorLineLen)
+		}
+		b.WriteString(l)
+	}
+	blob, err := base64.StdEncoding.Strict().DecodeString(b.String())
+	if err != nil {
+		return nil, errors.New("signature is not valid base64")
+	}
+	return blob, nil
+}
+
+// ParseSignature decodes an SSHSIG blob: version 1, an ssh-ed25519 public key, the namespace,
+// an empty reserved field, the hash algorithm and the signature, with nothing after it.
+func ParseSignature(blob []byte) (*Signature, error) {
+	if !bytes.HasPrefix(blob, []byte(magic)) {
+		return nil, errors.New("not an SSHSIG signature")
+	}
+	r := blob[len(magic):]
+	version, ok := readUint32(&r)
+	if !ok || version != 1 {
+		return nil, errors.New("unsupported SSHSIG version")
+	}
+	pub, ok1 := readString(&r)
+	ns, ok2 := readString(&r)
+	reserved, ok3 := readString(&r)
+	hash, ok4 := readString(&r)
+	sigBlob, ok5 := readString(&r)
+	if !(ok1 && ok2 && ok3 && ok4 && ok5) || len(r) != 0 {
+		return nil, errors.New("malformed SSHSIG signature")
+	}
+	if len(reserved) != 0 {
+		return nil, errors.New("SSHSIG reserved field is not empty")
+	}
+	key, err := ssh.ParsePublicKey(pub)
+	if err != nil {
+		return nil, errors.New("malformed public key in signature")
+	}
+	sig := new(ssh.Signature)
+	if err := ssh.Unmarshal(sigBlob, sig); err != nil || len(sig.Rest) != 0 {
+		return nil, errors.New("malformed signature value")
+	}
+	return &Signature{PublicKey: key, Namespace: string(ns), HashAlg: string(hash), Sig: sig}, nil
+}
+
+// VerifyError is why a signature did not verify.
+type VerifyError struct {
+	Msg string
+}
+
+func (e *VerifyError) Error() string { return e.Msg }
+
+func verifyErr(format string, a ...any) error {
+	return &VerifyError{Msg: fmt.Sprintf(format, a...)}
+}
+
+// Verify checks that sig is a valid signature over message in namespace, by a key listed in
+// signers on an entry that names principal, permits namespace and is valid at the time at
+// (research R5: the receipt's minted_at, not the current time). It returns that entry.
+func Verify(message []byte, sig *Signature, namespace, principal string, at time.Time, signers []Signer) (*Signer, error) {
+	if sig.Namespace != namespace {
+		return nil, verifyErr("signature namespace is %q, not %q", sig.Namespace, namespace)
+	}
+	if sig.HashAlg != HashAlg {
+		return nil, verifyErr("signature hash is %q, not %q", sig.HashAlg, HashAlg)
+	}
+	if sig.PublicKey.Type() != KeyType || sig.Sig.Format != KeyType {
+		return nil, verifyErr("signature key type is %q, not %q", sig.PublicKey.Type(), KeyType)
+	}
+	h := sha512.Sum512(message)
+	signed := []byte(magic)
+	for _, field := range [][]byte{[]byte(namespace), nil, []byte(HashAlg), h[:]} {
+		signed = appendString(signed, field)
+	}
+	if err := sig.PublicKey.Verify(signed, sig.Sig); err != nil {
+		return nil, verifyErr("signature does not match the signed content")
+	}
+
+	fp := ssh.FingerprintSHA256(sig.PublicKey)
+	keyBytes := sig.PublicKey.Marshal()
+	var entries []*Signer
+	for i := range signers {
+		if bytes.Equal(signers[i].PublicKey.Marshal(), keyBytes) {
+			entries = append(entries, &signers[i])
+		}
+	}
+	if len(entries) == 0 {
+		return nil, verifyErr("signing key %s is not in allowed_signers", fp)
+	}
+	var reasons []string
+	for _, e := range entries {
+		switch {
+		case !e.HasPrincipal(principal):
+			reasons = append(reasons, fmt.Sprintf("line %d lists %s, not %s (F84)",
+				e.Line, strings.Join(e.Principals, ","), principal))
+		case !e.PermitsNamespace(namespace):
+			reasons = append(reasons, fmt.Sprintf("line %d does not permit namespace %s", e.Line, namespace))
+		case !e.ValidAt(at):
+			reasons = append(reasons, fmt.Sprintf("line %d is not valid at %s", e.Line, at.UTC().Format(time.RFC3339)))
+		default:
+			return e, nil
+		}
+	}
+	return nil, verifyErr("signing key %s is not allowed to sign as %s: %s", fp, principal, strings.Join(reasons, "; "))
+}
+
+func readUint32(r *[]byte) (uint32, bool) {
+	if len(*r) < 4 {
+		return 0, false
+	}
+	v := binary.BigEndian.Uint32(*r)
+	*r = (*r)[4:]
+	return v, true
+}
+
+func readString(r *[]byte) ([]byte, bool) {
+	n, ok := readUint32(r)
+	if !ok || uint64(n) > uint64(len(*r)) {
+		return nil, false
+	}
+	s := (*r)[:n]
+	*r = (*r)[n:]
+	return s, true
+}
+
+func appendString(b, s []byte) []byte {
+	b = binary.BigEndian.AppendUint32(b, uint32(len(s)))
+	return append(b, s...)
+}

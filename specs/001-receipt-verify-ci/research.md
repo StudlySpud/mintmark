@@ -68,7 +68,10 @@ and the SOPS 3.13.3 source from the Go module proxy.
 - **Decision**: Parse OpenSSH's `allowed_signers` format (`ssh-keygen(1)`, ALLOWED SIGNERS):
   blank and `#` lines allowed; each entry is principals, optional options, key type, base64 key,
   optional comment. Options supported: `namespaces="..."` (if present, must include the namespace
-  being checked), `valid-after=`, `valid-before=`. `cert-authority` and any other option fail
+  being checked), `valid-after="..."`, `valid-before="..."`. Values are in double quotes, as
+  OpenSSH requires (found by the cross-check with `ssh-keygen`). Times must end in `Z`: OpenSSH
+  reads a time without it in the machine's local zone, so a verdict would depend on where it ran.
+  Validity bounds are inclusive, as in OpenSSH. `cert-authority` and any other option fail
   with a "could not run" error naming the line: v1 uses no certificates.
 - **Validity times** are evaluated at the receipt's signed `minted_at`, not at the current time.
   This is what F34 relies on: a retired key marked `valid-before` keeps old receipts verifying
@@ -146,7 +149,8 @@ and the SOPS 3.13.3 source from the Go module proxy.
 ## R11. Versions to pin
 
 - **Go**: 1.27.5 (latest 1.27 patch on the Go module proxy), in `go.mod`'s `toolchain` line
-  and CI. SOPS 3.13.3 requires Go 1.25.8 or later.
+  and CI. `go.mod`'s `go` line is 1.26.0: SOPS 3.13.3 needs 1.25.8, but every `golang.org/x/crypto`
+  release with the fixes for GO-2026-5932, GO-2026-6354 and GO-2026-6355 (v0.56.0 and later) needs 1.26.0.
 - **SOPS**: Go module and command line both at 3.13.3 (decision record 0001), grouped in Renovate.
 - **age**: no command line. Tests make age keys with the `filippo.io/age` Go library, already
   in the module graph through SOPS and verified by Go's checksum database; required at v1.4.0
