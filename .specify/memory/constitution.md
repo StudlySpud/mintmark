@@ -100,7 +100,8 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 ## Development Workflow
 
 - `go build ./...` and `go test ./...` MUST pass before any change is proposed.
-- User-visible changes update `CHANGELOG.md` under *Unreleased*.
+- Changes to the software (behaviour, commands, API, file formats) update `CHANGELOG.md` under
+  *Unreleased*, briefly. Spec and process edits do not.
 - Releases are tagged semantic versions. No floating image tags.
 
 ## Governance
@@ -113,7 +114,9 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 - `AGENTS.md` mirrors principles I and II for tools that do not read this file, and MUST be kept
   consistent with it.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-06
+**Version**: 2.0.1 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-12
+
+2.0.1: the changelog records changes to the software only, not spec or process edits.
 
 2.0.0: principle I extended to every role (no command handles a private key; decryption and
 signing go through `sops` and `ssh-keygen`); principle II names two kinds of trusted key, each

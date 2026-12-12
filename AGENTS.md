@@ -66,4 +66,6 @@ Milestone 2 starts the real code. Planned:
   `myapp`, `mint.example.com`).
 - **Minted-file fixtures keep LF line endings.** `.gitattributes` protects them; do not change it.
 - **Dependencies are pinned** and kept to what the product spec needs.
-- Update [CHANGELOG.md](CHANGELOG.md) under *Unreleased* for any user-visible change.
+- Update [CHANGELOG.md](CHANGELOG.md) under *Unreleased* for changes to the software: its
+  behaviour, commands, API or file formats. One short line each. Spec and process edits do not
+  go there; changes to the product spec go in its revision history (section 17).

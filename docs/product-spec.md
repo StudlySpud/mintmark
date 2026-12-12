@@ -1,14 +1,7 @@
 # Mintmark: product spec
 
-**Status:** Draft v0.4, 2026-12-06. Nothing is built yet. v0.3: post-quantum recipients by
-default, receipts that survive a re-key, and hardware-backed operator keys. v0.4: one file per
-secret, so rotation is decided per secret and a service can gain a secret later; receipts no
-longer bind the host, and a policy rule keeps hosts' recipients apart instead; moves are a
-re-key and a `git mv`; operator seals for every hand-written SOPS file, of any format;
-`mintmark render`, the deploy step as one command for any compose layout, with a host ledger
-that enforces rotation protection on the host; operator-signed approvals for a deliberate
-forbidden change; a secrets index for deploy tools that track named files; and operator
-commands (`edit`, `rekey`, `move`) with a runbook for each task.
+**Status:** Draft v0.4, 2026-12-06. Nothing is built yet. Changes between drafts are listed in
+section 17.
 
 This is the product-level source of truth: what Mintmark is, why, and what v1 must do. Feature
 specs under `specs/` (made with Spec Kit, one per milestone in section 14) implement parts of it
@@ -2373,3 +2366,19 @@ them. Feature specs cite these numbers.
 | N24 | must | Replaceable state | 7.4 |
 | N25 | must | README contents | 7.5 |
 | N26 | must | Installs as an ordinary command | 7.5 |
+
+## 17. Revision history
+
+Changes to this spec between drafts. Retired with the spec when v1 is released; the software's
+own changes are in `CHANGELOG.md`.
+
+- **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
+  record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
+  is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
+  `mintmark render` with a host ledger (F71, F73); operator-signed approvals (F83); a secrets
+  index (F81); operator commands `edit`, `rekey` and `move` with runbooks (F77 to F80); the
+  operator key lifecycle (F70); sections 3.4 (files and roles) and 16 (requirement index).
+- **v0.3**: post-quantum age recipients by default (F29, F66); receipts bind content, not
+  recipients, so they survive a re-key (F65, F67); security-key operator keys (F39); operator
+  recipients (F68).
+- Earlier drafts: see the repository's history.
