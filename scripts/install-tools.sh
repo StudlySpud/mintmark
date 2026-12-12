@@ -4,9 +4,12 @@
 # and is verified by Go's checksum database, so no age binary is needed.) Used by CI, by
 # contributors, and by the setup script of a Claude cloud environment for this repository.
 #
-#   scripts/install-tools.sh [--prefix DIR]
+#   scripts/install-tools.sh [--prefix DIR] [--link-go]
 #
 # DIR defaults to /usr/local/bin as root, otherwise ~/.local/bin; it must be on PATH.
+# --link-go also links `go` and `gofmt` from the Go toolchain go.mod pins into DIR, for machines
+# whose own Go is older (govulncheck must run with the Go it was built with). DIR must then come
+# before the older Go on PATH.
 # Linux on amd64 or arm64 only. Safe to run again: a tool already at its pinned version is kept.
 #
 # Every download is checked against a SHA-256 pinned here. When Renovate raises a version, CI
@@ -29,12 +32,17 @@ GOVULNCHECK_VERSION=v1.11.0
 die() { echo "install-tools: $*" >&2; exit 1; }
 
 prefix=""
+link_go=false
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--prefix)
 		[ $# -ge 2 ] || die "--prefix needs a directory"
 		prefix=$2
 		shift 2
+		;;
+	--link-go)
+		link_go=true
+		shift
 		;;
 	*) die "unknown argument: $1" ;;
 	esac
@@ -80,15 +88,26 @@ fi
 
 # govulncheck
 command -v go >/dev/null || die "go is required to install govulncheck"
-if "$prefix/govulncheck" -version 2>/dev/null | grep -q "^Scanner: govulncheck@$GOVULNCHECK_VERSION\$"; then
-	echo "govulncheck $GOVULNCHECK_VERSION already installed"
+# Built with the Go toolchain go.mod pins: govulncheck must be built with the same Go it
+# analyses, and the build is then reproducible.
+toolchain=$(sed -n 's/^toolchain //p' "$(dirname "$0")/../go.mod")
+[ -n "$toolchain" ] || die "no toolchain line in go.mod"
+if "$prefix/govulncheck" -version 2>/dev/null | grep -q "^Scanner: govulncheck@$GOVULNCHECK_VERSION\$" &&
+	[ "$(go version "$prefix/govulncheck" 2>/dev/null | awk '{print $2}')" = "$toolchain" ]; then
+	echo "govulncheck $GOVULNCHECK_VERSION ($toolchain) already installed"
 else
-	# Built outside any module, so the repository's go.mod does not affect the build, but with
-	# the Go toolchain go.mod pins, so the build is reproducible.
-	toolchain=$(sed -n 's/^toolchain //p' "$(dirname "$0")/../go.mod")
-	[ -n "$toolchain" ] || die "no toolchain line in go.mod"
+	# Built outside any module, so the repository's go.mod does not affect the build.
 	(cd "$work" && GOTOOLCHAIN=$toolchain GOBIN=$prefix go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION")
 	echo "installed govulncheck $GOVULNCHECK_VERSION"
+fi
+
+# go and gofmt from the pinned toolchain, on request
+if $link_go; then
+	goroot=$(cd "$(dirname "$0")/.." && GOTOOLCHAIN=$toolchain go env GOROOT)
+	[ -x "$goroot/bin/go" ] || die "pinned Go not found at $goroot"
+	ln -sf "$goroot/bin/go" "$prefix/go"
+	ln -sf "$goroot/bin/gofmt" "$prefix/gofmt"
+	echo "linked go and gofmt ($toolchain) into $prefix"
 fi
 
 # ssh-keygen: the operating system's own, as on deploy hosts. Not pinned.
