@@ -56,7 +56,8 @@ repair (N3); bounds in research R10; output never carries a value (N2).
 | III. Reject, never repair | Strict grammars for receipts and secret files ([contracts/](contracts/)); unknown keys, flags, options and out-of-bounds input fail; no trimming or normalising, CRLF included. | ✅ |
 | IV. Promises are tested | Every acceptance scenario has a named test (FR-020); cross-checks against `ssh-keygen` and the F16 hash command; the no-value-in-output test runs on every path even though `verify` never decrypts. | ✅ |
 | V. Focused on one job | Only what milestone 2 and the product spec require. Two dependencies, both already decided (decision record 0001). Git read through the `git` command line rather than a library. No CLI framework. | ✅ |
-| VI. Product spec is the source of truth | Gaps found while planning were fixed in the product spec first (research R13): host and token name patterns, the comment rule, and `requester` recording the token's name (F20 corrected). | ✅ |
+| VI. Product spec is the source of truth | Gaps found while planning were fixed in the product spec first (research R13): host and token name patterns, the comment rule, `requester` recording the token's name (F20 corrected), and `minted_by`
+naming the minter, checked against `allowed_signers` (F84). | ✅ |
 
 **Post-design re-check (after Phase 1)**: unchanged, all pass. The contracts add no new trust
 source, the change table in [data-model.md](data-model.md) keys rotation by `(minted_for, name)`

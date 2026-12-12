@@ -39,7 +39,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 | `line-endings` | No CR in a secret file or receipt | F14 check 10, F60 |
 | `pairing` | Every SOPS file has exactly one `.mint`; every `.mint` has its file; no `.seal` or `.accept` (not accepted until milestone 3) | F14 check 1 |
 | `receipt` | Receipt parses strictly ([receipt-format.md](receipt-format.md)) | F11, F13, N3 |
-| `signature` | Receipt signature valid for `mintmark/v1` by an allowed key | F14 check 2 |
+| `signature` | Receipt signature valid for `mintmark/v1` by an allowed key whose entry lists `minted_by` as a principal | F14 check 2, F84 |
 | `parse` | Dotenv secret file parses strictly ([secret-file.md](secret-file.md)) | F14 check 5, F65 |
 | `content-hash` | Hash equals the receipt's `content_sha256` | F14 check 3 |
 | `recipients` | Recipient set equals the `.sops.yaml` rule for the path; post-quantum only unless allowed | F14 check 4, F66, F29 |
@@ -102,7 +102,7 @@ One JSON object on stdout, the same in all three outcomes:
   "counts": { "secret_files": 14, "receipts": 14 },
   "changes": [
     { "kind": "deleted", "minted_for": "app-host-01", "name": "MYAPP_DATA_KEY",
-      "service": "myapp", "rotation": "forbidden",
+      "service": "myapp", "rotation": "forbidden", "minted_by": "mint-01",
       "path": null, "from_path": "hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops" }
   ],
   "failure": { "check": "rotation", "path": "…", "message": "…", "hint": "…" }

@@ -29,7 +29,7 @@ cd "$(mktemp -d)" && git init -q
 age-keygen -o host.key 2>/dev/null
 ssh-keygen -q -t ed25519 -N '' -f minter                 # throwaway signing key
 mkdir -p .mintmark hosts/app-host-01/secrets/myapp
-echo "mintmark-minter namespaces=\"mintmark/v1\" $(cat minter.pub)" > .mintmark/allowed_signers
+echo "mint-01 namespaces=\"mintmark/v1\" $(cat minter.pub)" > .mintmark/allowed_signers
 printf 'creation_rules:\n  - path_regex: ^hosts/app-host-01/\n    age: %s\n' \
   "$(age-keygen -y host.key)" > .sops.yaml
 ```
@@ -48,6 +48,7 @@ them is the quickest way to see them.
 | Change one character of the encrypted value | exit 1, `FAILED content-hash` |
 | Delete the `.mint` file | exit 1, `FAILED pairing` |
 | Sign the receipt with a second, untrusted key | exit 1, `FAILED signature` |
+| Change `minted_by` to another name and re-sign with the trusted key | exit 1, `FAILED signature`: the key's entry does not list that name |
 | Add a classic key (`age-keygen -pq=false`) to `.sops.yaml` and re-key | exit 1, `FAILED recipients`; exit 0 with `--allow-classic-recipients` |
 | `sops updatekeys --input-type dotenv` after changing recipients | content hash unchanged; exit 0 |
 | `unix2dos` the receipt | exit 1, `FAILED line-endings` with the `.gitattributes` hint |

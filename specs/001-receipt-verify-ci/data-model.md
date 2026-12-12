@@ -29,17 +29,18 @@ Parsed from `<path>.mint` ([receipt-format.md](contracts/receipt-format.md)).
 |---|---|
 | `path` | Of the `.mint` file |
 | `manifest` | The signed bytes |
-| `content_sha256`, `name`, `service`, `minted_for`, `rotation`, `requester`, `request_id`, `minted_at`, `comment` | As in the contract; `comment` optional |
+| `content_sha256`, `name`, `service`, `minted_for`, `rotation`, `requester`, `minted_by`, `request_id`, `minted_at`, `comment` | As in the contract; `comment` optional |
 | `signature` | Decoded SSHSIG: public key, namespace, hash algorithm, signature |
-| `signer` | The `allowed_signers` entry that verified it |
+| `signer` | The `allowed_signers` entry that verified it; `minted_by` is one of its principals (F84) |
 
 **Identity**: a minted secret is identified by `(minted_for, name)` (F14 check 7). Within one
 tree, at most one receipt per identity; a second is a `rotation` failure ("collides").
 
 ### AllowedSigner
 
-One entry of `allowed_signers` (research R5): `principals`, `public_key` (`ssh-ed25519`),
-`namespaces` (optional list), `valid_after`, `valid_before` (optional times).
+One entry of `allowed_signers` (research R5): `principals` (minter names, no wildcards),
+`public_key` (`ssh-ed25519`), `namespaces` (optional list), `valid_after`, `valid_before`
+(optional times).
 
 ### CreationRules
 

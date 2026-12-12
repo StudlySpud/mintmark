@@ -24,6 +24,7 @@ applies unchanged and is not repeated here.
 
 - Q: While operator signatures don't exist yet, should CI in milestone 2 fail every `.sops.yaml` change (including a re-key's), or pull the operator signature check for `.sops.yaml` into milestone 2? → A: Fail every `.sops.yaml` change under `--base`; F59's re-key exception arrives with operator keys in milestone 3.
 - Q: Where does `verify` find the repository's `allowed_signers` by default? → A: `.mintmark/allowed_signers` at the repository root, overridable with `--allowed-signers <path>`; with `--base`, read from the base ref. The operator signers file joins it as `.mintmark/operator_signers` in milestone 3.
+- Q: How does a reviewer tell which minter made a receipt? → A: A signed `minted_by` field, the minter's name set in its configuration, which must be a principal of the `allowed_signers` entry whose key verified the receipt (F84, added to the product spec).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -52,6 +53,9 @@ message. No server, no network.
    runs, **Then** it fails naming that file (F14 check 1).
 3. **Given** a receipt signed by a key not in `allowed_signers`, or under a namespace other than
    `mintmark/v1`, **When** verify runs, **Then** it fails (F14 check 2).
+3a. **Given** a receipt whose `minted_by` is not a principal of the `allowed_signers` entry whose
+   key signed it, **When** verify runs, **Then** it fails naming the claimed minter and the
+   entry's principals (F84).
 4. **Given** a minted file with any value, its MAC, the MAC's time or any other non-recipient line
    changed, **When** verify runs, **Then** it fails on the content hash (F14 check 3, F65).
 5. **Given** a file with an extra or missing recipient compared with what `.sops.yaml` assigns to
@@ -217,14 +221,16 @@ passing change; check that the first is marked failed and the second passed.
 **Receipt format**
 
 - **FR-001**: A receipt MUST have exactly the format and fields of F11 and F13, version
-  `mintmark/v1` (F61), with `rotation` (F45) and `minted_for` (F12), and no path. The plan fixes
+  `mintmark/v1` (F61), with `rotation` (F45), `minted_for` (F12) and `minted_by` (F84), and no
+  path. The plan fixes
   the exact grammar: field order, allowed characters in each field, and maximum lengths, all
   consistent with the request rules of section 5.2.
 - **FR-002**: Receipts MUST be parsed strictly: an unknown, missing, duplicated or out-of-order
   field, a control character, a missing or extra blank line, or any content after the signature
   block fails (N3).
 - **FR-003**: The receipt signature MUST be an SSH signature under namespace `mintmark/v1`,
-  checked against a given `allowed_signers` file (F11, F14 check 2). Mintmark MUST NOT read any
+  checked against a given `allowed_signers` file (F11, F14 check 2), by a key whose entry lists
+  the receipt's `minted_by` among its principals (F84). Mintmark MUST NOT read any
   private key to do so, and the verifier MUST NOT need one (F15, invariant 2).
 
 **Content hash and strict parsing (the canonical line handling F65 leaves to this spec)**
@@ -308,7 +314,7 @@ passing change; check that the first is marked failed and the second passed.
 - **Minted secret file**: a SOPS dotenv file holding one variable (F4). Identified for rotation
   purposes by its receipt's `minted_for` and `name`, never by its path.
 - **Receipt**: the signed text manifest beside a minted file (F11). Binds content hash, name,
-  service, host minted for, rotation rule, requester, request ID, time and comment.
+  service, host minted for, rotation rule, requester, minter name, request ID, time and comment.
 - **Recipient lines and content lines**: the two parts of a dotenv SOPS file; only content lines
   are hashed (F65).
 - **Trust files**: `.mintmark/allowed_signers` and `.sops.yaml` in this milestone; the operator signers

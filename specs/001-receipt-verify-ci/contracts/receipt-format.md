@@ -1,7 +1,7 @@
 # Contract: receipt format `mintmark/v1`
 
-The exact grammar of a `.mint` receipt (F11, F12, F13, F45, F61). Once a receipt in this format
-exists, this grammar never changes; a new format gets a new version line (F61). The minter
+The exact grammar of a `.mint` receipt (F11, F12, F13, F45, F61, F84). Once a receipt in this
+format exists, this grammar never changes; a new format gets a new version line (F61). The minter
 (milestone 4) writes exactly this; the verifier accepts exactly this and nothing else.
 
 ## Layout
@@ -30,9 +30,10 @@ Line 1 is exactly `mintmark/v1`. Then the field lines, **in this order**, each w
 | 4 | `minted_for` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, a host name (section 5.2) |
 | 5 | `rotation` | yes | `allowed` or `forbidden` (F44, F45) |
 | 6 | `requester` | yes | `^[a-z0-9][a-z0-9-]{0,62}$`, the token's name (F20) |
-| 7 | `request_id` | yes | A version 4 UUID in canonical lowercase form, `8-4-4-4-12` hex |
-| 8 | `minted_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time, no fractions |
-| 9 | `comment` | no | 1 to 200 Unicode characters: graphic characters and the ASCII space, no format characters (category Cf), no leading or trailing space. The line is absent when there is no comment |
+| 7 | `minted_by` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, the minter's name (F84) |
+| 8 | `request_id` | yes | A version 4 UUID in canonical lowercase form, `8-4-4-4-12` hex |
+| 9 | `minted_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time, no fractions |
+| 10 | `comment` | no | 1 to 200 Unicode characters: graphic characters and the ASCII space, no format characters (category Cf), no leading or trailing space. The line is absent when there is no comment |
 
 Any other key, a missing required key, a repeated key, keys out of order, a value outside its
 rule, a character outside UTF-8, a CR, a tab, or any control character fails the receipt.
@@ -48,8 +49,14 @@ An SSH signature as `ssh-keygen -Y sign` writes it (OpenSSH `PROTOCOL.sshsig`):
   may be added later, never removed).
 
 The signature is over the manifest bytes. It is valid if it verifies with a key in the
-`allowed_signers` in use (see [verify-cli.md](verify-cli.md)) whose options permit namespace
-`mintmark/v1` and whose `valid-after` / `valid-before`, if any, contain `minted_at`.
+`allowed_signers` in use (see [verify-cli.md](verify-cli.md)) such that, on that same entry:
+
+- one of the principals is exactly `minted_by` (F84);
+- the options permit namespace `mintmark/v1`;
+- `valid-after` / `valid-before`, if any, contain `minted_at`.
+
+A signature by an allowed key whose entry does not list `minted_by` fails, naming both the
+claimed name and the entry's principals.
 
 ## Example
 
@@ -61,6 +68,7 @@ service: myapp
 minted_for: app-host-01
 rotation: allowed
 requester: agent-cloud
+minted_by: mint-01
 request_id: 0b7d6c1e-5a4f-4c2e-9d1b-7e3f2a9c3f2a
 minted_at: 2026-12-03T04:05:06Z
 comment: Signs login sessions. Changing it logs everyone out.
@@ -76,9 +84,9 @@ U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg...
 r=hosts/app-host-01/secrets/myapp/MYAPP_JWT_SECRET.env.sops.mint
 sed '/^$/,$d' "$r" > manifest                  # the signed part
 sed '1,/^$/d' "$r" > signature                 # the signature
-ssh-keygen -Y find-principals -f .mintmark/allowed_signers -s signature
-ssh-keygen -Y verify -f .mintmark/allowed_signers -I <principal from above> \
-  -n mintmark/v1 -s signature < manifest
+m=$(sed -n 's/^minted_by: //p' manifest)       # the minter it claims
+ssh-keygen -Y verify -f .mintmark/allowed_signers -I "$m" \
+  -n mintmark/v1 -s signature < manifest      # checks the claim and the signature together
 grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' "${r%.mint}" | sha256sum
 # compare with content_sha256 in the manifest
 ```

@@ -360,6 +360,7 @@ receipt closes this gap.
   minted_for: app-host-02
   rotation: allowed
   requester: agent-cloud
+  minted_by: mint-01
   request_id: 0b7d6c1e-...-3f2a
   minted_at: 2026-12-03T04:05:06Z
   comment: Signs login sessions. Changing it logs everyone out.
@@ -386,6 +387,14 @@ receipt closes this gap.
   (F14, check 4), so an unchanged copy passes at another host's path only if the two hosts have
   identical recipients, which the policy refuses (F74). Binding the path in v0.3 added nothing
   beyond this, and cost an operator-signed move note for every move.
+- **F84 (must). The receipt names its minter.** `minted_by` is the minter's name, set by the
+  operator in `mintmark.yaml` when the minter is installed (section 6.2), so a reviewer reading a
+  receipt sees which minter made it, which matters once there is more than one. The verifier
+  requires `minted_by` to be one of the **principals** of the `allowed_signers` entry whose key
+  verified the signature. The name is therefore not taken on the minter's word: the pairing of
+  name and key comes from a file the operator placed (F58, F59). A replacement signing key
+  (F34) is added under the same name, so old and new receipts read alike; a renamed minter keeps
+  its old name as a second principal on its key's line, or its earlier receipts stop verifying.
 - **F13 (must).** The receipt contains the name, never the value. It also carries the secret's
   optional comment, as `comment: text`, so reviewers can read what the secret is for and the
   signature covers it. Because comments are free text in a signed line-based file, the request
@@ -677,10 +686,12 @@ outside Mintmark.
   fingerprint. Alternatively, a key file supplied by the operator is used.
 - **F32 (must).** The private signing key never leaves the minter: no API returns it and no log
   prints it.
-- **F33 (must).** `GET /v1/signing-key` returns the public key and fingerprint, so the operator
+- **F33 (must).** `GET /v1/signing-key` returns the minter's name (F84), public key and fingerprint, so the operator
   can pin it on each deploy host (F58) and add it to the repository's `allowed_signers` for CI.
   `docker exec mintmark mintmark signing-key show` prints the same, from inside the container,
-  for checking a fingerprint against something the network cannot alter.
+  for checking a fingerprint against something the network cannot alter. Both give the
+  `allowed_signers` line to use, with the minter's name as its principal:
+  `mint-01 namespaces="mintmark/v1" ssh-ed25519 AAAA…`.
 - **Signatures and quantum computers.** The signing key and operator keys are Ed25519 (or a
   hardware-backed equivalent, F39), which is not post-quantum. That is accepted for v1, because a
   signature can only be forged by a quantum computer that exists at the moment of the attack:
@@ -694,9 +705,9 @@ outside Mintmark.
   as the old public key stays in those files; SSH's `valid-before` option can mark it as no
   longer accepted for new signatures. The README documents this rotation.
 - **F58 (must). Pinning the key on a deploy host.** `mintmark trust add` fetches the public key
-  from a minter, shows its fingerprint, and writes it to the host's pinned file only after the
-  operator confirms the fingerprint matches what `signing-key show` printed on the minter's own
-  host. This is trust on first use, as SSH does for a new server:
+  from a minter, shows its name and fingerprint, and writes it to the host's pinned file, with
+  the name as its principal (F84), only after the operator confirms both match what
+  `signing-key show` printed on the minter's own host. This is trust on first use, as SSH does for a new server:
 
   ```bash
   mintmark trust add --server https://mint.example.com --out /etc/mintmark/allowed_signers
@@ -1498,6 +1509,7 @@ hosts:                                     # no two may have identical recipient
 `mintmark.yaml`, unsigned:
 
 ```yaml
+name: mint-01            # this minter's name, in every receipt it signs (F84)
 listen: ":8080"
 
 # Requests arriving from these addresses may set X-Forwarded-For / X-Forwarded-Proto.
@@ -1520,8 +1532,8 @@ log:
 
 Two kinds of problem, handled differently:
 
-- **Fatal: the process exits.** The operational configuration does not parse or has unknown
-  keys; a supplied signing key file is readable by group or others; the data directory is
+- **Fatal: the process exits.** The operational configuration does not parse, has unknown
+  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84); a supplied signing key file is readable by group or others; the data directory is
   not writable; or `/etc/sops/audit.yaml` exists (SOPS's own audit feature, out of scope,
   section 10). Nothing can be fixed from inside the container, so exiting is the honest signal.
 - **Not ready: the process stays up but mints nothing.** No operator key is trusted yet; the
@@ -1908,7 +1920,8 @@ order. Each step depends on the one before it. The README turns this into a walk
    then **seal the existing hand-written secret files**, of every format: `mintmark seal --all`
    (F76). Each needs one touch.
 5. **Record the minter's signing key.** Note the fingerprint from `docker exec mintmark mintmark
-   signing-key show`. Commit the public key to the repository's `allowed_signers` for CI.
+   signing-key show`. Commit the `allowed_signers` line it prints, with the minter's name as
+   principal (F84), to the repository's `.mintmark/allowed_signers` for CI.
 6. **Set up each deploy host:** pin the minter's key with `mintmark trust add`, confirming the
    fingerprint from step 5 (F58), and the operator's key with `mintmark trust add-operator`;
    start its ledger with `render --init-ledger` on its first deploy; then replace the host's
@@ -2340,6 +2353,7 @@ them. Feature specs cite these numbers.
 | F81 | must | Secrets index | 4.14 |
 | F82 | must | Minter reports its loaded trust files | 4.14 |
 | F83 | must | Operator-signed approvals | 4.14 |
+| F84 | must | The receipt names its minter | 4.2 |
 
 ### Non-functional requirements
 
@@ -2380,7 +2394,8 @@ own changes are in `CHANGELOG.md`.
 - **Since v0.4**: the repository's trust files for CI live in `.mintmark/` (section 3.4),
   mirroring `/etc/mintmark/` on hosts. Receipts record the token's name as `requester`, not its
   id; token names are unique for good (F20). Patterns for host and token names, and an exact
-  comment rule (5.2). Decided while planning milestone 2.
+  comment rule (5.2). Receipts name their minter in `minted_by`, checked against the principal
+  of the verifying key in `allowed_signers` (F84). Decided while planning milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

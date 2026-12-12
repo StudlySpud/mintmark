@@ -74,9 +74,12 @@ and the SOPS 3.13.3 source from the Go module proxy.
   This is what F34 relies on: a retired key marked `valid-before` keeps old receipts verifying
   and stops new ones. The README must say that a key suspected **stolen** is removed, not only
   marked, because its holder can sign any `minted_at`.
-- **Principals** are not compared: receipts name no signer, and any entry whose key matches
-  counts. The README recommends the principal `mintmark-minter` so hand checks with
-  `ssh-keygen -Y find-principals` read clearly.
+- **Principals are minter names** (F84, added to the product spec while planning): the
+  receipt's signed `minted_by` must be one of the principals of the entry whose key verified the
+  signature. This is exactly what `ssh-keygen -Y verify -I <minted_by>` checks, so the hand check
+  needs no separate `find-principals` step. Principal lists are comma-separated; wildcard
+  patterns (`*`, `?`, `!`) are refused in this file, since a pattern would let one entry vouch for
+  any name.
 
 ## R6. Matching `.sops.yaml` rules: SOPS's own code
 
@@ -173,7 +176,12 @@ and the SOPS 3.13.3 source from the Go module proxy.
 ## R13. Gaps in the product spec found while planning
 
 The receipt grammar is permanent once receipts exist, and two of its fields had no pattern in
-the product spec. Both were added to the product spec with this plan (constitution VI):
+the product spec, and a reviewer could not tell which minter made a receipt. All were fixed in
+the product spec with this plan (constitution VI):
+
+- **Minter names** (F84): a new signed field `minted_by`, the minter's name from
+  `mintmark.yaml`, checked against the principal of the verifying key in `allowed_signers`.
+  Same pattern as host names.
 
 - **Host names** (`minted_for`, and hosts in the policy): `^[a-z0-9][a-z0-9.-]{0,62}$`.
 - **Token names** (`requester`): `^[a-z0-9][a-z0-9-]{0,62}$`, the same as service names.
