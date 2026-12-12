@@ -39,10 +39,10 @@ e.g. `TestVerify_F46_ForbiddenRotationUnderNewPath` (FR-020).
 
 **Purpose**: the module, CI and dependency updates, so every later commit is built and tested.
 
-- [ ] T001 Create `go.mod` as module `github.com/StudlySpud/mintmark` with `go 1.25.8` and `toolchain go1.27.5` (research R11); add `github.com/getsops/sops/v3 v3.13.3` and `golang.org/x/crypto` as required by it; create `cmd/mintmark/main.go` with a `main` that prints usage and exits 2 for an unknown or missing subcommand
-- [ ] T002 Create `.github/workflows/ci.yml`: on `push` and `pull_request`; `permissions: contents: read`; one job on `ubuntu-24.04` that checks out with `fetch-depth: 0`, sets up Go from `go.mod`, installs `sops` 3.13.3 and `age` 1.4.0 release binaries from GitHub, each checked against a pinned SHA-256 in the workflow, then runs `go build ./...`, `go vet ./...`, `go test -race ./...` and `govulncheck ./...` (`golang.org/x/vuln` v1.11.0); every `uses:` pinned by full commit hash with the version in a comment (FR-021, FR-022, research R11)
-- [ ] T003 [P] Replace `renovate.json`: keep `config:recommended`; add `helpers:pinGitHubActionDigests`; `automerge: false`; custom regex managers for the `sops`, `age` and `govulncheck` versions and their SHA-256 sums in `.github/workflows/ci.yml`; a package rule grouping `github.com/getsops/sops/v3` with the `sops` command line (FR-023, N10)
-- [ ] T004 [P] Add `.gitattributes` rules `*.seal -text` and `*.accept -text` beside the existing `*.env.sops` and `*.mint` rules, so the project's own repository models what it asks of integrators (F60)
+- [X] T001 Create `go.mod` as module `github.com/StudlySpud/mintmark` with `go 1.25.8` and `toolchain go1.27.5` (research R11); dependencies (`github.com/getsops/sops/v3 v3.13.3`, `golang.org/x/crypto`) are added by the first task that imports them, since `go mod tidy` drops unused ones; create `cmd/mintmark/main.go` with a `main` that prints usage and exits 2 for an unknown or missing subcommand
+- [X] T002 Create `.github/workflows/ci.yml`: on `push` and `pull_request`; `permissions: contents: read`; one job on `ubuntu-24.04` that checks out with `fetch-depth: 0`, sets up Go from `go.mod`, installs the pinned tools with `scripts/install-tools.sh` (sops 3.13.3, age 1.4.0, govulncheck v1.11.0, each checksum-verified; agreed with the operator so CI, contributors and the cloud environment share one source of versions), checks the Go toolchain equals `go.mod`'s, then runs `go build ./...`, `go vet ./...`, `go test -race ./...` and `govulncheck ./...` (`golang.org/x/vuln` v1.11.0); every `uses:` pinned by full commit hash with the version in a comment (FR-021, FR-022, research R11)
+- [X] T003 [P] Replace `renovate.json`: keep `config:recommended`; add `helpers:pinGitHubActionDigests`; `automerge: false`; a custom regex manager for the `sops`, `age` and `govulncheck` versions in `scripts/install-tools.sh` (their SHA-256 sums are updated by hand, so CI fails until a person pins them); a package rule grouping `github.com/getsops/sops/v3` with the `sops` command line (FR-023, N10)
+- [X] T004 [P] Add `.gitattributes` rules `*.seal -text` and `*.accept -text` beside the existing `*.env.sops` and `*.mint` rules, so the project's own repository models what it asks of integrators (F60)
 
 **Checkpoint**: an empty binary builds and CI runs green on the branch.
 
@@ -55,7 +55,7 @@ content hash are fixed here, before anything depends on them.
 
 ### Test kit
 
-- [ ] T005 Implement `internal/testkit/tools.go`: locate `sops`, `age-keygen`, `ssh-keygen` and `git` on `PATH`, check `sops --version` is 3.13.3 and `age-keygen --version` is v1.4.0, and fail the test (not skip) when one is missing or wrong, naming the install step in `.github/workflows/ci.yml`
+- [ ] T005 Implement `internal/testkit/tools.go`: locate `sops`, `age-keygen`, `ssh-keygen` and `git` on `PATH`, check `sops --version` is 3.13.3 and `age-keygen --version` is v1.4.0, and fail the test (not skip) when one is missing or wrong, naming `scripts/install-tools.sh`
 - [ ] T006 Implement `internal/testkit/keys.go`: `NewAgeKey(t, pq bool)` runs `age-keygen` (`-pq=false` for classic) into `t.TempDir()` and returns the key file path and recipient; `NewSigningKey(t)` runs `ssh-keygen -t ed25519 -N ''` and returns the private key path and public key line. Never reads the private key files (research R12)
 - [ ] T007 Implement `internal/testkit/repo.go`: `NewRepo(t)` makes a temp Git repository with `.sops.yaml` and `.mintmark/allowed_signers` writers (`WriteSopsYAML(rules)`, `WriteAllowedSigners(entries)`), `Commit(msg)`, `Branch(name)`, `Checkout(ref)` and `Mv(from, to)`, all via the `git` command line
 - [ ] T008 Implement `internal/testkit/sops.go`: `Encrypt(t, repo, path, name, value)` writes `NAME=value` and runs `sops encrypt --input-type dotenv --output-type dotenv --filename-override <path>` against the repo's `.sops.yaml`; `Rekey(t, repo, path, keyFile)` runs `sops updatekeys -y --input-type dotenv` with `SOPS_AGE_KEY_FILE` set for the `sops` process only (research R2). Every value is a fake canary from `testkit.Canary(name)`
@@ -194,7 +194,7 @@ and without `--base`.
 **Independent Test**: the tests below, plus a deliberately failing pull request (quickstart
 section 5).
 
-- [ ] T047 [P] [US5] Write `internal/archtest/workflows_test.go`: every `uses:` in `.github/workflows/*.yml` is pinned by a 40-character commit hash; every downloaded binary in the workflow has a SHA-256 check; the workflow runs build, vet, test and `govulncheck` (FR-021, FR-022)
+- [ ] T047 [P] [US5] Write `internal/archtest/workflows_test.go`: every `uses:` in `.github/workflows/*.yml` is pinned by a 40-character commit hash; every download in `scripts/install-tools.sh` has a pinned SHA-256 check; the workflow runs build, vet, test and `govulncheck` (FR-021, FR-022)
 - [ ] T048 [P] [US5] Write `internal/archtest/renovate_test.go`: `renovate.json` parses, sets `automerge` false, and groups the SOPS module with the `sops` command line (FR-023)
 - [ ] T049 [US5] **Ask the operator first**: with their go-ahead, open a draft pull request against the branch with one deliberately failing test in `internal/archtest/ci_canary_test.go`, confirm CI marks it failed, then close it and delete its branch; record the run link in the milestone's pull request description (SC-006). Without the go-ahead, skip it and say so in that description
 
