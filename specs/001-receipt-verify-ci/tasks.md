@@ -68,7 +68,7 @@ content hash are fixed here, before anything depends on them.
 - [ ] T012 [P] Write tests in `internal/sopsfile/hash_test.go`: on files made by `testkit.Encrypt`, the hash equals the F16 `grep -vE … | sha256sum` pipeline run as a subprocess (SC-002); `testkit.Rekey` to a different set leaves it unchanged (SC-003, F65); changing a value, `sops_mac`, `sops_lastmodified`, `sops_version` or `sops_unencrypted_suffix` changes it
 - [ ] T013 [P] Write `internal/sopsfile/keys_test.go`: encrypt with the pinned `sops` under rules using `unencrypted_suffix`, `encrypted_regex`, `mac_only_encrypted` and plain age, and fail if any emitted `sops_` key is outside the three classes of research R3 (FR-007)
 - [ ] T014 [P] Write `internal/sopsfile/detect_test.go`: dotenv, YAML, JSON, INI and binary files encrypted by the pinned `sops` are detected under any name; plain files, including ones that mention `sops:` without `ENC[AES256_GCM,`, are not (research R9) per `data-model.md` `SecretFile.format`
-- [ ] T015 Implement `internal/sopsfile/sopsfile.go`: `Detect(bytes) Format`, `Parse(path, bytes) (*File, error)` and `ContentHash` per the contract and research R3, R10; the `File` type carries `data-model.md` `SecretFile.content_lines`, `SecretFile.content_hash`, `SecretFile.variables`, `SecretFile.recipients`, `SecretFile.recipient_set` and `SecretFile.recipient_lines_hash`; errors are typed with a check id (`line-endings` or `parse`) and line number
+- [ ] T015 Implement `internal/sopsfile/sopsfile.go`: `Detect(bytes) Format`, `Parse(path, bytes) (*File, error)` and `ContentHash` per the contract and research R3, R10; the `File` type carries `data-model.md` `SecretFile.content_lines`, `SecretFile.content_hash`, `SecretFile.variables`, `SecretFile.recipients`, `SecretFile.recipient_set` and `SecretFile.recipient_lines_hash`; errors are typed with a check id (`line-endings` or `parse`) and line number Bounds and format per `data-model.md` `SecretFile.bytes` and `SecretFile.format`, and paths per `data-model.md` `SecretFile.path`.
 - [ ] T016 Add `internal/sopsfile/fuzz_test.go`: `FuzzParse` never panics, and any input it accepts re-hashes to the same value as the F16 pipeline definition implemented independently in the test
 
 ### `internal/recipient`
@@ -79,7 +79,7 @@ content hash are fixed here, before anything depends on them.
 ### `internal/receipt` (contract: [receipt-format.md](contracts/receipt-format.md))
 
 - [ ] T019 [P] Write `internal/receipt/receipt_test.go`: a valid receipt round-trips (`Emit` then `Parse` gives identical bytes); every field's pattern from the contract has a failing case (`data-model.md` `Receipt.content_sha256`, `Receipt.name`, `Receipt.service`, `Receipt.minted_for`, `Receipt.rotation`, `Receipt.requester`, `Receipt.minted_by`, `Receipt.request_id`, `Receipt.minted_at`, `Receipt.comment`); and each structural failure: unknown, missing, repeated or reordered field, wrong version line, two spaces after a colon, tab, CR, control character, bidi override in `comment`, leading or trailing space in `comment`, missing blank line, armor line not 70 characters, content after the armor, file over 8 KiB
-- [ ] T020 Implement `internal/receipt/receipt.go`: `Parse(bytes) (*Receipt, error)` returning the manifest bytes and decoded fields, and `Emit(fields) []byte` (the manifest without signature, used by `testkit` now and the minter later)
+- [ ] T020 Implement `internal/receipt/receipt.go`: `Parse(bytes) (*Receipt, error)` returning the manifest bytes and decoded fields, and `Emit(fields) []byte` (the manifest without signature, used by `testkit` now and the minter later) Each field is checked against its rule in `data-model.md` `Receipt.content_sha256`, `Receipt.name`, `Receipt.service`, `Receipt.minted_for`, `Receipt.rotation`, `Receipt.requester`, `Receipt.minted_by`, `Receipt.request_id`, `Receipt.minted_at` and `Receipt.comment`, and the manifest bytes are `data-model.md` `Receipt.manifest`.
 - [ ] T021 Add `internal/receipt/fuzz_test.go`: `FuzzParse` never panics, and every accepted input re-emits byte-identical
 
 ### `internal/sshsig`
@@ -87,7 +87,7 @@ content hash are fixed here, before anything depends on them.
 - [ ] T022 [P] Write `internal/sshsig/allowedsigners_test.go`: parses entries with one or several principals, `namespaces=`, `valid-after=`, `valid-before=`, comments and blank lines; refuses `cert-authority`, unknown options, wildcard principals, non-`ssh-ed25519` keys and malformed lines, naming the line (research R5, `data-model.md` `AllowedSigner.principals`)
 - [ ] T023 [P] Write `internal/sshsig/verify_test.go`: for signatures made by `ssh-keygen -Y sign`, `Verify` and `ssh-keygen -Y verify -I <principal>` agree on: valid; manifest changed by one byte; wrong namespace; key not listed; principal not listed (F84); `namespaces=` excluding `mintmark/v1`; time outside `valid-after` / `valid-before` (evaluated at the given time, research R5); hash `sha256` instead of `sha512`
 - [ ] T024 Implement `internal/sshsig/allowedsigners.go`: `ParseAllowedSigners(bytes) ([]Signer, error)` per research R5, bounded at 1 MiB (research R10), filling `data-model.md` `AllowedSigner.principals`, `AllowedSigner.public_key`, `AllowedSigner.namespaces`, `AllowedSigner.valid_after` and `AllowedSigner.valid_before`
-- [ ] T025 Implement `internal/sshsig/sshsig.go`: decode the armored SSHSIG blob (strict armor per the receipt contract), and `Verify(message, sig, namespace, principal, at time.Time, signers) (*Signer, error)` returning the matching entry, on `golang.org/x/crypto/ssh` public keys only (research R4)
+- [ ] T025 Implement `internal/sshsig/sshsig.go`: decode the armored SSHSIG blob (strict armor per the receipt contract), and `Verify(message, sig, namespace, principal, at time.Time, signers) (*Signer, error)` returning the matching entry, on `golang.org/x/crypto/ssh` public keys only (research R4) The decoded blob fills `data-model.md` `Receipt.signature`.
 
 **Checkpoint**: the formats are fixed and tested against the real tools. Review
 [contracts/receipt-format.md](contracts/receipt-format.md) and
@@ -112,10 +112,10 @@ acceptance scenario of User Story 1 in [spec.md](spec.md) gives the expected exi
 
 ### Implementation for User Story 1
 
-- [ ] T029 [US1] Implement `internal/sopsrules/sopsrules.go`: `Load(sopsYAMLBytes)` writes them to a mode-0700 temp dir and `RecipientsFor(relPath)` calls `config.LoadCreationRuleForFile`, returning the age recipient set (research R6); `Close()` removes the temp dir
-- [ ] T030 [US1] Implement `internal/verify/tree.go`: walk the repository (or given paths) without following symlinks, skip `.git`, bound file sizes (research R9, R10), and load `data-model.md` `Tree` from the working tree: secret files via `sopsfile`, receipts via `receipt`, `.sops.yaml` via `sopsrules`, trust file bytes
-- [ ] T031 [US1] Implement `internal/verify/checks.go`: the checks `env-plaintext`, `line-endings`, `pairing`, `receipt`, `signature` (verify at `minted_at`, principal `minted_by`, F84), `parse`, `content-hash`, `recipients` (with `--allow-classic-recipients`, F66), `names` and `duplicates` (grouped by `data-model.md` `SecretFile.recipient_set`), in the order of [contracts/verify-cli.md](contracts/verify-cli.md), stopping at the first failure with `data-model.md` `Verdict.failure`
-- [ ] T032 [US1] Implement `internal/verify/output.go`: the text output of [contracts/verify-cli.md](contracts/verify-cli.md) for success without `--base` (counts, "rotation check skipped", F48) and for failures (`FAILED <check>: <path>` plus explanation and hint; the CRLF hint names the `.gitattributes` fix, F60)
+- [ ] T029 [US1] Implement `internal/sopsrules/sopsrules.go`: `Load(sopsYAMLBytes)` writes them to a mode-0700 temp dir and `RecipientsFor(relPath)` calls `config.LoadCreationRuleForFile`, returning the age recipient set (research R6); `Close()` removes the temp dir Implements `data-model.md` `CreationRules`.
+- [ ] T030 [US1] Implement `internal/verify/tree.go`: walk the repository (or given paths) without following symlinks, skip `.git`, bound file sizes (research R9, R10), and load `data-model.md` `Tree` from the working tree: secret files via `sopsfile`, receipts via `receipt`, `.sops.yaml` via `sopsrules`, trust file bytes Paths are recorded per `data-model.md` `SecretFile.path`.
+- [ ] T031 [US1] Implement `internal/verify/checks.go`: the checks `env-plaintext`, `line-endings`, `pairing`, `receipt`, `signature` (verify at `minted_at`, principal `minted_by`, F84), `parse`, `content-hash`, `recipients` (with `--allow-classic-recipients`, F66), `names` and `duplicates` (grouped by `data-model.md` `SecretFile.recipient_set`), in the order of [contracts/verify-cli.md](contracts/verify-cli.md), stopping at the first failure with `data-model.md` `Verdict.failure` The `signature` check sets `data-model.md` `Receipt.signer`.
+- [ ] T032 [US1] Implement `internal/verify/output.go`: the text output of [contracts/verify-cli.md](contracts/verify-cli.md) for success without `--base` (counts, "rotation check skipped", F48) and for failures (`FAILED <check>: <path>` plus explanation and hint; the CRLF hint names the `.gitattributes` fix, F60); with `internal/verify/messages_test.go` asserting SC-004 on every failure path the US1 tests reach: a check id, the path, a non-empty explanation, and the listed hints (the F82 and shallow-clone hints are asserted in US2 and US4 tests)
 - [ ] T033 [US1] Implement `cmd/mintmark/verify.go` and wire it into `cmd/mintmark/main.go`: flag parsing per [contracts/verify-cli.md](contracts/verify-cli.md) with the standard `flag` package (flags before paths, `--` ends flags, each flag at most once), defaults for `--repo` and `--allowed-signers` (FR-010a), and exit codes 0, 1, 2 (FR-016)
 
 **Checkpoint**: User Story 1 passes on its own: `mintmark verify` is useful in CI without
@@ -138,7 +138,7 @@ check each acceptance scenario of User Story 2.
 ### Implementation for User Story 2
 
 - [ ] T036 [US2] Implement `internal/gitread/gitread.go` per research R8: `Open(repoDir, ref)` resolves to a commit with `rev-parse --verify --end-of-options`, then `Files()`, `Read(path)` and `PreviousSopsYAML()`, running `git` without a shell under `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, `-c core.fsmonitor=false`
-- [ ] T037 [US2] Extend `internal/verify/tree.go` to load a `data-model.md` `Tree` from a base commit through `gitread`, and make `--base` take `.sops.yaml` and `allowed_signers` from the base tree (FR-011, F59)
+- [ ] T037 [US2] Extend `internal/verify/tree.go` to load a `data-model.md` `Tree` from a base commit through `gitread`, and make `--base` take `.sops.yaml` and `allowed_signers` from the base tree (FR-011, F59) The base tree's `.sops.yaml` becomes the `data-model.md` `CreationRules` in use.
 - [ ] T038 [US2] Implement `internal/verify/compare.go`: the `trust-files` check (`.sops.yaml` and every path under `.mintmark/`, byte comparison with the base), then classify each identity `(minted_for, name)` per the table in `data-model.md` `Change`, failing `rotation` for a forbidden secret given new content (F46), recipient lines rewritten for an unchanged set (`data-model.md` `SecretFile.recipient_lines_hash`, F67), and a duplicate identity in the change
 - [ ] T039 [US2] Update `internal/verify/output.go`: "rotation check" reported as done with `--base`; the `rotation` failure message of [contracts/verify-cli.md](contracts/verify-cli.md), naming the host, name and base ref
 
@@ -196,15 +196,16 @@ section 5).
 
 - [ ] T047 [P] [US5] Write `internal/archtest/workflows_test.go`: every `uses:` in `.github/workflows/*.yml` is pinned by a 40-character commit hash; every downloaded binary in the workflow has a SHA-256 check; the workflow runs build, vet, test and `govulncheck` (FR-021, FR-022)
 - [ ] T048 [P] [US5] Write `internal/archtest/renovate_test.go`: `renovate.json` parses, sets `automerge` false, and groups the SOPS module with the `sops` command line (FR-023)
-- [ ] T049 [US5] Open a pull request against the branch with one deliberately failing test, confirm CI marks it failed, then close it; record the run links in the milestone's pull request description (SC-006)
+- [ ] T049 [US5] **Ask the operator first**: with their go-ahead, open a draft pull request against the branch with one deliberately failing test in `internal/archtest/ci_canary_test.go`, confirm CI marks it failed, then close it and delete its branch; record the run link in the milestone's pull request description (SC-006). Without the go-ahead, skip it and say so in that description
 
 ---
 
 ## Phase 8: Polish and cross-cutting concerns
 
 - [ ] T050 [P] Write `internal/archtest/keys_test.go`: no non-test file under `cmd/` or `internal/` (excluding `internal/testkit`) names an age identity parser, `ssh.ParsePrivateKey`, `ssh.ParseRawPrivateKey`, `ParsePrivateKeyWithPassphrase` or `SOPS_AGE_KEY`; and `internal/testkit` is imported only from `_test.go` files (invariant 2, research R12)
+- [ ] T050a [P] Write `internal/verify/offline_test.go`: run `testkit.Verify` on the US1 and US2 scenarios with `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` set to an address that refuses connections and `GOPROXY=off`, and assert the verdicts are unchanged (FR-015, F15)
 - [ ] T051 [P] Write `internal/verify/leak_test.go`: run every scenario from the US1 to US4 tests in text and JSON mode and assert no `testkit.Canary` value appears in any output (N2, constitution IV); in practice `testkit.Verify` already enforces this, so this test only checks that every scenario went through it
-- [ ] T052 [P] Write `internal/verify/bench_test.go`: a 1,000-file repository with `--base`, asserting under 10 s (SC-005); run it in CI
+- [ ] T052 [P] Write `internal/verify/scale_test.go`: an ordinary test that builds a 1,000-file repository and runs `verify --base` on it, failing above 10 s (SC-005), skipped under `go test -short`; and a separate `BenchmarkVerify1000` in the same file for measuring. CI runs the full test (not `-short`)
 - [ ] T053 [P] Update `README.md`: how to run `mintmark verify` in an integrating repository's CI (`--base`, `fetch-depth: 0`); the hand check from [contracts/receipt-format.md](contracts/receipt-format.md) (FR-017, F16); `sops --input-type dotenv` for `.env.sops` files (research R2); retiring a minter key with `valid-before` versus removing a stolen one (research R5); the `allowed_signers` line with the minter's name as principal (F84)
 - [ ] T054 [P] Update `CHANGELOG.md` under *Unreleased*, one line each: `mintmark verify`; the `mintmark/v1` receipt format
 - [ ] T055 Run every step of [quickstart.md](quickstart.md) by hand against the built binary and fix any difference between it and the contracts
@@ -239,7 +240,7 @@ package's tests and code pair up (T011 to T016, T017 and T018, T019 to T021, T02
   marked [P] can start together.
 - Phase 3: T026, T027, T028 together.
 - Phases 5 and 6 together, and Phase 7 at any time.
-- Phase 8: T050 to T054 together.
+- Phase 8: T050 to T054 together, including T050a.
 
 ### Parallel example: Foundational
 

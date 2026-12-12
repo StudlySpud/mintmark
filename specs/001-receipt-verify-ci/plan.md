@@ -27,7 +27,8 @@ recipient parsing); `golang.org/x/crypto/ssh` (public keys, signatures; already 
 SOPS). Standard library for everything else, including the command line (`flag`). No other
 modules.
 
-**Storage**: None. Reads files and Git objects; writes nothing.
+**Storage**: None. Reads files and Git objects. Writes nothing to the repository; its only write
+is one private temporary directory for the base's `.sops.yaml`, removed on exit (research R6).
 
 **Testing**: `go test`, with the pinned `sops` 3.13.3, `age-keygen` 1.4.0, the system
 `ssh-keygen` and `git` on `PATH`. Test repositories built in temporary directories (research R12).

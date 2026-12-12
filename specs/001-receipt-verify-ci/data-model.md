@@ -56,17 +56,19 @@ and the bytes of every trust file (`.sops.yaml`, everything under `.mintmark/`).
 ### Change
 
 One entry of the change summary, from comparing the base `Tree` with the working `Tree` by
-identity:
+identity. **Rows are tried in order; the first that matches decides.**
 
-| Base | Change | Same receipt and content hash? | Kind |
-|---|---|---|---|
-| present | absent | | `deleted` (listed first if `rotation: forbidden`) |
-| absent | present | | `added` |
-| present | present | yes, same path, same recipient lines | unchanged, not listed |
-| present | present | yes, same path, recipient set changed | `rekeyed` |
-| present | present | yes, other path | `moved` (re-keyed or not) |
-| present | present | yes, recipient set same but recipient lines differ | **fail** `rotation` (F67) |
-| present | present | no | `rotated`; **fail** `rotation` if the base receipt says `forbidden` (F46) |
+| # | Base | Change | Same receipt and content hash? | Recipients | Path | Kind |
+|---|---|---|---|---|---|---|
+| 1 | present | absent | | | | `deleted` (listed first if `rotation: forbidden`) |
+| 2 | absent | present | | | | `added` |
+| 3 | present | present | no | | | `rotated`; **fail** `rotation` if the base receipt says `forbidden` (F46) |
+| 4 | present | present | yes | same set, recipient lines differ | any | **fail** `rotation` (F67) |
+| 5 | present | present | yes | any | different | `moved` (whether re-keyed or not) |
+| 6 | present | present | yes | set changed | same | `rekeyed` |
+| 7 | present | present | yes | same set, same lines | same | unchanged, not listed |
+
+Row 4 comes before row 5, so a move cannot hide recipient lines rewritten for an unchanged set.
 
 "Same receipt" means byte-identical `.mint` files. A changed receipt with unchanged content
 cannot come from the minter (a new mint has new content) and is treated as `rotated`.

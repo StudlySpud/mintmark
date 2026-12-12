@@ -266,9 +266,10 @@ passing change; check that the first is marked failed and the second passed.
   repository root by default, or from the path given with `--allowed-signers <path>` (on a deploy
   host, the pinned `/etc/mintmark/allowed_signers`). A missing file is a "could not run" error,
   never a pass.
-- **FR-011**: With `--base <ref>`, verify MUST read `allowed_signers` and `.sops.yaml` from that
-  ref, never from the change, and fail on any change to them with "trust file changed: needs
-  operator review", naming the file (F59). In this milestone there is no exception: a
+- **FR-011**: With `--base <ref>`, verify MUST read its trust files (`.sops.yaml` and everything
+  under `.mintmark/`) from that ref, never from the change, and fail on any change to them,
+  including a file added under `.mintmark/`, with "trust file changed: needs operator review",
+  naming the file (F59). In this milestone there is no exception: a
   `.sops.yaml` change made for a re-key fails too, until milestone 3 adds F59's signed-re-key
   exception.
 - **FR-012**: With `--base`, verify MUST apply rotation protection keyed by each receipt's
@@ -283,7 +284,9 @@ passing change; check that the first is marked failed and the second passed.
 - **FR-014a**: Verify MUST fail if the repository holds any file named `.env` that is not
   SOPS-encrypted, naming it (section 8, item 4).
 - **FR-015**: Verify MUST need no network access and no private key, and read only the
-  repository and the files named on its command line (F15). It MUST NOT print any decrypted
+  repository and the files named on its command line (F15). It MUST NOT write to the repository
+  or the Git object store; its only write is one private temporary directory (mode 0700) for the
+  base's `.sops.yaml`, removed before it exits (research R6). It MUST NOT print any decrypted
   value, because it never decrypts.
 - **FR-016**: Verify MUST exit with distinct statuses for "verified", "verification failed" and
   "could not run" (bad arguments, missing ref, unreadable file).
@@ -317,8 +320,8 @@ passing change; check that the first is marked failed and the second passed.
   service, host minted for, rotation rule, requester, minter name, request ID, time and comment.
 - **Recipient lines and content lines**: the two parts of a dotenv SOPS file; only content lines
   are hashed (F65).
-- **Trust files**: `.mintmark/allowed_signers` and `.sops.yaml` in this milestone; the operator signers
-  file joins them in milestone 3 (F59).
+- **Trust files**: `.sops.yaml` and everything under `.mintmark/` (in this milestone,
+  `.mintmark/allowed_signers`; `.mintmark/operator_signers` joins it in milestone 3) (F59).
 - **Change summary**: the per-secret classification of a change relative to a base ref: added,
   rotated, re-keyed, moved, deleted.
 
@@ -333,8 +336,10 @@ passing change; check that the first is marked failed and the second passed.
   command's output, so anyone can check a receipt without Mintmark's code.
 - **SC-003**: Re-keying a file with the pinned `sops` never changes its content hash; changing any
   non-recipient line always does (checked on every test file).
-- **SC-004**: Every failure message names the file and the reason; a reviewer can tell from the
-  message alone what to fix, without reading Mintmark's source.
+- **SC-004**: Every failure names a check id, the file, and a non-empty explanation; and these
+  causes each carry a hint saying what to do: CRLF line endings, a new file encrypted to the
+  previous `.sops.yaml` (F82), a shallow clone missing the base, a key not in `allowed_signers`,
+  and a `minted_by` not listed for its key. Checked by tests on every failure path.
 - **SC-005**: Verifying a repository of 1,000 secret files, with `--base`, completes in under 10
   seconds on an ordinary CI runner.
 - **SC-006**: A pull request to Mintmark that breaks the build, a test, `go vet` or the
