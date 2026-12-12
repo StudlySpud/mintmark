@@ -23,6 +23,7 @@ applies unchanged and is not repeated here.
 ### Session 2026-12-12
 
 - Q: While operator signatures don't exist yet, should CI in milestone 2 fail every `.sops.yaml` change (including a re-key's), or pull the operator signature check for `.sops.yaml` into milestone 2? → A: Fail every `.sops.yaml` change under `--base`; F59's re-key exception arrives with operator keys in milestone 3.
+- Q: Where does `verify` find the repository's `allowed_signers` by default? → A: `.mintmark/allowed_signers` at the repository root, overridable with `--allowed-signers <path>`; with `--base`, read from the base ref. The operator signers file joins it as `.mintmark/operator_signers` in milestone 3.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -255,6 +256,10 @@ passing change; check that the first is marked failed and the second passed.
   does, and compare recipient sets exactly; it MUST apply the post-quantum rule unless
   `--allow-classic-recipients` is given (F66, F29).
 - **FR-010**: Without `--base`, verify MUST say that the rotation check was skipped (F48).
+- **FR-010a**: Verify MUST read the minter's public keys from `.mintmark/allowed_signers` at the
+  repository root by default, or from the path given with `--allowed-signers <path>` (on a deploy
+  host, the pinned `/etc/mintmark/allowed_signers`). A missing file is a "could not run" error,
+  never a pass.
 - **FR-011**: With `--base <ref>`, verify MUST read `allowed_signers` and `.sops.yaml` from that
   ref, never from the change, and fail on any change to them with "trust file changed: needs
   operator review", naming the file (F59). In this milestone there is no exception: a
@@ -306,7 +311,7 @@ passing change; check that the first is marked failed and the second passed.
   service, host minted for, rotation rule, requester, request ID, time and comment.
 - **Recipient lines and content lines**: the two parts of a dotenv SOPS file; only content lines
   are hashed (F65).
-- **Trust files**: `allowed_signers` and `.sops.yaml` in this milestone; the operator signers
+- **Trust files**: `.mintmark/allowed_signers` and `.sops.yaml` in this milestone; the operator signers
   file joins them in milestone 3 (F59).
 - **Change summary**: the per-secret classification of a change relative to a base ref: added,
   rotated, re-keyed, moved, deleted.

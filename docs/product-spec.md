@@ -246,8 +246,8 @@ it, and why it exists. The requirements in section 4 define each in detail.
 | Approval, `<file>.accept` | the operator | an operator key | `verify`, `render` | "The operator approves this one change to a `rotation: forbidden` secret, or this rollback" (F83) |
 | Secrets index, `hosts/HOST/secrets/mintmark.index` | Mintmark's commands | none (derived, checked by `verify`) | the deploy tool | One file that changes whenever a secret changes, for deploy tools that track named files (F81) |
 | `.sops.yaml` and `.sops.yaml.sig` | the operator | an operator key | `sops`, the minter, `verify`, `render` | Who can decrypt each path (F28, F42) |
-| `allowed_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The minter's public signing keys, for CI (F33, F59) |
-| Operator signers file | the operator | none (a trust file) | CI's `verify`, from the base branch | The operator's public keys, for CI (F43, F59) |
+| `.mintmark/allowed_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The minter's public signing keys, for CI (F33, F59) |
+| Operator signers file, `.mintmark/operator_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The operator's public keys, for CI (F43, F59) |
 | `.gitignore`, `.gitattributes`, `CODEOWNERS` | the integrator | none | Git, the Git host | Keep `.env` out of Git, line endings untouched, trust files reviewed (section 8) |
 
 **On the minter's host:**
@@ -2372,6 +2372,8 @@ them. Feature specs cite these numbers.
 Changes to this spec between drafts. Retired with the spec when v1 is released; the software's
 own changes are in `CHANGELOG.md`.
 
+- **Since v0.4**: the repository's trust files for CI live in `.mintmark/` (section 3.4),
+  mirroring `/etc/mintmark/` on hosts; decided in the milestone 2 feature spec.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
