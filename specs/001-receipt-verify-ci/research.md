@@ -177,6 +177,10 @@ the product spec. Both were added to the product spec with this plan (constituti
 
 - **Host names** (`minted_for`, and hosts in the policy): `^[a-z0-9][a-z0-9.-]{0,62}$`.
 - **Token names** (`requester`): `^[a-z0-9][a-z0-9-]{0,62}$`, the same as service names.
+- **What `requester` records**: F20 said the token's id appears in receipts, while F11's example
+  shows the token's name. Decided with the operator: the **name** only, as in F11, and token names
+  become unique among every token ever created, so a name always means one credential. The
+  receipt's `request_id` leads to the token's id through the audit log. F20 was corrected.
 
 The comment rule ("printable characters only") is made exact in the receipt contract: Unicode
 graphic characters and the ASCII space, excluding format characters (category Cf, such as

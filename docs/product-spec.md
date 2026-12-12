@@ -583,8 +583,13 @@ Git host's settings, so those are where the roots of trust sit.
   `token list` shows, for every token: its id, its **name** (who it was issued to), permitted
   hosts, created, expires, last used, and whether it is revoked. Never the token itself.
 
+  A token's name matches `^[a-z0-9][a-z0-9-]{0,62}$` and is **unique among every token ever
+  created**, revoked ones included, so a name always means one credential. It is what a
+  receipt's `requester` records (F11); the receipt's `request_id` leads to the token's id
+  through the audit log.
+
 - **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a short public identifier used in
-  logs and receipts; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
+  logs; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
   (GitHub's, gitleaks and others) recognise a leaked token.
 - **F21 (must).** The full token is printed **once**, at creation, and never again. The minter
   stores only its SHA-256 hash (sufficient for a 256-bit random secret; a slow password hash
@@ -1389,13 +1394,13 @@ Validation, all of it **must**, every failure refusing the whole request:
 | Field | Rule |
 |---|---|
 | Body | `Content-Type: application/json`; at most 16 KiB; valid UTF-8; strict JSON parsing; **unknown fields rejected**; duplicate keys rejected |
-| `host` | Exactly equals a host in the signed policy, and is permitted for the token |
+| `host` | Exactly equals a host in the signed policy, and is permitted for the token. Host names in the policy match `^[a-z0-9][a-z0-9.-]{0,62}$` |
 | `service` | `^[a-z0-9][a-z0-9-]{0,62}$` |
 | `secrets` | 1 to 32 entries |
 | `name` | `^[A-Z][A-Z0-9_]{0,63}$`; unique within the request; must not start with `SOPS_`; must not end with any configured unencrypted suffix (default `_unencrypted`); must start with the service prefix when the policy requires it (F64) |
 | `type` | One of the types in F3 |
 | `bytes` / `length` | Present for the types that take it, absent otherwise, within bounds |
-| `comment` | Optional; at most 200 characters; printable characters only, no newline or control characters. Written into the receipt, never into the encrypted file (F13) |
+| `comment` | Optional; 1 to 200 characters; printable characters only: Unicode graphic characters and the ASCII space, no control or format characters (such as bidirectional overrides), no leading or trailing space. Written into the receipt, never into the encrypted file (F13) |
 | `rotation` | Required on every secret; `allowed` or `forbidden` (section 4.9) |
 | `dry_run` | Optional boolean |
 
@@ -2373,7 +2378,9 @@ Changes to this spec between drafts. Retired with the spec when v1 is released; 
 own changes are in `CHANGELOG.md`.
 
 - **Since v0.4**: the repository's trust files for CI live in `.mintmark/` (section 3.4),
-  mirroring `/etc/mintmark/` on hosts; decided in the milestone 2 feature spec.
+  mirroring `/etc/mintmark/` on hosts. Receipts record the token's name as `requester`, not its
+  id; token names are unique for good (F20). Patterns for host and token names, and an exact
+  comment rule (5.2). Decided while planning milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
