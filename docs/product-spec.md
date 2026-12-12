@@ -569,6 +569,24 @@ Git host's settings, so those are where the roots of trust sit.
   Mintmark never invalidates files already committed. A new version is added alongside, never
   in place of, an old one. The same applies to seals and to the policy signature namespaces.
 
+  How a format evolves:
+  - **Versions are frozen and self-contained.** A version's fields, which of them are
+    required, its content-hash definition and its checks never change once it is issued. A
+    receipt is judged only by the rules of the version it states, so a field a later version
+    requires is never demanded of an earlier receipt. The signature namespace equals the
+    version line, so a signature made for one version can never be read as another. A version's
+    grammar admits no unknown fields: anything new is a new version, never an optional extra an
+    older verifier would silently skip.
+  - **New requirements reach existing repositories only through added files.** A rule that
+    only a newer version can meet applies, with `--base`, to receipts **added** by the change
+    being checked, never to those already committed: a `rotation: forbidden` secret cannot be
+    minted again, so its receipt must keep verifying as issued.
+  - **Verifiers are upgraded before minters.** A verifier refuses a version it does not know, so
+    a new version is rolled out in order: release a verifier that accepts it, upgrade CI and every
+    deploy host, then switch the minter to issue it. The version the minter issues is a setting
+    in `mintmark.yaml`, defaulting to the newest version that has been released for at least one
+    full release cycle.
+
 ### 4.4 API tokens and their administration
 
 - **F18 (must).** Every API request except health, signing-key and API-description requests
@@ -2395,7 +2413,8 @@ own changes are in `CHANGELOG.md`.
   mirroring `/etc/mintmark/` on hosts. Receipts record the token's name as `requester`, not its
   id; token names are unique for good (F20). Patterns for host and token names, and an exact
   comment rule (5.2). Receipts name their minter in `minted_by`, checked against the principal
-  of the verifying key in `allowed_signers` (F84). Decided while planning milestone 2.
+  of the verifying key in `allowed_signers` (F84). How receipt and seal formats evolve without
+  invalidating committed files (F61). Decided while planning milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
