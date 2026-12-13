@@ -25,16 +25,27 @@ applies unchanged and is not repeated here. Milestone 2's feature spec
 the verifier this milestone extends; what they fix stays fixed unless a requirement below says
 otherwise.
 
+## Clarifications
+
+### Session 2026-12-13
+
+- Q: Where does `policy.yaml` live for the commands on the operator's workstation? → A: In the
+  integrating repository at `.mintmark/policy.yaml` by default, with `--policy` or
+  `MINTMARK_POLICY` for a policy kept elsewhere; every command prints the path it used. It is a
+  trust file that CI checks (check 8), and F59's exception accepts a change to it signed by an
+  operator key from the base, as for `.sops.yaml`. The product spec was changed first (F38, F14
+  check 8, F59, sections 3.4, 6.1, 7.4, 8, 8.1, 17).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The operator checks and signs the policy and `.sops.yaml` (Priority: P1)
 
-The operator writes `policy.yaml` and `.sops.yaml` on their workstation, runs `mintmark policy
-check` and fixes what it reports, then runs `mintmark sign`, touching their security key once per
-file. A policy that would put two hosts on identical recipients, use a classic recipient without
+The operator writes `.mintmark/policy.yaml` and `.sops.yaml` in the repository, runs `mintmark
+policy check` and fixes what it reports, then runs `mintmark sign`, touching their security key once
+per file. A policy that would put two hosts on identical recipients, use a classic recipient without
 `allow_classic_recipients`, or leave a host without an operator recipient is reported before
-anything is signed. The operator's public key is trusted with `mintmark operator-key add` on a
-data directory, ready for the minter that arrives in milestone 4.
+anything is signed. The operator's public key is trusted with `mintmark operator-key add` on a data
+directory, ready for the minter that arrives in milestone 4.
 
 **Why this priority**: Every other part of the milestone, and every later milestone, depends on
 the policy format, the operator key and the signatures. The minter in milestone 4 runs the same
@@ -47,9 +58,13 @@ server, no network.
 
 **Acceptance Scenarios**:
 
-1. **Given** a valid policy for `app-host-01`, `app-host-02` (both `sops_config`) and `lab-host`
-   (inline recipients) and a matching `.sops.yaml`, **When** `mintmark policy check` runs,
-   **Then** it passes and names each host with its recipient source and recipient count (F62).
+1. **Given** a valid policy at `.mintmark/policy.yaml` for `app-host-01`, `app-host-02` (both
+   `sops_config`) and `lab-host` (inline recipients) and a matching `.sops.yaml`, **When**
+   `mintmark policy check` runs with no arguments, **Then** it passes, prints the policy path it
+   used, and names each host with its recipient source and recipient count (F38, F62).
+1a. **Given** the same policy kept outside the repository, **When** `policy check` runs with
+   `--policy <file>` or `MINTMARK_POLICY`, **Then** it checks that file and prints its path
+   (F38).
 2. **Given** a policy with an unknown, duplicated or mistyped field, **When** `policy check` runs,
    **Then** it fails naming the field; nothing is guessed or repaired (N3, F38).
 3. **Given** a host whose recipients include a classic X25519 key, **When** `policy check` runs
@@ -64,10 +79,10 @@ server, no network.
 6. **Given** an inline host whose recipients differ from what `.sops.yaml` assigns to its paths,
    or a `sops_config` host whose paths match no `.sops.yaml` rule, **When** `policy check` runs,
    **Then** it fails naming the host (F28).
-7. **Given** a policy that passes, **When** `mintmark sign --key <operator key> policy.yaml
-   .sops.yaml` runs, **Then** it writes `policy.yaml.sig` under `mintmark-policy/v1` and
-   `.sops.yaml.sig` under `mintmark-sops/v1`, each of which `ssh-keygen -Y verify` accepts with
-   that namespace and no other (F39, F42, F75).
+7. **Given** a policy that passes, **When** `mintmark sign --key <operator key>
+   .mintmark/policy.yaml .sops.yaml` runs, **Then** it writes `policy.yaml.sig` under
+   `mintmark-policy/v1` and `.sops.yaml.sig` under `mintmark-sops/v1`, each of which `ssh-keygen -Y
+   verify` accepts with that namespace and no other (F39, F42, F75).
 8. **Given** a policy that fails `policy check`, **When** `mintmark sign` runs, **Then** it signs
    nothing, leaves every existing signature as it was, and reports the check's failure (F75).
 9. **Given** a signed policy and `.sops.yaml`, and the operator's public key trusted in a data
@@ -131,9 +146,10 @@ seal them, run `verify`, then tamper with files and seals and check each verdict
 
 ---
 
-### User Story 3 - CI checks `.sops.yaml`'s signature and lets a signed re-key through (Priority: P1)
+### User Story 3 - CI checks the operator's signatures and lets a signed re-key or policy change through (Priority: P1)
 
-The operator adds a rebuilt host's new key to `.sops.yaml`, signs it and re-keys the host's files.
+The operator adds a rebuilt host's new key to `.sops.yaml`, signs it and re-keys the host's files,
+or adds a host to the policy in `.mintmark/policy.yaml` and signs it.
 The pull request changes `.sops.yaml`, its signature and the re-keyed files together, and CI
 passes it: the new `.sops.yaml` carries a valid signature by an operator key read from the base
 branch. A change to `.sops.yaml` that is unsigned, or signed by a key the same change adds, still
@@ -164,6 +180,10 @@ change, and a change to the operator signers file; run `verify --base` on each.
    `verify --base` runs, **Then** it fails as a trust-file change, signed or not (F59).
 5. **Given** a change that only re-signs `.sops.yaml` with another trusted operator key, content
    unchanged, **When** `verify --base` runs, **Then** it passes (F70, replacing a key).
+5a. **Given** a change to `.mintmark/policy.yaml` adding a host, signed by a key from the base's
+   operator signers file, **When** `verify --base` runs, **Then** it passes; unsigned, signed by
+   a key the change adds, or failing `policy check` (for example a new host with the same
+   recipients as an existing one), **Then** it fails naming the policy (F59, F62, F74).
 6. **Given** a sealed file changed in a pull request with a new seal signed by an operator key
    that the same change adds to the operator signers file, **When** `verify --base` runs, **Then**
    it fails, because seals are checked against the base's operator keys (F59).
@@ -324,11 +344,12 @@ follow each runbook in order against what it produced.
 
 **Acceptance Scenarios**:
 
-1. **Given** the pinned tools installed, **When** the test kit script runs, **Then** it creates
-   in one directory, outside any existing repository: age keys for `app-host-01`, `app-host-02`,
-   `lab-host`, the operator and an offline master key; an operator SSH key; a signed policy and
-   `.sops.yaml`; a data directory trusting the operator key; and a Git repository with a sealed
-   hand-written file per host, its `.mintmark/` trust files, and `verify` passing.
+1. **Given** the pinned tools installed, **When** the test kit script runs, **Then** it creates in
+   one directory, outside any existing repository: age keys for `app-host-01`, `app-host-02`,
+   `lab-host`, the operator and an offline master key; an operator SSH key; a signed
+   `.mintmark/policy.yaml` and `.sops.yaml`; a data directory trusting the operator key; and a Git
+   repository with a sealed hand-written file per host, its `.mintmark/` trust files, and `verify`
+   passing.
 2. **Given** the script has run once, **When** it runs again, **Then** it refuses to overwrite
    what it made unless told to start fresh, and never touches anything outside its directory.
 3. **Given** the test kit's output, **When** each runbook this milestone ships is followed as
@@ -401,18 +422,17 @@ follow each runbook in order against what it produced.
   from each host's inline recipients or from `.sops.yaml` for a sample path under that host),
   agreement between inline recipients and `.sops.yaml` (F28), and every `sops_config` host
   matching a rule. Milestone 4's minter MUST call the same code, not a copy.
-- **FR-004**: `policy check` MUST take the `.sops.yaml` to use with `--sops-config`, since the
-  policy's `sops_config_file` names the path inside the minter's container. Warnings (F68 `warn`,
-  F74's shared recipient, a `.sops.yaml` rule no host uses) MUST be printed but not fail the check.
+- **FR-004**: `policy check` MUST use the repository's `.sops.yaml` (or `--sops-config`), never the
+  policy's `sops_config_file`, which names the path inside the minter's container. Warnings (F68
+  `warn`, F74's shared recipient, a `.sops.yaml` rule no host uses) MUST be printed but not fail the
+  check.
 - **FR-005**: Given operator keys (an operator signers file, or a data directory), `policy check`
   MUST also check `policy.yaml.sig` and `.sops.yaml.sig` and fail as F41 and F42 describe;
   without them, it MUST say that the signatures were not checked.
-- **FR-006**: The location of `policy.yaml` for the commands that run on the operator's
-  workstation (`policy check`, `sign`, `rekey`, `move`, `verify --signed-by`) MUST be:
-  [NEEDS CLARIFICATION: Is `policy.yaml` kept in the integrating repository at a fixed path, and
-  so read by default and covered by `verify` (possibly as a trust file accepted when signed), or
-  kept wherever the operator keeps the minter's configuration and always named with `--policy`
-  or `MINTMARK_POLICY`?]
+- **FR-006**: `policy check`, `sign`, `rekey`, `move` and `verify` MUST read the policy from
+  `.mintmark/policy.yaml` at the repository root by default, or from `--policy <file>` or
+  `MINTMARK_POLICY` when given, and MUST print the path they used (F38). `policy check` and
+  `sign` take `.sops.yaml` from the repository root likewise, overridable with `--sops-config`.
 
 **Operator keys and signatures**
 
@@ -445,13 +465,18 @@ follow each runbook in order against what it produced.
   repository root by default, or from `--operator-signers <path>` (on a deploy host, the pinned
   `/etc/mintmark/operator_signers`); with `--base`, from the base ref (F43, F59). The file is a
   trust file, as milestone 2's FR-011 already provides for everything under `.mintmark/`.
-- **FR-013**: When operator keys are available, `verify` MUST perform check 8 (F14). When they
-  are not, it MUST say that check 8 was skipped, and fail every seal and approval as having no
+- **FR-013**: When operator keys are available, `verify` MUST perform check 8 (F14): the
+  signatures of `.sops.yaml` and, where the repository holds one, of `.mintmark/policy.yaml`,
+  and F62's checks on that policy against the repository's `.sops.yaml` (FR-003). With
+  `--base`, both signatures are checked against the base's operator keys. When they are not
+  available, it MUST say that check 8 was skipped, and fail every seal and approval as having no
   trusted operator key.
-- **FR-014**: With `--base`, a change to `.sops.yaml` (and its signature) MUST pass when the new
-  `.sops.yaml` carries a valid signature by a key in the base's operator signers file; the
-  changed `.sops.yaml` is then used for check 4. Any other trust-file change fails as milestone 2
-  provides. This replaces milestone 2's "no exception" rule (its FR-011) (F59).
+- **FR-014**: With `--base`, a change to `.sops.yaml` or `.mintmark/policy.yaml` (and their
+  signatures) MUST pass when each changed file carries a valid signature by a key in the base's
+  operator signers file; the changed `.sops.yaml` is then used for check 4, and a changed policy
+  must pass F62's checks against the `.sops.yaml` the change leaves. Any other trust-file
+  change, including to `.mintmark/allowed_signers` or `.mintmark/operator_signers`, fails as
+  milestone 2 provides. This replaces milestone 2's "no exception" rule (its FR-011) (F59).
 - **FR-015**: `verify` MUST stop as a setup error ("could not run") when one key appears in both
   the minter signers and the operator signers file (invariant 7).
 
@@ -545,8 +570,10 @@ follow each runbook in order against what it produced.
 
 ### Key Entities
 
-- **Policy** (`policy.yaml` and `policy.yaml.sig`): the operator-signed trust decisions: hosts,
-  each host's recipient source, the path template, naming rules, operator recipients (F38).
+- **Policy** (`.mintmark/policy.yaml` and `policy.yaml.sig` by default): the operator-signed
+  trust decisions: hosts, each host's recipient source, the path template, naming rules,
+  operator recipients (F38). A trust file in CI, accepted when changed with a valid operator
+  signature (F59).
 - **Signed `.sops.yaml`** (`.sops.yaml.sig`): the operator's signature over who can decrypt each
   path (F42).
 - **Operator key**: an SSH public key the operator controls, ideally on a security key; trusted in

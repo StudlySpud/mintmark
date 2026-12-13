@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,8 +31,8 @@
 
 ## Notes
 
-- One marker open: FR-006, where `policy.yaml` lives for the workstation commands. Waiting on the
-  operator.
+- FR-006 (where `policy.yaml` lives) resolved 2026-12-13: `.mintmark/policy.yaml` by default,
+  `--policy` to override; product spec updated first.
 - Command names, file names, namespaces and `ssh-keygen`/`sops` appear because they are the
   product's user-facing contract (product spec sections 4.8, 4.13, 4.15), as in milestone 2's
   spec. Grammar, storage layout and code structure are left to the plan.
