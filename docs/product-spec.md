@@ -257,7 +257,7 @@ it, and why it exists. The requirements in section 4 define each in detail.
 |---|---|---|---|
 | `policy.yaml` and `policy.yaml.sig` | the operator: mounted from the repository's `.mintmark/`, or copied in | an operator key | The policy the minter serves (F38, F39) |
 | `mintmark.yaml` | the operator | none | Operational settings: listen address, proxies, limits, logging (F38) |
-| `/data` | the minter | none | Token store, trusted operator public keys, the signing **private** key, audit log (N24) |
+| `/data` | the minter | none | Token store, trusted operator public keys, the policy `serial` record (F86), the signing **private** key, audit log (N24) |
 
 **On each deploy host:**
 
@@ -1819,9 +1819,11 @@ Two kinds of problem, handled differently:
   50 MB; starts in under a second. The image's start command is `mintmark serve`, so nobody types
   it. Running `mintmark` with no subcommand prints help and starts nothing, so the binary never
   starts a server by accident in CI or on a workstation.
-- **N24 (must).** State is three things in `/data`: the token store, the trusted operator public
-  keys and, if generated, the signing key. All are **replaceable**: lose them and the recovery is
-  to issue new tokens, add the operator key again, and register a new signing key. Backing up
+- **N24 (must).** State is four things in `/data`: the token store, the trusted operator public
+  keys, the record of the greatest policy `serial` loaded (F86) and, if generated, the signing
+  key. All are **replaceable**: lose them and the recovery is to issue new tokens, add the
+  operator key again, register a new signing key, and check the `serial` of the first policy
+  loaded against the repository (F86). Backing up
   `/data` saves that effort; it is not required for safety.
 
 Reference compose entry:
@@ -2565,7 +2567,7 @@ own changes are in `CHANGELOG.md`.
   are re-signed with a new operator key as seals are, so revoking a key that signed one does not
   leave `verify` failing (F70, F83, issue #21). Found by milestone 3's code review. The policy
   carries a signed `serial` and the hash of its `.sops.yaml`, so neither can be restored from
-  history, in CI or at the minter (F86, F59, F75, F78, issue #20). `.sops.yaml` rules stay
+  history, in CI or at the minter (F86, F59, F75, F78, N24, issue #20). `.sops.yaml` rules stay
   matched with SOPS's own `config` package (section 12, issue #10). Milestone 4 walks the
   runbooks that need a minted secret (sections 13 and 14, issue #19). Decided while starting
   milestone 4.
