@@ -43,6 +43,11 @@ otherwise.
 - Q: When a re-key also changes the policy (an inline host's new key), does `rekey` sign the
   policy too? → A: Yes: it signs `.sops.yaml`, and the policy when its content no longer matches
   its signature, both shown in the plan before confirmation (product spec F78 updated).
+- Q: Does the test kit make minted files before the minter exists, so every runbook can be
+  walked now? → A: No. It makes only what the operator would make (keys, signed policy and
+  `.sops.yaml`, sealed hand-written files). The runbooks for moving a service and approving a
+  forbidden change are written now, covered by automated tests with the Go test helpers, and
+  walked by hand in milestone 4, when the kit gains the minter.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -253,8 +258,10 @@ command changes files only, never runs Git, and can be run again safely if inter
 "should" requirements (F77 to F79), but by hand each is easy to get half right. They build on
 stories 1 to 3.
 
-**Independent Test**: Against the local test kit's repository, run each command, then `verify`
-with and without `--base`; interrupt each after its first file and run it again.
+**Independent Test**: In a test repository made by the test helpers (minted files need them until
+the minter exists), run each command, then `verify` with and without `--base`; interrupt each
+after its first file and run it again. `edit` and `rekey` are also run against the local test
+kit.
 
 **Acceptance Scenarios**:
 
@@ -352,7 +359,7 @@ no real infrastructure, and F80 requires a runbook per operator task. It deliver
 but is how the operator and later milestones exercise the real path.
 
 **Independent Test**: Run the test kit script on a clean machine with the pinned tools, then
-follow each runbook in order against what it produced.
+follow each runbook that needs no minted file in order against what it produced.
 
 **Acceptance Scenarios**:
 
@@ -364,8 +371,10 @@ follow each runbook in order against what it produced.
    passing.
 2. **Given** the script has run once, **When** it runs again, **Then** it refuses to overwrite
    what it made unless told to start fresh, and never touches anything outside its directory.
-3. **Given** the test kit's output, **When** each runbook this milestone ships is followed as
-   written, **Then** every step works and `verify` passes at the end (F80).
+3. **Given** the test kit's output, **When** each runbook this milestone ships that needs no
+   minted file is followed as written, **Then** every step works and `verify` passes at the end
+   (F80). The runbooks for moving a service and approving a forbidden change are walked in
+   milestone 4.
 4. **Given** each operator command, **When** run with `--help`, **Then** it names its runbook
    (F80).
 
@@ -560,8 +569,9 @@ follow each runbook in order against what it produced.
 
 - **FR-030**: `examples/local/` MUST hold a script that, using only the pinned tools, creates the
   throwaway setup of User Story 7 inside one directory it is given, and never writes outside it.
-  It generates keys with `age-keygen` and `ssh-keygen`, never with Mintmark (invariant 2). The
-  compose file and a running minter join it in milestone 4.
+  It generates keys with `age-keygen` and `ssh-keygen`, never with Mintmark (invariant 2). It
+  makes no minted file or receipt: it creates only what the operator would (section 14, "No
+  shortcuts"). The compose file and a running minter join it in milestone 4.
 - **FR-031**: The operator guide MUST gain a runbook, in F80's structure, for each operator task
   this milestone makes possible: first setup steps 2 to 4 and pinning the operator key on a host
   (section 8.1); adding a host; rebuilding a host (re-key); adding, replacing, retiring and
@@ -619,8 +629,8 @@ follow each runbook in order against what it produced.
 - **SC-004**: Across all tests, no generated secret value appears in any command's output, and no
   Mintmark process opens an age private key file or an SSH private key file.
 - **SC-005**: Someone new to the project, starting from the README, sets up the local test kit and
-  completes every runbook this milestone ships, with `verify` passing after each, in under one
-  hour.
+  completes every runbook this milestone ships that needs no minted file, with `verify` passing
+  after each, in under one hour.
 - **SC-006**: `policy check` reports every problem in a policy of 50 hosts in under 2 seconds,
   and `verify` on a repository of 1,000 secret files, half of them sealed, with `--base`, stays
   under milestone 2's 10-second bound.
