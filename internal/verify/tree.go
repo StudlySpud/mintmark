@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -53,41 +54,45 @@ func (t *tree) get(p string) *entry {
 	return nil
 }
 
-// loadWorkingTree walks root without following symlinks, skipping .git (research R9). Each
-// regular file is read up to the secret-file bound plus one byte, enough to detect a SOPS file
-// and to fail one that is too large (research R10).
+// loadWorkingTree reads the files Git would commit: tracked files and untracked files that are
+// not ignored, from the working tree (F14, research R9). Symlinks are recorded, never followed.
+// Each regular file is read up to the secret-file bound plus one byte, enough to detect a SOPS
+// file and to fail one that is too large (research R10).
 func loadWorkingTree(root string) (*tree, error) {
-	t := newTree()
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		switch {
-		case d.IsDir():
-			if d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		case d.Type()&fs.ModeSymlink != 0:
-			t.add(&entry{path: rel, symlink: true})
-			return nil
-		case !d.Type().IsRegular():
-			return nil
-		}
-		data, err := readBounded(p)
-		if err != nil {
-			return err
-		}
-		t.add(&entry{path: rel, data: data})
-		return nil
-	})
+	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+	cmd.Dir = root
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("reading the repository: %w", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, errors.New("git is not installed: verify reads the files Git would commit")
+		}
+		return nil, fmt.Errorf("%s is not a Git checkout (verify reads the files Git would commit): %s",
+			root, strings.TrimSpace(stderr.String()))
+	}
+	t := newTree()
+	for _, rel := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if rel == "" {
+			continue
+		}
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue // deleted from the working tree, not yet staged
+		case err != nil:
+			return nil, fmt.Errorf("reading %s: %w", rel, err)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			t.add(&entry{path: rel, symlink: true})
+		case fi.Mode().IsRegular():
+			data, err := readBounded(p)
+			if err != nil {
+				return nil, fmt.Errorf("reading %s: %w", rel, err)
+			}
+			t.add(&entry{path: rel, data: data})
+		}
+		// Anything else (a submodule's directory) is not a file of this repository.
 	}
 	t.sort()
 	return t, nil

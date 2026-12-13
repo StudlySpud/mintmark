@@ -1,10 +1,14 @@
-# Builds, vets, tests and scans every push and pull request (product spec N10).
+# Builds, vets, tests and scans every push and pull request (product spec N10), and once a
+# week, so a newly published vulnerability is found without waiting for the next change.
 # Every action is pinned by commit; tool versions and checksums live in scripts/install-tools.sh.
 name: CI
 
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "23 5 * * 1" # Mondays 05:23 UTC, on the default branch
+  workflow_dispatch:
 
 permissions:
   contents: read

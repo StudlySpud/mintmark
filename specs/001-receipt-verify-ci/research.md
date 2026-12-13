@@ -126,7 +126,17 @@ and the SOPS 3.13.3 source from the Go module proxy.
 
 ## R9. Which files are secret files
 
-- **Decision**: Walk the given paths, skipping `.git`, never following symlinks. A regular file is
+- **Which files**: the files Git would commit (F14): `git ls-files -z --cached --others
+  --exclude-standard --deduplicate`, run in the repository root, read from the working tree. Ignored
+  files are not part of the repository, so a host's rendered `.env` (section 8, item 4), a
+  developer's local `.env`, build output and dependencies are never read; a file force-added
+  with `git add -f` is tracked, so it is. A listed path missing from the working tree (deleted
+  but not yet staged) is skipped, and so is a submodule. Outside a Git checkout `verify` cannot
+  run (exit 2).
+- **Rejected**: walking the directory (the first implementation), which made every host fail
+  after its first `render` and every developer with a local `.env` fail before committing; and
+  skipping only ignored `.env` files, a special case where the rule above is general.
+- **Decision**: Never follow symlinks. A regular file is
   a **SOPS file** if it contains `ENC[AES256_GCM,` and one of the SOPS metadata markers for a
   format SOPS writes: a line starting `sops_mac=` (dotenv), a line `sops:` (YAML), the key
   `"sops"` (JSON and binary), or a line `[sops]` (INI). It is a **dotenv secret file** if its name is

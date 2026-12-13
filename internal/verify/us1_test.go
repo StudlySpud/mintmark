@@ -263,6 +263,22 @@ func TestVerify_US1_FR014a_EnvFile(t *testing.T) {
 		f.r.WriteFile("apps/myapp/.env", []byte("DB_PASSWORD=hunter2\n"))
 		expectFail(t, f.verify("hosts"), CheckEnvPlaintext, "apps/myapp/.env")
 	})
+	t.Run("ignored .env is not part of the repository", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		f.r.WriteFile(".gitignore", []byte(".env\n"))
+		f.r.WriteFile("hosts/app-host-01/.env", []byte("MYAPP_JWT_SECRET=rendered\n"))
+		f.r.WriteFile(".env", []byte("LOCAL=1\n"))
+		expectOK(t, f.verify(), 1)
+	})
+	t.Run("force-added ignored .env fails", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		f.r.WriteFile(".gitignore", []byte(".env\n"))
+		f.r.WriteFile("hosts/app-host-01/.env", []byte("MYAPP_JWT_SECRET=rendered\n"))
+		f.r.Git("add", "-f", "hosts/app-host-01/.env")
+		expectFail(t, f.verify(), CheckEnvPlaintext, "hosts/app-host-01/.env")
+	})
 	t.Run("SOPS-encrypted .env is not plaintext", func(t *testing.T) {
 		f := newFixture(t)
 		p := "hosts/app-host-01/.env"
@@ -272,4 +288,24 @@ func TestVerify_US1_FR014a_EnvFile(t *testing.T) {
 			t.Errorf("an encrypted .env failed env-plaintext:\n%s", res.Stdout)
 		}
 	})
+}
+
+func TestVerify_F14_OnlyFilesGitWouldCommit(t *testing.T) {
+	f := newFixture(t)
+	p := f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	f.r.WriteFile(".gitignore", []byte("build/\n")) // at any depth
+	// Ignored output, even a SOPS file without a receipt, is not part of the repository.
+	testkit.Encrypt(t, f.r, host1+"build/X.env.sops", "X", testkit.Canary("build"))
+	expectOK(t, f.verify(), 1)
+	// Committed, untracked-but-not-ignored and staged files all count.
+	f.r.Commit("minted")
+	expectOK(t, f.verify(), 1)
+	untracked := host1 + "NEW.env.sops"
+	testkit.Encrypt(t, f.r, untracked, "NEW", testkit.Canary("new"))
+	expectFail(t, f.verify(), CheckPairing, untracked)
+	f.remove(untracked)
+	// A tracked file deleted from the working tree is not read.
+	f.remove(p)
+	f.remove(p + ".mint")
+	expectOK(t, f.verify(), 0)
 }

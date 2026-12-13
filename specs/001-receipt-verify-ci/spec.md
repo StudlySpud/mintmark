@@ -208,7 +208,7 @@ passing change; check that the first is marked failed and the second passed.
 - A SOPS file whose path matches no `.sops.yaml` rule: fails check 4, naming the path.
 - A file without a final newline, or with an empty or comment line: fails strict parsing; it is
   never repaired (N3).
-- `--base` given a ref that does not exist, or a path that is not a Git repository: fails as a
+- `--base` given a ref that does not exist, or verify run outside a Git checkout: fails as a
   usage error, distinguishable from a verification failure.
 - A forbidden secret deleted in one change and minted again in a later one: CI passes the second
   change (the base no longer holds it); the host ledger in milestone 6 refuses it (F47, F73).
@@ -284,7 +284,9 @@ passing change; check that the first is marked failed and the second passed.
   re-keyed, moved with `minted_for`, deleted, deleted forbidden secrets first). With `--json` it
   MUST print the verdict and summary as JSON in a documented, versioned structure.
 - **FR-014a**: Verify MUST fail if the repository holds any file named `.env` that is not
-  SOPS-encrypted, naming it (section 8, item 4).
+  SOPS-encrypted, naming it (section 8, item 4). The repository is what Git would commit:
+  tracked files and untracked files that are not ignored (F14); an ignored `.env` is not part of
+  it, a force-added one is.
 - **FR-015**: Verify MUST need no network access and no private key, and read only the
   repository and the files named on its command line (F15). It MUST NOT write to the repository
   or the Git object store; its only write is one private temporary directory (mode 0700) for the
@@ -309,6 +311,8 @@ passing change; check that the first is marked failed and the second passed.
 
 - **FR-021**: Every push and pull request MUST run the build, `go vet`, the tests and
   `govulncheck`, with the pinned `sops` command line installed; any failure fails the run (N10).
+  The same run MUST also happen weekly on the default branch, so a newly published
+  vulnerability is found without waiting for a change.
 - **FR-022**: Workflow actions MUST be pinned by commit, and Go, `sops` and `govulncheck` by exact
   version (N10).
 - **FR-023**: Renovate MUST propose updates to Go modules, actions and pinned tool versions,

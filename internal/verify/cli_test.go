@@ -62,6 +62,15 @@ func TestVerify_FR016_BadTrustFiles(t *testing.T) {
 	})
 }
 
+func TestVerify_FR016_NotAGitCheckout(t *testing.T) {
+	f := newFixture(t)
+	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	if err := os.RemoveAll(f.r.Path(".git")); err != nil {
+		t.Fatal(err)
+	}
+	expectCannotRun(t, f.verify(), "not a Git checkout")
+}
+
 func TestVerify_FR010a_AllowedSignersFlag(t *testing.T) {
 	f := newFixture(t)
 	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})

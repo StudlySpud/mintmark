@@ -455,7 +455,11 @@ any file in its own branch. It cannot write the deploy hosts, the minter's data 
 Git host's settings, so those are where the roots of trust sit.
 
 - **F14 (must).** `mintmark verify` checks every **secret file** under the paths it is given
-  (default: the whole repository), and fails with a clear message on the first problem. A
+  (default: the whole repository), and fails with a clear message on the first problem. The
+  repository is what Git would commit: tracked files, and untracked files that `.gitignore` does
+  not exclude, read from the working tree. Ignored files are not part of it, so a host's
+  rendered `.env` or a developer's local one is not read, while a file force-added with
+  `git add -f` is tracked and checked like any other. `verify` therefore needs a Git checkout. A
   secret file is **any SOPS-encrypted file**, recognised by its SOPS metadata whatever its name
   or format: a minted file, a hand-written `.env.sops`, or an encrypted YAML or JSON
   configuration file. Most checks below concern the **dotenv** secret files (`.env.sops` and
@@ -1810,9 +1814,16 @@ repository. The README must list these obligations, and v1 ships an example of e
    feedback for mistakes, not the guard against a hostile change: a change can edit the CI
    workflow too. The host's `render` is the guard.
 4. **The decrypted `.env` is never committed.** `render` writes plaintext into the repository
-   checkout on the host, so `.gitignore` must exclude every `.env` it writes (`hosts/*/.env`, or
-   the layout's equivalent). As a guard for hosts that can push, `mintmark verify` fails if the
-   repository holds any file named `.env` that is not SOPS-encrypted.
+   checkout on the host, so `.gitignore` excludes every `.env`, at any depth:
+
+   ```text
+   .env
+   ```
+
+   As a guard against one committed anyway (force-added, or on a host that can push),
+   `mintmark verify` fails if the repository holds any file named `.env` that is not
+   SOPS-encrypted (F14: ignored files are not part of the repository, so `verify` does not read
+   them).
 5. **Trust files and CI workflows need the operator's review, enforced by the Git host.** The
    trust files are `.sops.yaml` (who can decrypt), `allowed_signers` (whose receipts count in
    CI) and the operator signers file. A `CODEOWNERS` rule naming the operator for those files and
@@ -2224,7 +2235,8 @@ with minting rather than after it.
    start.
    Also the first real code, so it brings the repository's own CI: every
    push and pull request runs the build, `go vet`, the tests and `govulncheck`, with the pinned
-   `sops` command line installed; workflow actions are pinned by commit; and Renovate raises
+   `sops` command line installed, and the same runs weekly so newly published vulnerabilities
+   are found between changes; workflow actions are pinned by commit; and Renovate raises
    dependency updates (N10).
 3. **Operator-signed policy.** The policy format (4.8), signing and checking it
    (`mintmark policy check`), signed `.sops.yaml` (F42, F43), `allow_classic_recipients` (F66),
@@ -2414,7 +2426,11 @@ own changes are in `CHANGELOG.md`.
   id; token names are unique for good (F20). Patterns for host and token names, and an exact
   comment rule (5.2). Receipts name their minter in `minted_by`, checked against the principal
   of the verifying key in `allowed_signers` (F84). How receipt and seal formats evolve without
-  invalidating committed files (F61). Decided while planning milestone 2.
+  invalidating committed files (F61). Decided while planning milestone 2. `verify` reads the
+  files Git would commit, not every file in the directory, so ignored files such as a host's
+  rendered `.env` are not checked; `.gitignore` excludes `.env` at any depth (F14, section 8).
+  CI also runs weekly, for new vulnerabilities (section 14, milestone 2). Found while building
+  milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
