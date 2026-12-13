@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // root is the repository root, from this package's directory.
@@ -54,27 +56,76 @@ func TestWorkflows_ActionsPinnedByCommit_FR022(t *testing.T) {
 	}
 }
 
-// TestWorkflows_CIRunsEverything_FR021: CI runs on every push and pull request, and runs the
-// pinned Go, the pinned tools, build, vet, the race-enabled tests and govulncheck (N10).
+// TestWorkflows_CIRunsEverything_FR021: CI runs on every push and pull request and weekly, as
+// three jobs: build (pinned Go, gofmt, build, vet), test (the pinned tools, the race-enabled
+// tests, with history for verify --base) and vulncheck (govulncheck). Each job is checked for its
+// own steps, so moving a step to another job, or dropping a job, fails (N10).
 func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
-	ci := readFile(t, ".github/workflows/ci.yml")
-	for _, want := range []string{
-		"\n  push:", "\n  pull_request:", "\n  schedule:",
-		"go-version-file: go.mod",
-		"fetch-depth: 0",
-		"scripts/install-tools.sh",
-		"run: go build ./...",
-		"run: go vet ./...",
-		"run: go test -race ./...",
-		"run: govulncheck ./...",
-	} {
-		if !strings.Contains(ci, want) {
-			t.Errorf("ci.yml does not contain %q", want)
+	raw := readFile(t, ".github/workflows/ci.yml")
+	for _, want := range []string{"\n  push:", "\n  pull_request:", "\n  schedule:"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("ci.yml does not run on %q", strings.TrimSpace(want))
 		}
 	}
-	// A step that is allowed to fail would let a failure through.
-	if strings.Contains(ci, "continue-on-error") {
+	// A step or job that is allowed to fail would let a failure through.
+	if strings.Contains(raw, "continue-on-error") {
 		t.Error("ci.yml has continue-on-error: every step must be able to fail the run")
+	}
+
+	var wf struct {
+		Jobs map[string]struct {
+			TimeoutMinutes int `yaml:"timeout-minutes"`
+			Steps          []struct {
+				Uses string            `yaml:"uses"`
+				Run  string            `yaml:"run"`
+				With map[string]string `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./..."},
+		"test":      {"scripts/install-tools.sh", "go test -race ./..."},
+		"vulncheck": {"scripts/install-tools.sh", "govulncheck ./..."},
+	}
+	for name := range wf.Jobs {
+		if want[name] == nil {
+			t.Errorf("ci.yml has a job %q this test does not know: add what it must run", name)
+		}
+	}
+	for name, runs := range want {
+		job, ok := wf.Jobs[name]
+		if !ok {
+			t.Errorf("ci.yml has no %s job", name)
+			continue
+		}
+		if job.TimeoutMinutes == 0 {
+			t.Errorf("job %s has no timeout-minutes", name)
+		}
+		var all []string
+		setupGo, depth := false, ""
+		for _, st := range job.Steps {
+			all = append(all, st.Run)
+			if strings.HasPrefix(st.Uses, "actions/setup-go@") && st.With["go-version-file"] == "go.mod" {
+				setupGo = true
+			}
+			if strings.HasPrefix(st.Uses, "actions/checkout@") {
+				depth = st.With["fetch-depth"]
+			}
+		}
+		if !setupGo {
+			t.Errorf("job %s does not set up Go from go.mod", name)
+		}
+		for _, r := range runs {
+			if !strings.Contains(strings.Join(all, "\n"), r) {
+				t.Errorf("job %s does not run %q", name, r)
+			}
+		}
+		if name == "test" && depth != "0" {
+			t.Errorf("job test checks out with fetch-depth %q: the tests and verify --base need history (0)", depth)
+		}
 	}
 }
 
