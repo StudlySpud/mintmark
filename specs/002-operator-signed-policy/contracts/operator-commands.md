@@ -19,6 +19,13 @@ F83). Each is a subcommand of the one binary (N23).
 - **Signing key**: `--key <file>`, else `MINTMARK_OPERATOR_KEY`; passed to `ssh-keygen -f` and
   never opened (research R1). It may name a private key file or, with the key in `ssh-agent` or
   on a security key, its `.pub`. Commands that sign fail with exit 2 when neither is set.
+- **Operator name** (F85): commands that write a seal or an approval look the signing key up in
+  the operator signers (`--operator-signers <file>`, default the repository's
+  `.mintmark/operator_signers`) and write the first principal of its entry as `sealed_by` or
+  `accepted_by`. The public key is read from the file `--key` names when it is a `.pub`, else from
+  `<key>.pub` beside it, else from `ssh-keygen -y -f <key>` (which reads the key itself, never
+  Mintmark). A key with no entry is refused with exit 2 before anything is signed: its signature
+  would not verify.
 - **Confirmation**: commands that sign, re-key or move show a plan and ask `Proceed? [y/N]` on the
   terminal; `--yes` skips the question; without a terminal and without `--yes` they refuse before
   changing anything; `--dry-run` shows the plan, changes nothing and exits 0 (research R15).
@@ -38,8 +45,9 @@ mintmark policy check [--repo <dir>] [--policy <file>] [--sops-config <file>]
 Parses the policy and applies every check ([policy-format.md](policy-format.md)), reporting all
 errors and warnings. `--sops-config` defaults to `.sops.yaml` in the repository. With operator
 keys (`--operator-signers`, `--data-dir`, or the repository's `.mintmark/operator_signers` when
-present), also checks `policy.yaml.sig` and `.sops.yaml.sig`; otherwise says the signatures were
-not checked. Exit 0 with warnings only, 1 with any error.
+present), also checks `policy.yaml.sig` and `.sops.yaml.sig` and prints, for each, the name and
+fingerprint of the entry whose key signed it (F85); otherwise says the signatures were not
+checked. Exit 0 with warnings only, 1 with any error.
 
 ## `mintmark sign`
 

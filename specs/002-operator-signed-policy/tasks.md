@@ -97,6 +97,11 @@ story uses. Seal and approval grammars are fixed here, before anything writes th
 - [X] T025 Implement `internal/operator/common.go` and `internal/operator/plan.go`: repository and policy resolution, the plan type and its printing (data-model.md Plan), confirmation (research R15), the closing `verify` run, exit statuses
 - [X] T026 Extend `internal/testkit` with `receipt.go`-style helpers: `WritePolicy`, `SignFile` (policy/`.sops.yaml`), `Seal(file)`, `Approve(...)`, `WriteOperatorSigners`, all signing through `ssh-keygen` (or `skkey` for security-key cases)
 
+### Operator names in seals and approvals (F85, added at the Phase 2 review)
+
+- [X] T026a [P] Write tests: `internal/seal/seal_test.go` and `internal/approval/approval_test.go` for `sealed_by` and `accepted_by` (position, required, the name pattern; data-model.md `Seal.SealedBy`, `Approval.AcceptedBy`); `internal/sshsig` for a principal mismatch with an operator key type naming both names; `internal/signers` for finding an entry's name by public key; `internal/sign` for reading the public key from a `.pub`, a `.pub` beside the key, or `ssh-keygen -y` (FR-018a)
+- [X] T026b Implement `sealed_by` in `internal/seal/seal.go` and `accepted_by` in `internal/approval/approval.go` with the rules of data-model.md `Seal.SealedBy` and `Approval.AcceptedBy`; `signers.NameFor(signers, key)` (first principal of the key's entry) and `sign.PublicKey(key)`; the test kit's `SealFields.SealedBy` and `ApprovalFields.AcceptedBy` (default `operator`) (FR-018a, F85)
+
 **Checkpoint**: every new format parses and emits as its contract says; signing and `sops` runs
 work in tests; nothing in a story has started.
 
@@ -120,7 +125,7 @@ acceptance scenarios; signatures made by `mintmark sign` verify with `ssh-keygen
 
 - [ ] T031 [US1] Implement `internal/policy/check.go`: `Check(p *Policy, rules *sopsrules.Rules) Findings` with checks 1 to 8 (research R5; data-model.md `Policy.Hosts`, `Policy.OperatorRecipients`, `Policy.OperatorRecipientCheck`, `Policy.AllowClassic`); no dependency outside `sopsrules` and `recipient`
 - [ ] T032 [US1] Implement `internal/operator/policycheck.go` and `cmd/mintmark/policy.go`: grammar, checks, and with operator keys the two signatures (FR-005); every finding printed
-- [ ] T033 [US1] Implement `internal/operator/sign.go` (policy and `.sops.yaml` part) and `cmd/mintmark/sign.go`: recognise files, policy check first, sign through `internal/sign` (FR-010; data-model.md Signed file states)
+- [ ] T033 [US1] Implement `internal/operator/sign.go` (policy and `.sops.yaml` part) and `cmd/mintmark/sign.go`: recognise files, policy check first, sign through `internal/sign`, print the signer's name and fingerprint (FR-010, FR-018a; data-model.md Signed file states)
 - [ ] T034 [US1] Implement `cmd/mintmark/operatorkey.go` on `internal/signers` (FR-008)
 
 **Checkpoint**: an operator can write, check and sign a policy and `.sops.yaml`, and trust their key
@@ -137,14 +142,14 @@ each tampering in US2's scenarios fails with its own message.
 
 ### Tests for User Story 2
 
-- [ ] T035 [P] [US2] Write `internal/verify/us2seal_test.go`: scenarios 1 to 6: a sealed dotenv file passes; re-keyed dotenv still passes; re-keyed YAML fails until resealed; no receipt or seal fails whatever the format; changed value or names fail; seals by the minter's key, an unknown key or the wrong namespace fail; encrypted comments accepted; every failure names the file, the check and what to do (SC-007)
+- [ ] T035 [P] [US2] Write `internal/verify/us2seal_test.go`: scenarios 1 to 6: a sealed dotenv file passes; re-keyed dotenv still passes; re-keyed YAML fails until resealed; no receipt or seal fails whatever the format; changed value or names fail; seals by the minter's key, an unknown key or the wrong namespace fail; a `sealed_by` that is not a principal of the signing key's entry fails naming both (F85); encrypted comments accepted; every failure names the file, the check and what to do (SC-007)
 - [ ] T036 [P] [US2] Write `internal/verify/operatorsigners_test.go`: default `.mintmark/operator_signers`, `--operator-signers`, from the base with `--base`; absent default reports check 8 skipped and fails every seal and approval; a missing file named by the flag is exit 2; a key in both signer files is exit 2 naming it (FR-012, FR-013, FR-015)
 - [ ] T037 [P] [US2] Write `cmd/mintmark/seal_test.go`: scenarios 7 to 10: `seal --all` seals exactly the unsealed, unminted SOPS files; a minted file is refused; wrong recipients, a plaintext value or a name shared on the host are refused; an already-matching seal is left alone; no value in any output; every seal written verifies by hand with `ssh-keygen -Y verify` and, for dotenv, the F16 hash command (SC-002)
 
 ### Implementation for User Story 2
 
 - [ ] T038 [US2] Extend `internal/verify/verify.go` and `tree.go`: load operator signers (default, flag, base), the skipped state, the invariant-7 overlap error (data-model.md `Verdict.OperatorCheck`, `Verdict.Counts`)
-- [ ] T039 [US2] Extend `internal/verify/checks.go`: pairing with `.seal` and `.accept`; seal parsing; seal signatures against operator keys at `sealed_at` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`); content hash, recipients, names and duplicates for sealed files of every format (FR-016 to FR-018)
+- [ ] T039 [US2] Extend `internal/verify/checks.go`: pairing with `.seal` and `.accept`; seal parsing; seal signatures against operator keys at `sealed_at`, the entry's principals including `sealed_by` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`, `Seal.SealedBy`); content hash, recipients, names and duplicates for sealed files of every format (FR-016 to FR-018)
 - [ ] T040 [US2] Implement `internal/operator/seal.go` and `cmd/mintmark/seal.go`: the FR-022 checks, seal emit and sign, `--all` with one confirmation (FR-023)
 
 **Checkpoint**: a real repository with hand-written files can adopt `verify`.
@@ -165,7 +170,7 @@ verdicts.
 
 ### Implementation for User Story 3
 
-- [ ] T043 [US3] Implement check 8 in `internal/verify/checks.go`: `.sops.yaml.sig` and the policy's signature against the operator keys in use, at the current time (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`), the policy's checks through `internal/policy`, warnings printed and not failing; `--policy` handled, `MINTMARK_POLICY` never read (FR-006, FR-013)
+- [ ] T043 [US3] Implement check 8 in `internal/verify/checks.go`: `.sops.yaml.sig` and the policy's signature against the operator keys in use, at the current time (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`), the policy's checks through `internal/policy`, warnings printed and not failing, each signer's name and fingerprint printed (FR-018a); `--policy` handled, `MINTMARK_POLICY` never read (FR-006, FR-013)
 - [ ] T044 [US3] Extend `checkTrustFiles` in `internal/verify/compare.go`: the exception for `.sops.yaml`, `.mintmark/policy.yaml` and their `.sig` when signed by a base operator key; the changed `.sops.yaml` used for check 4; signer files always fail (FR-014)
 - [ ] T045 [US3] Update `internal/verify/output.go` and `json.go`: `operator_check` in text and JSON
 
@@ -182,12 +187,12 @@ approval in US4's scenarios.
 
 ### Tests for User Story 4
 
-- [ ] T046 [P] [US4] Write `internal/verify/us4approval_test.go`: scenarios 2 to 5 and 7: a matching approval passes and is listed first with its reason; missing, or each mismatched field, fails naming it; untrusted or change-added key fails; a stale approval lets nothing through; a sealed-file approval parses and is inert; every failure names the file, the check and what to do (SC-007); JSON fields (data-model.md `Change.Approval`, `Change.Sealed`, `Change.Kind`)
+- [ ] T046 [P] [US4] Write `internal/verify/us4approval_test.go`: scenarios 2 to 5 and 7: a matching approval passes and is listed first with its reason; missing, or each mismatched field, fails naming it; untrusted or change-added key fails; an `accepted_by` that is not the signing entry's name fails naming both (F85); a stale approval lets nothing through; a sealed-file approval parses and is inert; every failure names the file, the check and what to do (SC-007); JSON fields (data-model.md `Change.Approval`, `Change.Sealed`, `Change.Kind`)
 - [ ] T047 [P] [US4] Write `cmd/mintmark/accept_test.go`: scenario 1 and 6: the shown identity, hashes and times; reason prompt and `--reason`; refusal when no approval is needed; rollback approval with `from` current and `to` older; the written approval verifies with `ssh-keygen -Y verify`
 
 ### Implementation for User Story 4
 
-- [ ] T048 [US4] Extend `internal/verify/checks.go`: approval parsing and signatures at `accepted_at` (data-model.md `Approval.AcceptedAt`, `Operator key.ValidAfter`, `Operator key.ValidBefore`), pairing (FR-019, FR-021)
+- [ ] T048 [US4] Extend `internal/verify/checks.go`: approval parsing and signatures at `accepted_at`, the entry's principals including `accepted_by` (data-model.md `Approval.AcceptedAt`, `Approval.AcceptedBy`, `Operator key.ValidAfter`, `Operator key.ValidBefore`), pairing (FR-019, FR-021)
 - [ ] T049 [US4] Extend `checkRotation` in `internal/verify/compare.go`: a forbidden change passes with a matching approval (research R12); sealed-file changes in the summary by path with kind `changed`; ordering (data-model.md `Change.Kind`, `Change.Sealed`, `Change.Approval`)
 - [ ] T050 [US4] Update `internal/verify/output.go` and `json.go` for approvals and sealed-file changes (contract verify-cli.md, Summary and JSON)
 - [ ] T051 [US4] Implement `internal/operator/accept.go` and `cmd/mintmark/accept.go` (FR-024)
@@ -238,7 +243,7 @@ of US6's scenarios.
 ### Implementation for User Story 6
 
 - [ ] T064 [US6] Implement `cmd/mintmark/trust.go` (`trust add-operator`) on `internal/signers` (FR-011)
-- [ ] T065 [US6] Extend `internal/operator/sign.go`: seals and `--all-seals`, replacing only signatures (FR-010)
+- [ ] T065 [US6] Extend `internal/operator/sign.go`: seals and `--all-seals`, replacing signatures, and `sealed_by` when the new key's name differs (FR-010, F85)
 - [ ] T066 [US6] Implement `--signed-by` in `internal/verify/signedby.go` and `cmd/mintmark/verify.go` (FR-029)
 
 **Checkpoint**: a key replacement in the documented order never breaks a signature.

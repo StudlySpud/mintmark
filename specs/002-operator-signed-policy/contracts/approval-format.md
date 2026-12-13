@@ -39,7 +39,8 @@ followed by the common fields:
 | a | `from_sha256` | 64 lowercase hex: the content hash approved **from** (the base's, for a forbidden change; the current one, for a rollback) |
 | b | `to_sha256` | 64 lowercase hex: the content hash approved **to**; differs from `from_sha256` |
 | c | `reason` | 1 to 200 characters by the receipt's `comment` rule (graphic Unicode and ASCII space, no format characters, no leading or trailing space); typed by the operator, never filled from a file (N2) |
-| d | `accepted_at` | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time |
+| d | `accepted_by` | the operator's name, `^[a-z0-9][a-z0-9.-]{0,62}$`: a principal of the signing key's entry in the operator signers (F85) |
+| e | `accepted_at` | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time |
 
 Mixing the two identity forms, any other key, a missing or repeated key, keys out of order or a
 value outside its rule fails the approval. Content hashes are computed as for the file's receipt
@@ -48,8 +49,9 @@ or seal.
 ## Signature
 
 Namespace **`mintmark-accept/v1`**, otherwise as for a seal ([seal-format.md](seal-format.md)):
-an operator key from the operator signers in use (in CI, **the base's**), valid at `accepted_at`,
-user presence required for security keys.
+an operator key from the operator signers in use (in CI, **the base's**), whose entry's
+principals include `accepted_by` (F85), valid at `accepted_at`, user presence required for
+security keys.
 
 ## What `verify` does with it
 
@@ -70,6 +72,7 @@ name: MYAPP_DATA_KEY
 from_sha256: 9f2c4b1a7e6d5c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1de41a
 to_sha256: 77ab3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f0c19
 reason: suspected leak; data re-encrypted with the new key first
+accepted_by: alice
 accepted_at: 2026-12-06T09:10:11Z
 
 -----BEGIN SSH SIGNATURE-----

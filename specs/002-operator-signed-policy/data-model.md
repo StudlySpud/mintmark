@@ -45,7 +45,7 @@ file from any state to *valid*; `rekey` signs only files that are not *valid* (F
 
 | Field | Notes |
 |---|---|
-| `Principal` | default `operator` |
+| `Principal` | default `operator`; the operator's name, written into seals and approvals (F85) |
 | `Namespaces` | the four operator namespaces when written by Mintmark |
 | `ValidAfter`, `ValidBefore` | optional, set by hand (F70) |
 | `KeyType` | one of the three in F39 |
@@ -65,12 +65,14 @@ setup error (invariant 7).
 |---|---|
 | `ContentSHA256` | dotenv: F65 hash; other formats: whole file |
 | `Names` | dotenv only, sorted |
+| `SealedBy` | the operator's name: a principal of the verifying key's entry (F85) |
 | `SealedAt` | key validity is judged at this time |
 | `Manifest` | the signed bytes |
 | `Signature` | operator key, `mintmark-seal/v1` |
 
 **Sealed file**: a SOPS file with a seal and no receipt. Identity for the change summary: its
-**path** (sealed files have no `minted_for`/`name`). Re-signing a seal changes `Signature` only.
+**path** (sealed files have no `minted_for`/`name`). Re-signing a seal changes `Signature`, and
+`SealedBy` when the new key's name differs; `SealedAt` never.
 
 **States of a sealed file** (as seen by `seal`, `rekey` and resume, research R10):
 
@@ -91,6 +93,7 @@ unsealed ──(seal / seal --all)──▶ sealed
 | `Path` | for a sealed file (instead of the two above) |
 | `FromSHA256`, `ToSHA256` | the one transition approved |
 | `Reason` | the operator's text |
+| `AcceptedBy` | the operator's name: a principal of the verifying key's entry (F85) |
 | `AcceptedAt` | key validity judged here |
 
 **Matching** (CI, research R12): an approval at `<file>.accept` in the change **matches** a

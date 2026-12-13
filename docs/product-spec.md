@@ -1135,6 +1135,7 @@ deploy host would decrypt it. A seal closes that gap the way a receipt does for 
   mintmark-seal/v1
   content_sha256: 41d0...7be2
   names: SMTP_PASSWORD,VENDOR_API_TOKEN
+  sealed_by: alice
   sealed_at: 2026-12-06T09:10:11Z
 
   -----BEGIN SSH SIGNATURE-----
@@ -1155,6 +1156,18 @@ deploy host would decrypt it. A seal closes that gap the way a receipt does for 
   hand-written secret files once, every SOPS file of any format: `mintmark seal --all` finds and
   seals every secret file with no receipt or seal. The README's setup walkthrough
   includes it (section 8.1).
+- **F85 (must). Operator signatures name their operator.** As a receipt names its minter (F84),
+  a seal names who sealed it (`sealed_by`, F72) and an approval who approved it
+  (`accepted_by`, F83), so a reviewer reading one sees which person signed it. The name is the
+  **principal** of the operator's entry in the operator signers (`operator` unless another is
+  given with `--name` when the key is added, F40, F70). The verifier requires it to be one of the
+  principals of the entry whose key verified the signature, so the name is never taken on the
+  signer's word, and the hand check is `ssh-keygen -Y verify -I <name>`. The signing command
+  takes the name from the entry for the key it signs with, and refuses a key with no entry.
+  Several operators use different names; one operator's several keys share one. Re-signing a
+  seal with another operator's key (F70) updates `sealed_by` and keeps `sealed_at`. The policy
+  and `.sops.yaml` are signed whole, in a `.sig` beside each, and carry no name: `verify`,
+  `policy check` and `sign` print the name and fingerprint of the entry whose key signed them.
 
 ### 4.14 Deploying: `mintmark render`
 
@@ -1290,6 +1303,7 @@ shell script would make the boundary only as good as the weakest script. So the 
   from_sha256: 9f2c...e41a
   to_sha256: 77ab...0c19
   reason: suspected leak; data re-encrypted with the new key first
+  accepted_by: alice
   accepted_at: 2026-12-06T09:10:11Z
   ```
 
@@ -2429,6 +2443,7 @@ them. Feature specs cite these numbers.
 | F82 | must | Minter reports its loaded trust files | 4.14 |
 | F83 | must | Operator-signed approvals | 4.14 |
 | F84 | must | The receipt names its minter | 4.2 |
+| F85 | must | Operator signatures name their operator | 4.13 |
 
 ### Non-functional requirements
 
@@ -2484,7 +2499,10 @@ own changes are in `CHANGELOG.md`.
   CI checks it: check 8 covers its signature and F62's checks, and F59's re-key exception now
   accepts any change to `.sops.yaml` or the policy that an operator key from the base signed
   (F38, F14, F59, section 8). `mintmark rekey` signs the policy as well when it changed (F78).
-  Decided while specifying milestone 3.
+  Decided while specifying milestone 3. Seals and approvals name the operator who signed them
+  (`sealed_by`, `accepted_by`), checked against the principal of the verifying operator key, as
+  receipts name their minter; the policy's and `.sops.yaml`'s signer is shown in output (F85).
+  Decided while building milestone 3, before any seal or approval existed.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

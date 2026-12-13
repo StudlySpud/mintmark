@@ -53,6 +53,12 @@ otherwise.
   environment; the workstation commands (`policy check`, `sign`, `rekey`, `move`) read it. The
   README and runbooks explain both arrangements (policy in the repository, or kept elsewhere).
   Product spec F38 changed first.
+- Q: Do operator signatures name the operator, as receipts name their minter (F84)? → A: Yes.
+  Seals carry `sealed_by` and approvals `accepted_by`: the principal of the signing key's entry
+  in the operator signers, required to match it when verified. The policy and `.sops.yaml`,
+  signed whole in a `.sig`, carry no name; the commands print the signing entry's name and
+  fingerprint. Asked at the Phase 2 review, before any seal or approval existed. Product spec
+  F85 added first.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -333,8 +339,8 @@ made before and after the retirement.
    else (F70, N12).
 2. **Given** keys A and B both trusted, **When** the operator re-signs with `mintmark sign --key
    B` over `.sops.yaml`, the policy and every seal, **Then** `--signed-by A` lists nothing, and
-   every re-signed seal keeps its body (`content_sha256`, `names`, `sealed_at`) unchanged (F70,
-   F75).
+   every re-signed seal keeps its body (`content_sha256`, `names`, `sealed_at`) unchanged, and
+   `sealed_by` is B's name (unchanged when A and B share one) (F70, F75, F85).
 3. **Given** key A marked `valid-before` a time in the operator signers file, **When** `verify`
    runs, **Then** a seal by A whose `sealed_at` is earlier is accepted and one whose `sealed_at` is
    later is refused; a `.sops.yaml` or policy signed by A is refused once the time has passed,
@@ -482,8 +488,9 @@ follow each runbook that needs no minted file in order against what it produced.
 - **FR-010**: `mintmark sign` (F75) MUST recognise each file it is given as a policy,
   `.sops.yaml` or seal, sign it under that file's namespace, and refuse any other file. When a
   policy or `.sops.yaml` is among its inputs it MUST run `policy check` first and sign nothing if
-  that fails. Re-signing a seal MUST keep its body unchanged and replace only its signature, and
-  `sign` MUST be able to re-sign every seal in a repository in one run (F70).
+  that fails. Re-signing a seal MUST keep its body unchanged, `sealed_at` included, except
+  `sealed_by` when the new key's operator name differs, and `sign` MUST be able to re-sign every
+  seal in a repository in one run (F70, F85).
 - **FR-011**: `mintmark trust add-operator "<public key>" --out <file>` (F58) MUST show the key's
   fingerprint and ask for confirmation (or take `--yes`), then add an entry restricted to the
   operator namespaces, keep the file's existing entries, and change nothing when the key is
@@ -513,7 +520,8 @@ follow each runbook that needs no minted file in order against what it produced.
 **Verifier: seals (4.13)**
 
 - **FR-016**: The seal format MUST be exactly F72's: version line `mintmark-seal/v1`,
-  `content_sha256`, `names` (dotenv files only), `sealed_at`, then the signature block, parsed as
+  `content_sha256`, `names` (dotenv files only), `sealed_by` (F85), `sealed_at`, then the
+  signature block, parsed as
   strictly as milestone 2's receipts (F61, N3). The plan fixes the grammar.
 - **FR-017**: `verify` MUST accept a sealed secret file in place of a minted one, performing F14
   checks 1 to 4 and 10 for every SOPS format the milestone 2 verifier recognises, and checks 5,
@@ -523,12 +531,18 @@ follow each runbook that needs no minted file in order against what it produced.
 - **FR-018**: A seal's signature MUST be checked against operator keys only, at its signed
   `sealed_at` for keys with `valid-after` or `valid-before` (F70). The policy and `.sops.yaml`
   signatures, which carry no signed time, MUST be checked at the current time.
+- **FR-018a**: Seals and approvals MUST name their operator (`sealed_by`, `accepted_by`), and the
+  verifier MUST require the name to be one of the principals of the operator signer entry whose
+  key verified the signature, naming both on a mismatch (F85). The commands that write them MUST
+  take the name from the signing key's entry in the operator signers and refuse a key with no
+  entry. `verify`, `policy check` and `sign` MUST print, for the policy's and `.sops.yaml`'s
+  signatures, the name and fingerprint of the entry whose key signed them.
 
 **Verifier: approvals (F83)**
 
 - **FR-019**: The approval format MUST be exactly F83's, version line `mintmark-accept/v1`, with
   either `minted_for` and `name` or, for a sealed file, `path`; plus `from_sha256`, `to_sha256`, a
-  non-empty `reason`, `accepted_at`, then the signature block, parsed strictly. `reason` is the
+  non-empty `reason`, `accepted_by` (F85), `accepted_at`, then the signature block, parsed strictly. `reason` is the
   operator's own text, bounded and limited to printable characters; no command fills it from a
   secret file (N2, N3). The plan fixes the grammar.
 - **FR-020**: With `--base`, a change that gives a `rotation: forbidden` secret new content MUST
