@@ -13,7 +13,7 @@ mintmark verify [--base <ref>] [--allowed-signers <file>] [--allow-classic-recip
 
 | Flag | Meaning |
 |---|---|
-| `--repo <dir>` | Repository root, a Git checkout. Default: the current directory. Without `--base` it must hold `.sops.yaml`; with `--base`, `.sops.yaml` is read from the base. |
+| `--repo <dir>` | Repository root: the top of a Git checkout, never a directory inside one. Default: the current directory. Without `--base` it must hold `.sops.yaml`; with `--base`, `.sops.yaml` is read from the base. |
 | `<path> ...` | Files or directories to check, relative to the root. Default: the whole repository, meaning the files Git would commit: tracked, and untracked but not ignored (F14). Narrows checks 1 to 6 and 10 only (research R9). Naming a secret file or its receipt checks both. |
 | `--allowed-signers <file>` | The minter's public keys ([allowed-signers.md](allowed-signers.md)). Default: `.mintmark/allowed_signers` in the repository, read from the base ref with `--base`. On a deploy host: the pinned `/etc/mintmark/allowed_signers`. |
 | `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). |
@@ -28,7 +28,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 |---|---|
 | 0 | Verified |
 | 1 | Verification failed: the repository breaks a check |
-| 2 | Could not run: bad arguments, no repository or not a Git checkout, unreadable trust file, unknown ref, shallow clone without the base, `git` missing |
+| 2 | Could not run: bad arguments, no repository or not a Git checkout, `--repo` below the top of the checkout, unreadable or unparseable trust file, unknown ref, shallow clone without the base, `git` missing |
 
 ## Checks, in order
 

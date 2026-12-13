@@ -105,11 +105,25 @@ func Run(opts Options) *Verdict {
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return usageError("%s is not a directory", root)
 	}
+	// The repository is a whole Git checkout: its working tree is listed relative to root and the
+	// base from the checkout's top, so the two must be the same directory.
+	top, err := gitread.TopLevel(root)
+	if err != nil {
+		var gerr *gitread.Error
+		if errors.As(err, &gerr) {
+			return gitError(err)
+		}
+		return usageError("%s is not a Git checkout (verify reads the files Git would commit)", root)
+	}
+	if same, err := sameDir(root, top); err != nil {
+		return usageError("%v", err)
+	} else if !same {
+		return usageError("%s is inside the Git checkout %s, not its top: give --repo the top of the checkout", root, top)
+	}
 
 	var base *gitread.Commit
 	var baseTree *tree
 	if opts.Base != "" {
-		var err error
 		if base, err = gitread.Open(root, opts.Base); err != nil {
 			return gitError(err)
 		}
@@ -208,4 +222,17 @@ func gitError(err error) *Verdict {
 		v.Failure.Hint = gerr.Hint
 	}
 	return v
+}
+
+// sameDir reports whether two paths name the same directory, after resolving symlinks.
+func sameDir(a, b string) (bool, error) {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	fb, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(fa, fb), nil
 }

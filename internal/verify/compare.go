@@ -60,10 +60,10 @@ func (c *checker) checkTrustFiles() *Failure {
 			how = "This change adds it; it is not"
 		case now == nil:
 			how = "This change deletes it; it is"
-		case was.symlink != now.symlink || !bytes.Equal(was.data, now.data):
+		case !was.same(now):
 			how = "This change modifies it; it differs from what is"
 		case len(now.data) > sopsfile.MaxFileSize:
-			how = "This change makes it larger than 1 MiB, too large to compare with what is"
+			how = "It is larger than 1 MiB, too large to compare with what is"
 		default:
 			continue
 		}
@@ -101,7 +101,7 @@ func (c *checker) otherChanges() []string {
 			}
 			seen[p] = true
 			was, now := c.base.files[p], c.tree.files[p]
-			if was == nil || now == nil || was.symlink != now.symlink || !bytes.Equal(was.data, now.data) {
+			if was == nil || now == nil || !was.same(now) {
 				out = append(out, p)
 			}
 		}
@@ -161,18 +161,19 @@ func (c *checker) checkRotation() *Failure {
 		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b [2]string) int { return strings.Compare(a[0]+"\x00"+a[1], b[0]+"\x00"+b[1]) })
-	for _, id := range ids {
-		if s := now[id]; len(s) > 1 {
-			return fail(CheckRotation, s[1].secretPath(), "%s for %s collides with %s: two receipts in this change have the same\n"+
-				"minted_for and name. A host has one value per variable name, so only one can stay.",
-				id[1], id[0], s[0].secretPath())
-		}
-	}
-
-	// Every identity is classified before a failure is reported, so that the summary printed above
-	// a rotation failure is complete. The first failure, in identity order, is the one reported.
+	// Every identity is classified before a failure is reported, so that the summary printed with
+	// a rotation failure is complete. Two receipts for one identity are reported first; otherwise
+	// the first failure, in identity order, is the one reported.
 	var changes []Change
 	var first *Failure
+	for _, id := range ids {
+		if s := now[id]; len(s) > 1 {
+			first = fail(CheckRotation, s[1].secretPath(), "%s for %s collides with %s: two receipts in this change have the same\n"+
+				"minted_for and name. A host has one value per variable name, so only one can stay.",
+				id[1], id[0], s[0].secretPath())
+			break
+		}
+	}
 	add := func(kind string, s *side, from string) {
 		changes = append(changes, Change{Kind: kind, MintedFor: s.rc.MintedFor, Name: s.rc.Name,
 			Service: s.rc.Service, Rotation: s.rc.Rotation, MintedBy: s.rc.MintedBy,
@@ -230,8 +231,14 @@ func (c *checker) checkRotation() *Failure {
 	for id, bs := range was {
 		if len(now[id]) == 0 { // row 1
 			b := bs[0]
-			changes = append(changes, Change{Kind: KindDeleted, MintedFor: b.rc.MintedFor, Name: b.rc.Name,
-				Service: b.rc.Service, Rotation: b.rc.Rotation, MintedBy: b.rc.MintedBy, FromPath: b.secretPath()})
+			ch := Change{Kind: KindDeleted, MintedFor: b.rc.MintedFor, Name: b.rc.Name,
+				Service: b.rc.Service, Rotation: b.rc.Rotation, MintedBy: b.rc.MintedBy, FromPath: b.secretPath()}
+			for _, o := range bs { // forbidden if any receipt for it at the base says so, as for row 3
+				if o.rc.Rotation == receipt.RotationForbidden {
+					ch.Rotation = receipt.RotationForbidden
+				}
+			}
+			changes = append(changes, ch)
 		}
 	}
 	c.changes = sortChanges(changes)

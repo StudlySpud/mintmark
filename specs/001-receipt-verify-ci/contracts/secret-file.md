@@ -9,7 +9,8 @@ Fixed for good once receipts exist: changing it would break every receipt alread
 - No CR (`0x0D`) anywhere. A CR fails with the line-endings hint (F14 check 10, F60).
 - Every line is `KEY=VALUE`: `KEY` is everything before the first `=`, and is not empty.
   Empty lines and `#` comment lines fail.
-- No line is longer than 64 KiB; the file is at most 1 MiB.
+- No line is longer than 64 KiB; the file is at most 1 MiB. A larger file is still recognised as
+  SOPS-encrypted, from its last MiB, where SOPS writes its metadata, and fails.
 
 ## Keys
 

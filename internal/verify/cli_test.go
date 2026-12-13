@@ -27,7 +27,10 @@ func TestVerify_FR016_CannotRun(t *testing.T) {
 		"absolute path":              {[]string{"/etc"}, "relative"},
 		"unreadable allowed_signers": {[]string{"--allowed-signers", dir}, "--allowed-signers"},
 		"missing allowed_signers":    {[]string{"--allowed-signers", filepath.Join(dir, "none")}, "--allowed-signers"},
-		"repo without .sops.yaml":    {[]string{"--repo", dir}, "no .sops.yaml"},
+		"repo not a Git checkout":    {[]string{"--repo", dir}, "not a Git checkout"},
+		"repo without .sops.yaml":    {[]string{"--repo", testkit.NewRepo(t).Dir}, "no .sops.yaml"},
+		"repo below the top":         {[]string{"--repo", f.r.Path("hosts")}, "not its top"},
+		"broken .sops.yaml":          {[]string{"--repo", brokenRules(t)}, ".sops.yaml"},
 		"repo not a directory":       {[]string{"--repo", filepath.Join(dir, "none")}, "not a directory"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -125,4 +128,13 @@ func TestVerify_R9_PathArguments(t *testing.T) {
 	if res.Code != 1 || !strings.HasPrefix(string(res.Stdout), "FAILED duplicates: ") {
 		t.Errorf("duplicates outside the path arguments were not found:\n%s", res.Stdout)
 	}
+}
+
+// brokenRules returns a Git checkout whose .sops.yaml does not parse and which holds no secret
+// file: a broken trust file is "could not run", not a pass for want of files to check.
+func brokenRules(t *testing.T) string {
+	r := testkit.NewRepo(t)
+	r.WriteFile(".sops.yaml", []byte("creation_rules: [\n"))
+	r.WriteFile(".mintmark/allowed_signers", []byte(""))
+	return r.Dir
 }

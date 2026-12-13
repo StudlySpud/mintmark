@@ -160,6 +160,9 @@ and the SOPS 3.13.3 source from the Go module proxy.
   `.sops.yaml` at most 1 MiB each; a line in a secret file at most 64 KiB; at most 64 recipients
   per file. Anything over a bound fails with the bound named. A post-quantum file with three
   recipients is about 14 KB (section 12), so these leave a wide margin.
+- **Large files**: every file is read up to the bound plus one byte, and a longer one also from
+  its last 1 MiB. SOPS writes its metadata at the end of a file, so a large SOPS file is still
+  recognised, and fails, whatever its name; a large file is never read whole (code review, T056).
 
 ## R11. Versions to pin
 

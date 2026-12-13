@@ -105,10 +105,19 @@ func (c *Commit) Files() ([]File, error) {
 	return files, nil
 }
 
-// ReadAll reads the given files' contents in one cat-file --batch process, keeping at most
-// limit+1 bytes of each, enough to tell that a file is over limit. fn is called once per file,
-// in order.
-func (c *Commit) ReadAll(files []File, limit int64, fn func(f File, data []byte) error) error {
+// Content is what ReadAll keeps of one file: Head, its first limit+1 bytes at most, enough to
+// tell that the file is over limit; and for a file longer than that, Tail, its last limit bytes
+// at most, so that markers written at the end of a large file are still seen (SOPS writes its
+// metadata last). Gap is true when bytes between Head and Tail were skipped.
+type Content struct {
+	Head []byte
+	Tail []byte
+	Gap  bool
+}
+
+// ReadAll reads the given files' contents in one cat-file --batch process, keeping a bounded
+// Content of each. fn is called once per file, in order.
+func (c *Commit) ReadAll(files []File, limit int64, fn func(f File, c Content) error) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -143,14 +152,26 @@ func (c *Commit) ReadAll(files []File, limit int64, fn func(f File, data []byte)
 				return &Error{Msg: "git cat-file: bad size for " + f.Path}
 			}
 			keep := min(size, limit+1)
-			data := make([]byte, keep)
-			if _, err := io.ReadFull(r, data); err != nil {
+			var ct Content
+			ct.Head = make([]byte, keep)
+			if _, err := io.ReadFull(r, ct.Head); err != nil {
 				return &Error{Msg: "reading " + f.Path + " from git: " + err.Error()}
 			}
-			if _, err := io.CopyN(io.Discard, r, size-keep+1); err != nil { // the rest, and the LF
+			rest := size - keep
+			tail := min(rest, limit)
+			if _, err := io.CopyN(io.Discard, r, rest-tail); err != nil {
 				return &Error{Msg: "reading " + f.Path + " from git: " + err.Error()}
 			}
-			if err := fn(f, data); err != nil {
+			if tail > 0 {
+				ct.Tail, ct.Gap = make([]byte, tail), rest > tail
+				if _, err := io.ReadFull(r, ct.Tail); err != nil {
+					return &Error{Msg: "reading " + f.Path + " from git: " + err.Error()}
+				}
+			}
+			if _, err := r.Discard(1); err != nil { // the LF after the contents
+				return &Error{Msg: "reading " + f.Path + " from git: " + err.Error()}
+			}
+			if err := fn(f, ct); err != nil {
 				return err
 			}
 		}
@@ -175,7 +196,7 @@ func (c *Commit) Read(path string, limit int64) (data []byte, ok bool, err error
 	}
 	for _, f := range files {
 		if f.Path == path && f.Mode == Regular {
-			err = c.ReadAll([]File{f}, limit, func(_ File, d []byte) error { data = d; return nil })
+			err = c.ReadAll([]File{f}, limit, func(_ File, ct Content) error { data = ct.Head; return nil })
 			return data, err == nil, err
 		}
 	}
@@ -201,6 +222,31 @@ func (c *Commit) PreviousSopsYAML(limit int64) (data []byte, changedIn string, o
 	prev := &Commit{dir: c.dir, id: strings.TrimSpace(string(parent))}
 	data, ok, err = prev.Read(".sops.yaml", limit)
 	return data, changedIn, ok, err
+}
+
+// TopLevel returns the top directory of the Git checkout that holds dir.
+func TopLevel(dir string) (string, error) {
+	out, err := run(dir, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// WorkingFiles lists the files Git would commit from the checkout at dir: tracked files and
+// untracked files that are not ignored, relative to dir.
+func WorkingFiles(dir string) ([]string, error) {
+	out, err := run(dir, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
 }
 
 // gitCmd builds a git command that ignores system configuration, never prompts and never runs

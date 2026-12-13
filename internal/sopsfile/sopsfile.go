@@ -81,6 +81,21 @@ type File struct {
 
 // Detect reports whether data is a file SOPS wrote, and in which format (research R9). It errs
 // towards "is a SOPS file": a false match costs a clear error, never a missed file.
+// DetectParts is Detect for a file read in two bounded parts: its head, and the tail of a file
+// too long to keep whole. SOPS writes its metadata at the end of a file, so a large SOPS file is
+// recognised by its tail. gap says bytes between the two were skipped; the parts are then
+// joined with a line break, so no marker is made up across the gap.
+func DetectParts(head, tail []byte, gap bool) Format {
+	if tail == nil {
+		return Detect(head)
+	}
+	sample := append(append([]byte{}, head...), tail...)
+	if gap {
+		sample = append(append(append([]byte{}, head...), '\n'), tail...)
+	}
+	return Detect(sample)
+}
+
 func Detect(data []byte) Format {
 	if !bytes.Contains(data, []byte("ENC[AES256_GCM,")) {
 		return NotSOPS

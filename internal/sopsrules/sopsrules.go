@@ -37,6 +37,12 @@ func Load(data []byte) (*Rules, error) {
 		r.Close()
 		return nil, err
 	}
+	// SOPS parses the whole file when a rule is looked up; parsing it once here means a broken
+	// .sops.yaml stops verify as "could not run", even when no secret file is in scope.
+	if _, err := config.LoadStoresConfig(r.path); err != nil {
+		r.Close()
+		return nil, fmt.Errorf(".sops.yaml: %v", err)
+	}
 	return r, nil
 }
 

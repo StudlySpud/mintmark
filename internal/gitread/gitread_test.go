@@ -108,7 +108,8 @@ func TestFilesAndReadAll(t *testing.T) {
 		}
 	}
 	got := map[string]string{}
-	if err := c.ReadAll(regular, 1<<20, func(f File, d []byte) error {
+	if err := c.ReadAll(regular, 1<<20, func(f File, ct Content) error {
+		d := ct.Head
 		if d == nil {
 			t.Errorf("%s: nil data", f.Path)
 		}
@@ -124,22 +125,36 @@ func TestFilesAndReadAll(t *testing.T) {
 	}
 }
 
+// TestReadAll_Bounded checks the head and tail kept of each file: the head up to limit+1 bytes,
+// and for a longer file its last limit bytes, so markers at the end of a large file are seen.
 func TestReadAll_Bounded(t *testing.T) {
 	r := testkit.NewRepo(t)
-	r.WriteFile("big", []byte(strings.Repeat("x", 100)))
+	r.WriteFile("big", []byte(strings.Repeat("x", 100)+"END"))
+	r.WriteFile("near", []byte(strings.Repeat("y", 13)))
 	r.WriteFile("small", []byte("ok"))
+	r.WriteFile("after", []byte("still in step"))
 	r.Commit("c")
 	c, err := Open(r.Dir, "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	files, _ := c.Files()
-	got := map[string]int{}
-	if err := c.ReadAll(files, 10, func(f File, d []byte) error { got[f.Path] = len(d); return nil }); err != nil {
+	got := map[string]Content{}
+	if err := c.ReadAll(files, 10, func(f File, ct Content) error { got[f.Path] = ct; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if got["big"] != 11 || got["small"] != 2 {
-		t.Errorf("lengths %v, want big 11 (limit+1) and small 2", got)
+	want := map[string]Content{
+		"big":   {Head: []byte(strings.Repeat("x", 11)), Tail: []byte("xxxxxxxEND"), Gap: true},
+		"near":  {Head: []byte(strings.Repeat("y", 11)), Tail: []byte("yy")},
+		"small": {Head: []byte("ok")},
+		"after": {Head: []byte("still in st"), Tail: []byte("ep")},
+	}
+	for p, w := range want {
+		g := got[p]
+		if string(g.Head) != string(w.Head) || string(g.Tail) != string(w.Tail) || g.Gap != w.Gap {
+			t.Errorf("%s: got head %q tail %q gap %v, want head %q tail %q gap %v",
+				p, g.Head, g.Tail, g.Gap, w.Head, w.Tail, w.Gap)
+		}
 	}
 }
 
@@ -170,7 +185,7 @@ func TestReadAll_OneProcess(t *testing.T) {
 			regular = append(regular, f)
 		}
 	}
-	if err := c.ReadAll(regular, 1<<20, func(File, []byte) error { return nil }); err != nil {
+	if err := c.ReadAll(regular, 1<<20, func(File, Content) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(log)

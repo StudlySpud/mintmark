@@ -46,7 +46,6 @@ func TestRecipientsFor_R6_Errors(t *testing.T) {
 		"kms":        {"creation_rules:\n  - kms: arn:aws:kms:us-east-1:111122223333:key/abc\n", "kms key"},
 		"key groups": {"creation_rules:\n  - key_groups:\n    - age: [" + a + "]\n    - age: [" + a + "]\n", "key groups"},
 		"no rules":   {"destination_rules: []\n", "no creation_rules"},
-		"bad yaml":   {"creation_rules: [\n", ".sops.yaml"},
 	} {
 		r := load(t, c.yaml)
 		_, err := r.RecipientsFor("hosts/app-host-01/X.env.sops")
@@ -61,4 +60,17 @@ func sorted(a, b string) []string {
 		return []string{a, b}
 	}
 	return []string{b, a}
+}
+
+// TestLoad_RefusesBrokenYAML checks that a .sops.yaml that does not parse is refused when it is
+// loaded, before any path is looked up.
+func TestLoad_RefusesBrokenYAML(t *testing.T) {
+	r, err := Load([]byte("creation_rules: [\n"))
+	if err == nil {
+		r.Close()
+		t.Fatal("a .sops.yaml that does not parse was loaded")
+	}
+	if !strings.Contains(err.Error(), ".sops.yaml") {
+		t.Errorf("error %q does not name .sops.yaml", err)
+	}
 }

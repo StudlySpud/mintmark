@@ -1,12 +1,12 @@
 package verify
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -21,7 +21,14 @@ type entry struct {
 	path    string // repository-relative, forward slashes
 	data    []byte // nil for a symlink; at most sopsfile.MaxFileSize+1 bytes
 	symlink bool
+	target  string // a symlink's target, never followed
 	format  sopsfile.Format
+}
+
+// same reports whether two entries hold the same thing: the same kind, and the same target or
+// the same bytes as far as they were read.
+func (e *entry) same(o *entry) bool {
+	return e.symlink == o.symlink && e.target == o.target && bytes.Equal(e.data, o.data)
 }
 
 // tree is every file on one side of a comparison: the working tree or, in CI mode, the base
@@ -35,9 +42,14 @@ func newTree() *tree {
 	return &tree{files: map[string]*entry{}}
 }
 
-func (t *tree) add(e *entry) {
-	if e.data != nil {
-		e.format = sopsfile.Detect(e.data)
+// add records a file. A regular file's format is detected from its content, head and tail.
+func (t *tree) add(e *entry, ct gitread.Content) {
+	if !e.symlink {
+		e.data = ct.Head
+		if e.data == nil {
+			e.data = []byte{}
+		}
+		e.format = sopsfile.DetectParts(ct.Head, ct.Tail, ct.Gap)
 	}
 	t.files[e.path] = e
 	t.paths = append(t.paths, e.path)
@@ -60,23 +72,16 @@ func (t *tree) get(p string) *entry {
 // Each regular file is read up to the secret-file bound plus one byte, enough to detect a SOPS
 // file and to fail one that is too large (research R10).
 func loadWorkingTree(root string) (*tree, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
-	cmd.Dir = root
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	rels, err := gitread.WorkingFiles(root)
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("git is not installed: verify reads the files Git would commit")
+		var gerr *gitread.Error
+		if errors.As(err, &gerr) {
+			return nil, err
 		}
-		return nil, fmt.Errorf("%s is not a Git checkout (verify reads the files Git would commit): %s",
-			root, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%s is not a Git checkout (verify reads the files Git would commit): %v", root, err)
 	}
 	t := newTree()
-	for _, rel := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
-		if rel == "" {
-			continue
-		}
+	for _, rel := range rels {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		fi, err := os.Lstat(p)
 		switch {
@@ -85,13 +90,17 @@ func loadWorkingTree(root string) (*tree, error) {
 		case err != nil:
 			return nil, fmt.Errorf("reading %s: %w", rel, err)
 		case fi.Mode()&fs.ModeSymlink != 0:
-			t.add(&entry{path: rel, symlink: true})
-		case fi.Mode().IsRegular():
-			data, err := readBounded(p)
+			target, err := os.Readlink(p)
 			if err != nil {
 				return nil, fmt.Errorf("reading %s: %w", rel, err)
 			}
-			t.add(&entry{path: rel, data: data})
+			t.add(&entry{path: rel, symlink: true, target: filepath.ToSlash(target)}, gitread.Content{})
+		case fi.Mode().IsRegular():
+			ct, err := readBounded(p, fi.Size())
+			if err != nil {
+				return nil, fmt.Errorf("reading %s: %w", rel, err)
+			}
+			t.add(&entry{path: rel}, ct)
 		}
 		// Anything else (a submodule's directory) is not a file of this repository.
 	}
@@ -107,16 +116,13 @@ func loadCommitTree(c *gitread.Commit) (*tree, error) {
 		return nil, err
 	}
 	t := newTree()
-	var regular []gitread.File
-	for _, f := range files {
+	// A symlink's blob is its target.
+	err = c.ReadAll(files, sopsfile.MaxFileSize, func(f gitread.File, ct gitread.Content) error {
 		if f.Mode == gitread.Symlink {
-			t.add(&entry{path: f.Path, symlink: true})
-			continue
+			t.add(&entry{path: f.Path, symlink: true, target: string(ct.Head)}, gitread.Content{})
+			return nil
 		}
-		regular = append(regular, f)
-	}
-	err = c.ReadAll(regular, sopsfile.MaxFileSize, func(f gitread.File, data []byte) error {
-		t.add(&entry{path: f.Path, data: data})
+		t.add(&entry{path: f.Path}, ct)
 		return nil
 	})
 	if err != nil {
@@ -126,20 +132,29 @@ func loadCommitTree(c *gitread.Commit) (*tree, error) {
 	return t, nil
 }
 
-func readBounded(p string) ([]byte, error) {
+// readBounded reads a working-tree file as ReadAll reads one from Git: its first
+// sopsfile.MaxFileSize+1 bytes at most and, for a longer file, its last sopsfile.MaxFileSize bytes.
+func readBounded(p string, size int64) (gitread.Content, error) {
+	var ct gitread.Content
 	f, err := os.Open(p)
 	if err != nil {
-		return nil, err
+		return ct, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, sopsfile.MaxFileSize+1))
-	if err != nil {
-		return nil, err
+	if ct.Head, err = io.ReadAll(io.LimitReader(f, sopsfile.MaxFileSize+1)); err != nil {
+		return ct, err
 	}
-	if data == nil {
-		data = []byte{}
+	head := int64(len(ct.Head))
+	if head <= sopsfile.MaxFileSize || size <= head {
+		return ct, nil
 	}
-	return data, nil
+	rest := size - head
+	n := min(rest, sopsfile.MaxFileSize)
+	ct.Tail, ct.Gap = make([]byte, n), rest > n
+	if _, err := f.ReadAt(ct.Tail, size-n); err != nil {
+		return ct, err
+	}
+	return ct, nil
 }
 
 // readTrustFile reads a trust file inside the repository, refusing a symlink: the verifier
