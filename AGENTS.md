@@ -49,12 +49,17 @@ first, with the reasoning.
 
 ## Building and testing
 
-Not built yet. Milestone 1, a throwaway spike, is done: its outcome is
+Milestone 2 is built: the receipt format and `mintmark verify`. Milestone 1, a throwaway spike,
+is recorded in
 [docs/decisions/0001-encrypt-with-sops-in-process.md](docs/decisions/0001-encrypt-with-sops-in-process.md).
-Milestone 2 starts the real code. Planned:
 
 - Go, one module, one binary (`cmd/mintmark`), everything else under `internal/`.
-- `go build ./...` and `go test ./...` must pass before any change is proposed.
+- `go build ./...`, `go vet ./...` and `go test ./...` must pass before any change is proposed.
+  `go test -short ./...` skips the slow 1,000-file test; CI runs everything, plus `govulncheck`.
+- `internal/testkit` makes throwaway keys, repositories and minted files for tests. Run the
+  binary only through `testkit.Verify`: it also checks every run for leaked values, offline and
+  in JSON mode. `internal/archtest` tests the repository itself: no private-key APIs in product
+  code, pinned actions and tools.
 - Tests need `sops` 3.13.3, `ssh-keygen` and `git` on `PATH`. `scripts/install-tools.sh`
   installs them (and `govulncheck`) at the pinned versions; CI uses it too. After a `sops`
   version change, `scripts/update-tool-sums.sh` pins the new checksums.
