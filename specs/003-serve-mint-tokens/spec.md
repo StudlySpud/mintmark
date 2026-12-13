@@ -43,6 +43,10 @@ otherwise.
   built image shows the hardened container of N8 and section 7.4 (non-root, read-only root, no
   capabilities, `no-new-privileges`, no shell), with `ssh-keygen` in the image for the signing
   key. The published, signed image is still milestone 7's.
+- Q: Should `token create` accept a host the signed policy doesn't name? → A: No, it refuses,
+  with no flag to allow it: the likely cause is a typo, and a token for a new host is issued
+  after the signed policy adds it. It checks against the same validly signed policy the minter
+  loads, and refuses when there is none. Product spec F22 changed first.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -161,9 +165,9 @@ check each token's effect on `POST /v1/mint`, including a revocation while the m
    next request with that token is refused, with no restart (F24).
 6. **Given** a running minter, **When** `token revoke --all` runs, **Then** every token is refused
    from the next request on, including after the minter restarts (F24).
-7. **Given** a host named in `--hosts` that the policy does not name, **When** `token create`
-   runs, **Then** it [NEEDS CLARIFICATION: refuse, or create with a warning? A token may be
-   issued before its host is added to the policy.] (F22).
+7. **Given** a host named in `--hosts` that the loaded, validly signed policy does not name,
+   or no valid policy at all, **When** `token create` runs, **Then** it refuses, naming the host
+   (or saying to sign the policy first), and creates nothing (F22).
 
 ---
 
@@ -339,7 +343,8 @@ quickstart, and walk both runbooks as written.
 
 - **FR-007**: `mintmark token create`, `list` and `revoke` (with `--all`) MUST work on the data
   directory (`--data-dir`, default `/data`) exactly as F19 to F26 describe; there is no API for
-  them (F19).
+  them (F19). `token create` MUST load the policy with the minter's own loader and checks (F41,
+  F42, F62, F86) and refuse any `--hosts` entry it does not name (F22).
 - **FR-008**: Token checks MUST compare the presented token's hash in constant time (N4) and give
   one response for every kind of bad token (5.4).
 - **FR-009**: Revocation and new tokens MUST take effect on the next request without a restart

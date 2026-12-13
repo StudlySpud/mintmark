@@ -645,7 +645,11 @@ Git host's settings, so those are where the roots of trust sit.
   stores only its SHA-256 hash (sufficient for a 256-bit random secret; a slow password hash
   adds nothing) with: id, name, permitted hosts, created, expires, revoked.
 - **F22 (must).** Each token is scoped to a **list of permitted hosts**. A request for any other
-  host is refused.
+  host is refused. `token create` refuses a host that the minter's validly signed policy does not
+  name, so a mistyped host fails when the token is made, not at its first mint; a token for a new
+  host is issued after the signed policy adds it. With no valid policy loaded, it refuses and says
+  to sign the policy first. A host removed from the policy later leaves tokens naming it harmless:
+  the policy alone decides what is served (F27).
 - **F23 (must).** Tokens expire. The default is 365 days. A token that never expires needs an
   explicit `--no-expiry` flag and shows as such in `token list`.
 - **F24 (must).** Revocation takes effect on the next request, without a restart.
@@ -2586,7 +2590,8 @@ own changes are in `CHANGELOG.md`.
   runbooks that need a minted secret (sections 13 and 14, issue #19). Native TLS stays, as an
   equal choice to a reverse proxy, and the minter's TLS key is the one named exception to "no
   Mintmark code handles a private key"; it arrives with reload in milestone 5 (N22, sections
-  3.4, 6.3, 9 and 14; constitution 3.0.0). Decided while starting milestone 4.
+  3.4, 6.3, 9 and 14; constitution 3.0.0). `token create` refuses a host the signed policy does
+  not name (F22). Decided while starting milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

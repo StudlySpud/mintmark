@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,9 +31,8 @@
 
 ## Notes
 
-- Three [NEEDS CLARIFICATION] markers remain (token for a host not in the policy, how the test
-  kit runs the minter, native TLS against invariant 2). They go to the operator one at a time in
-  `/speckit-clarify`.
+- The three [NEEDS CLARIFICATION] markers were resolved by `/speckit-clarify` on 2026-12-13
+  (native TLS, how the kit runs the minter, tokens for hosts not in the policy).
 - As in milestones 2 and 3, the spec names the product's own commands, endpoints and file
   formats, which are the user-facing product here; tools named (`ssh-keygen`, `sops`) are those
   the product spec and the invariants require.
