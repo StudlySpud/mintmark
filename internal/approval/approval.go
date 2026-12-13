@@ -156,3 +156,12 @@ func Emit(f Fields) []byte {
 func Assemble(manifestBytes, armoredSig []byte) []byte {
 	return manifest.Assemble(manifestBytes, armoredSig)
 }
+
+// ForSigner returns a's manifest with accepted_by set to by and every other field kept,
+// accepted_at included: what is signed when an approval is re-signed with another operator's
+// key (F83, F85).
+func ForSigner(a *Approval, by string) []byte {
+	f := a.Fields
+	f.AcceptedBy = by
+	return Emit(f)
+}

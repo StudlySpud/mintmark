@@ -86,7 +86,7 @@ ssh-keygen -t ed25519 -N '' -f /tmp/mm-kit/keys/operator2
 mintmark trust add-operator --out .mintmark/operator_signers "$(cat /tmp/mm-kit/keys/operator2.pub)"
 mintmark operator-key add --data-dir /tmp/mm-kit/data "$(cat /tmp/mm-kit/keys/operator2.pub)"
 mintmark sign --key /tmp/mm-kit/keys/operator2 .mintmark/policy.yaml .sops.yaml
-mintmark sign --key /tmp/mm-kit/keys/operator2 --all-seals
+mintmark sign --key /tmp/mm-kit/keys/operator2 --all-seals --all-approvals
 mintmark verify --signed-by "$(ssh-keygen -lf /tmp/mm-kit/keys/operator.pub | cut -d' ' -f2)"
 ```
 

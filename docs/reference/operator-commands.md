@@ -54,17 +54,19 @@ checked. Exit 0 with warnings only, 1 with any error.
 
 ```text
 mintmark sign [--repo <dir>] [--policy <file>] [--key <file>] [--operator-signers <file>]
-              [--yes | --dry-run] (--all-seals | <file> ...)
+              [--yes | --dry-run] ([--all-seals] [--all-approvals] | <file> ...)
 ```
 
 Recognises each file: the policy in use or any file named `policy.yaml` (namespace
 `mintmark-policy/v1`, writes `<file>.sig`), `.sops.yaml` (`mintmark-sops/v1`, writes
-`.sops.yaml.sig`), a `*.seal` (`mintmark-seal/v1`, replaces only its signature). Any other file:
+`.sops.yaml.sig`), a `*.seal` (`mintmark-seal/v1`, replaces only its signature), a `*.accept`
+(`mintmark-accept/v1`, keeps every field but `accepted_by`). Any other file:
 exit 2, nothing signed. When a policy or `.sops.yaml` is among the files, runs `policy check`
 first and signs nothing if it fails (F75). `--all-seals` re-signs every seal in the repository
-(F70). A seal is re-signed only if its current signature verifies against the operator
-signers: re-signing would otherwise vouch for a seal no trusted key made, so such a seal is
-refused and nothing is signed. One `ssh-keygen` run, and with a security key one touch, per file.
+and `--all-approvals` every approval (F70, F83). A seal or approval is re-signed only if its
+current signature verifies against the operator signers: re-signing would otherwise vouch for
+something no trusted key made, so it is refused and nothing is signed. A re-signed approval
+keeps `accepted_at`, so it is still judged at its original time. One `ssh-keygen` run, and with a security key one touch, per file.
 
 ## `mintmark operator-key`
 

@@ -220,3 +220,78 @@ func TestSign_US6_2_AllSeals(t *testing.T) {
 		t.Error("a seal was re-signed although another was refused")
 	}
 }
+
+// TestSign_Issue21_AllApprovals: issue #21. After an operator key is replaced, --all-approvals
+// re-signs every approval with the new key: each manifest stays byte for byte the same except
+// accepted_by, accepted_at is kept, ssh-keygen accepts it, and verify passes once the old key is
+// removed. An approval no trusted key made is refused, and nothing is re-signed.
+func TestSign_Issue21_AllApprovals(t *testing.T) {
+	r := newSealRepo(t)
+	b := testkit.NewOperatorKey(t)
+	bob := strings.Replace(testkit.OperatorSigner(b.PublicKey), "operator ", "bob ", 1)
+	alice := strings.Replace(testkit.OperatorSigner(r.opKey.PublicKey), "operator ", "alice ", 1)
+	r.WriteOperatorSigners(alice, bob)
+	r.signTrust(t)
+	minted := "hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+	testkit.Encrypt(t, r.Repo, minted, "MYAPP_DATA_KEY", testkit.Canary("data"))
+	testkit.Mint(t, r.Repo, minted, r.mintKey, testkit.Fields{Rotation: "forbidden"})
+	sealed := sealHost + "config.yaml"
+	testkit.EncryptAs(t, r.Repo, sealed, "yaml", []byte("smtp_password: "+testkit.Canary("smtp")+"\n"))
+	testkit.Seal(t, r.Repo, sealed, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	h := func(c string) string { return strings.Repeat(c, 64) }
+	testkit.Approve(t, r.Repo, minted, r.opKey.Signer(), testkit.ApprovalFields{MintedFor: "app-host-01", Name: "MYAPP_DATA_KEY",
+		AcceptedBy: "alice", FromSHA256: h("a"), ToSHA256: h("b")})
+	testkit.Approve(t, r.Repo, sealed, r.opKey.Signer(), testkit.ApprovalFields{Path: sealed,
+		AcceptedBy: "alice", FromSHA256: h("c"), ToSHA256: h("d")})
+	accepts := []string{minted + ".accept", sealed + ".accept"}
+	before := map[string]string{}
+	for _, p := range accepts {
+		before[p] = string(r.ReadFile(p))
+	}
+
+	res := mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", "--all-seals", "--all-approvals")
+	wantCode(t, res, exitOK, "sign --all-seals --all-approvals")
+	wantOut(t, res, "sign --all-approvals", "signing as bob", "accepted_by alice -> bob", "sealed_by alice -> bob")
+	for _, p := range accepts {
+		oldM, _, _ := strings.Cut(before[p], "\n\n")
+		newM, sig, _ := strings.Cut(string(r.ReadFile(p)), "\n\n")
+		if want := strings.Replace(oldM, "accepted_by: alice\n", "accepted_by: bob\n", 1); newM != want {
+			t.Errorf("%s manifest changed beyond accepted_by:\n--- before\n%s\n--- after\n%s", p, oldM, newM)
+		}
+		allowed := filepath.Join(t.TempDir(), "allowed")
+		if err := os.WriteFile(allowed, []byte(bob+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m, s := filepath.Join(t.TempDir(), "m"), filepath.Join(t.TempDir(), "s")
+		os.WriteFile(m, []byte(newM+"\n"), 0o600)
+		os.WriteFile(s, []byte(sig), 0o600)
+		if err := sshVerifyAllowed(t, allowed, "bob", "mintmark-accept/v1", m, s); err != nil {
+			t.Errorf("%s: ssh-keygen -Y verify: %v", p, err)
+		}
+	}
+
+	// Re-sign the policy and .sops.yaml too, then remove alice: everything verifies, and she
+	// signs nothing.
+	wantCode(t, mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", r.Path(".mintmark/policy.yaml"), r.Path(".sops.yaml")), exitOK, "sign policy and .sops.yaml")
+	r.WriteOperatorSigners(bob)
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Fatalf("verify with alice removed: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+	if sb := testkit.Verify(t, r.Dir, "--signed-by", r.opKey.Fingerprint(t)); !strings.Contains(string(sb.Stdout), "Nothing in this repository is signed by") {
+		t.Errorf("alice still signs something:\n%s", sb.Stdout)
+	}
+
+	// An approval no trusted key made is never vouched for; a single .accept can be named.
+	stranger := testkit.NewOperatorKey(t)
+	testkit.Approve(t, r.Repo, minted, stranger.Signer(), testkit.ApprovalFields{MintedFor: "app-host-01", Name: "MYAPP_DATA_KEY",
+		AcceptedBy: "bob", FromSHA256: h("a"), ToSHA256: h("b")})
+	keep := string(r.ReadFile(sealed + ".accept"))
+	res = mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", "--all-approvals")
+	wantCode(t, res, exitFailed, "sign --all-approvals over an untrusted approval")
+	wantOut(t, res, "untrusted approval", "refused", minted+".accept")
+	if string(r.ReadFile(sealed+".accept")) != keep {
+		t.Error("an approval was re-signed although another was refused")
+	}
+	res = mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", r.Path(sealed+".accept"))
+	wantCode(t, res, exitOK, "sign one .accept")
+}

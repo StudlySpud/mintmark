@@ -879,23 +879,26 @@ or a recipient unless the operator signed it.
     offline key file kept in the operator's password manager. With two keys trusted, losing one
     is an inconvenience, not a rebuild of trust.
   - **Replacing a key, in this order:** add the new key in all three places; re-sign the policy,
-    `.sops.yaml` and every seal with it (`mintmark sign`, F75, does all of them in one run);
+    `.sops.yaml`, every seal and every approval with it (`mintmark sign`, F75, does all of them
+    in one run);
     check (`mintmark policy check`, `mintmark verify`); only then retire or remove the old one.
     Removing first would make the minter reject its current policy on the next reload and
     quietly keep an old one (F41), and make every hand-written file fail on the hosts.
-  - **Retiring a healthy key:** it stays trusted for seals it has already signed but is refused
-    for new ones, using SSH's `valid-before` option in the hosts' and repository's files. An SSH
-    signature carries no time of its own, so the verifier judges a seal by its signed
-    `sealed_at`. The policy and `.sops.yaml` carry no signed time, so they are always re-signed
+  - **Retiring a healthy key:** it stays trusted for seals and approvals it has already signed
+    but is refused for new ones, using SSH's `valid-before` option in the hosts' and repository's
+    files. An SSH signature carries no time of its own, so the verifier judges a seal by its
+    signed `sealed_at` and an approval by its `accepted_at`. The policy and `.sops.yaml` carry no signed time, so they are always re-signed
     with the new key before an old one is retired.
   - **Revoking a compromised key:** it is removed everywhere, after everything it signed has been
-    re-signed with a trusted key.
+    re-signed with a trusted key, approvals included: an approval stays in the repository after
+    its change merges (hosts still check it, F73), so one left signed by a removed key would fail
+    `verify` everywhere.
   - **Losing the only key:** recoverable, because adding a key needs access to the minter's host
     and the deploy hosts, not the old key. The operator makes a new key, adds it in all three
     places, and re-signs.
 
-  `mintmark verify --signed-by <fingerprint>` lists every policy, `.sops.yaml` and seal in a
-  repository signed by a given key, so re-signing before a removal works from a list, not from
+  `mintmark verify --signed-by <fingerprint>` lists every policy, `.sops.yaml`, seal and approval
+  in a repository signed by a given key, so re-signing before a removal works from a list, not from
   memory.
 
 - **F74 (must). Hosts' recipients are kept apart.** Because receipts do not bind the host
@@ -1319,6 +1322,12 @@ shell script would make the boundary only as good as the weakest script. So the 
   inert, and the next change needs a new one. The same approval lets a rollback through, with
   `from` the current value and `to` the older one. It is the same trust as a seal: only the
   operator's key, with a touch, can make one.
+
+  When operator keys are replaced or one is revoked (F70), `mintmark sign` re-signs an approval
+  as it re-signs a seal: every field is kept, `accepted_at` included, except `accepted_by`,
+  which becomes the new key's operator (F85), and the signature. It refuses an approval whose
+  current signature does not verify, so re-signing never vouches for an approval no trusted key
+  made.
 
 ### 4.15 Operator commands
 
@@ -2507,7 +2516,9 @@ own changes are in `CHANGELOG.md`.
   receipts name their minter; the policy's and `.sops.yaml`'s signer is shown in output (F85).
   Decided while building milestone 3, before any seal or approval existed. A passing
   `verify --base` lists the trust files accepted under F59's signed exception, since a signed
-  file can be restored from history (F59). Found by milestone 3's security review.
+  file can be restored from history (F59). Found by milestone 3's security review. Approvals
+  are re-signed with a new operator key as seals are, so revoking a key that signed one does not
+  leave `verify` failing (F70, F83, issue #21). Found by milestone 3's code review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

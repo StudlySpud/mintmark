@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sign"
@@ -20,13 +21,15 @@ type SignOptions struct {
 	Repo, Policy, Key, OperatorSigners string
 	Confirm                            ConfirmOptions
 	AllSeals                           bool // --all-seals: every seal in the repository (F70)
+	AllApprovals                       bool // --all-approvals: every approval in the repository (F70, F83)
 	Files                              []string
 }
 
 // signTarget is one file sign was given, with the namespace its signature is made in.
 type signTarget struct {
 	path, ns string
-	seal     *seal.Seal // for a seal: the seal as it is, whose signature is replaced
+	seal     *seal.Seal         // for a seal: the seal as it is, whose signature is replaced
+	approval *approval.Approval // for an approval: likewise
 }
 
 // Sign runs mintmark sign (F75, FR-010, FR-018a): it recognises each file (the policy,
@@ -47,18 +50,18 @@ func Sign(io *IO, o SignOptions) int {
 	}
 
 	files := o.Files
-	if o.AllSeals {
+	if o.AllSeals || o.AllApprovals {
 		working, err := gitread.WorkingFiles(repo)
 		if err != nil {
 			return report(io, CannotRun("cannot list the repository's files: %v", err))
 		}
 		for _, rel := range working {
-			if strings.HasSuffix(rel, ".seal") {
+			if (o.AllSeals && strings.HasSuffix(rel, ".seal")) || (o.AllApprovals && strings.HasSuffix(rel, ".accept")) {
 				files = append(files, filepath.Join(repo, filepath.FromSlash(rel)))
 			}
 		}
 		if len(files) == 0 {
-			fmt.Fprintln(io.Stdout, "There are no seals in the repository. Nothing was signed.")
+			fmt.Fprintln(io.Stdout, "There are no seals or approvals to re-sign in the repository. Nothing was signed.")
 			return ExitOK
 		}
 	}
@@ -75,7 +78,7 @@ func Sign(io *IO, o SignOptions) int {
 			checkPolicy, needCheck = f, true
 		case NSSops:
 			checkSops, needCheck = f, true
-		case seal.Namespace:
+		case seal.Namespace, approval.Namespace:
 			seals = true
 		}
 		targets = append(targets, t)
@@ -95,7 +98,7 @@ func Sign(io *IO, o SignOptions) int {
 	var trusted []sshsig.Signer
 	switch ss, err := loadOperatorSigners(signersPath); {
 	case err != nil && seals:
-		return report(io, CannotRun("re-signing a seal needs the operator signers (%v): they name the signer and vouch for\nthe seal being replaced. Nothing was signed.", err))
+		return report(io, CannotRun("re-signing a seal or approval needs the operator signers (%v): they name the signer and\nvouch for what is being replaced. Nothing was signed.", err))
 	case err != nil && o.OperatorSigners == "" && errors.Is(statErr(signersPath), os.ErrNotExist):
 		fmt.Fprintf(io.Stdout, "signing with %s: no operator signers at %s yet, so its name cannot be shown\n", fp, signersPath)
 	case err != nil:
@@ -122,11 +125,15 @@ func Sign(io *IO, o SignOptions) int {
 
 	var refusals []string
 	for _, t := range targets {
-		if t.seal == nil {
-			continue
-		}
-		if _, err := verifySeal(t.seal, trusted); err != nil {
-			refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for a seal no\n  trusted key made: check the file, then seal it again with mintmark seal", displayPath(repo, t.path), err))
+		switch {
+		case t.seal != nil:
+			if _, err := verifySeal(t.seal, trusted); err != nil {
+				refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for a seal no\n  trusted key made: check the file, then seal it again with mintmark seal", displayPath(repo, t.path), err))
+			}
+		case t.approval != nil:
+			if _, err := verifyApproval(t.approval, trusted); err != nil {
+				refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for an approval\n  no trusted key made: check the change it approves, and remove it or approve it again", displayPath(repo, t.path), err))
+			}
 		}
 	}
 	if len(refusals) > 0 {
@@ -148,6 +155,14 @@ func Sign(io *IO, o SignOptions) int {
 			plan.Add("re-sign", displayPath(repo, t.path), detail)
 			continue
 		}
+		if t.approval != nil {
+			detail := "signature replaced; every field but accepted_by kept, accepted_at included"
+			if t.approval.AcceptedBy != name {
+				detail += "; accepted_by " + t.approval.AcceptedBy + " -> " + name
+			}
+			plan.Add("re-sign", displayPath(repo, t.path), detail)
+			continue
+		}
 		plan.Add("sign", t.path+".sig", t.ns)
 	}
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
@@ -160,9 +175,14 @@ func Sign(io *IO, o SignOptions) int {
 			return report(io, CannotRun("cannot read %s: %v", t.path, err))
 		}
 		message, out, outFile := data, func(sig []byte) []byte { return sig }, t.path+".sig"
-		if t.seal != nil {
+		switch {
+		case t.seal != nil:
 			message = seal.ForSigner(t.seal, name)
 			out = func(sig []byte) []byte { return seal.Assemble(message, sig) }
+			outFile = t.path
+		case t.approval != nil:
+			message = approval.ForSigner(t.approval, name)
+			out = func(sig []byte) []byte { return approval.Assemble(message, sig) }
 			outFile = t.path
 		}
 		sig, err := sign.Sign(ctx, key, t.ns, message)
@@ -193,6 +213,17 @@ func verifySeal(s *seal.Seal, ss []sshsig.Signer) (*sshsig.Signer, error) {
 		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, ss)
 }
 
+// verifyApproval checks an approval's signature as verify does: by an operator key whose entry
+// lists accepted_by, valid at accepted_at.
+func verifyApproval(a *approval.Approval, ss []sshsig.Signer) (*sshsig.Signer, error) {
+	sig, err := sshsig.ParseSignature(a.Signature)
+	if err != nil {
+		return nil, err
+	}
+	return sshsig.VerifyWith(a.Manifest, sig, sshsig.Options{Namespace: approval.Namespace, Principal: a.AcceptedBy,
+		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: a.AcceptedAt}, ss)
+}
+
 func statErr(p string) error {
 	_, err := os.Stat(p)
 	return err
@@ -221,8 +252,18 @@ func recognise(f, policyPath string) (signTarget, error) {
 			return signTarget{}, CannotRun("%s is not a valid seal: %v. Nothing was signed.", f, err)
 		}
 		return signTarget{path: f, ns: seal.Namespace, seal: s}, nil
+	case strings.HasSuffix(base, ".accept"):
+		data, err := readBounded(f)
+		if err != nil {
+			return signTarget{}, CannotRun("cannot read %s: %v. Nothing was signed.", f, err)
+		}
+		a, err := approval.Parse(data)
+		if err != nil {
+			return signTarget{}, CannotRun("%s is not a valid approval: %v. Nothing was signed.", f, err)
+		}
+		return signTarget{path: f, ns: approval.Namespace, approval: a}, nil
 	}
-	return signTarget{}, CannotRun("%s is not a policy, .sops.yaml or seal, so mintmark sign does not know how to sign it. Nothing was signed.", f)
+	return signTarget{}, CannotRun("%s is not a policy, .sops.yaml, seal or approval, so mintmark sign does not know how to sign it. Nothing was signed.", f)
 }
 
 func sameFile(a, b string) bool {

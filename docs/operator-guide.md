@@ -300,13 +300,15 @@ file fail on the hosts.
 
    ```bash
    mintmark sign --key ~/.ssh/new-operator .mintmark/policy.yaml .sops.yaml
-   mintmark sign --key ~/.ssh/new-operator --all-seals
+   mintmark sign --key ~/.ssh/new-operator --all-seals --all-approvals
    ```
 
    `--all-seals` keeps each seal's `content_sha256`, `names` and `sealed_at`, and changes only
-   the signature and `sealed_by` (to the new key's name). It refuses to re-sign a seal whose
-   current signature is not valid, since that would vouch for something no trusted key made.
-   CI passes this change: the new key is on the base branch.
+   the signature and `sealed_by` (to the new key's name). `--all-approvals` does the same for
+   approvals: every field is kept, `accepted_at` included, except `accepted_by` and the
+   signature. Both refuse to re-sign anything whose current signature is not valid, since that
+   would vouch for something no trusted key made. CI passes this change: the new key is on the
+   base branch.
 3. **Check** that the old key signs nothing any more:
 
    ```bash
@@ -314,10 +316,7 @@ file fail on the hosts.
    mintmark policy check --data-dir <minter data dir>
    ```
 
-   Approvals cannot be re-signed yet. If the list still shows approvals the old key signed, do
-   not remove it in step 4: retire it with a `valid-before` date instead, as in
-   [Adding or retiring an operator key](#adding-or-retiring-an-operator-key). An approval is
-   judged at its signed `accepted_at`, so those made before the date stay valid.
+   The list should be empty. If it is not, sign what it still shows before step 4.
 
 4. **Remove the old key** from the minter (`operator-key remove <fingerprint>`), each host's
    pinned file and `.mintmark/operator_signers` (delete its line). Merge the repository change
@@ -335,7 +334,11 @@ re-sign everything the key signed, then **remove** it everywhere rather than giv
 `valid-before` date, because a stolen key could sign a seal with any `sealed_at`. Before
 re-signing, check each seal's file is what you expect: `mintmark verify --signed-by
 <fingerprint>` lists everything the key signed. A seal you cannot vouch for is better removed
-and the file sealed again after you have checked its content with `mintmark edit`.
+and the file sealed again after you have checked its content with `mintmark edit`. Check each
+approval the same way: re-signing it vouches for the change it approves, so confirm from the
+repository's history that you made that change. An approval you cannot vouch for is better
+deleted; the change it approved then needs a fresh `mintmark accept` if it has not yet reached
+every host.
 
 ## Adding or replacing the master key
 
