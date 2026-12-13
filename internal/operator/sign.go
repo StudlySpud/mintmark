@@ -190,7 +190,7 @@ func verifySeal(s *seal.Seal, ss []sshsig.Signer) (*sshsig.Signer, error) {
 		return nil, err
 	}
 	return sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
-		KeyTypes: sshsig.OperatorKeyTypes, At: s.SealedAt}, ss)
+		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, ss)
 }
 
 func statErr(p string) error {

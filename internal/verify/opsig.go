@@ -67,7 +67,7 @@ func verifyArmored(data, armored []byte, ns string, signers []sshsig.Signer) (*s
 	if err != nil {
 		return nil, err
 	}
-	return sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: time.Now(), AtNow: true}, signers)
+	return sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: time.Now(), AtNow: true}, signers)
 }
 
 // signedWorking returns the working tree's file at rel when its rel+".sig" verifies against the

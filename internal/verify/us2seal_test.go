@@ -265,3 +265,23 @@ func TestVerify_US2_SealedDuplicates(t *testing.T) {
 		t.Fatalf("want a duplicates failure naming SMTP_PASSWORD:\n%s", res.Stdout)
 	}
 }
+
+// TestVerify_Walk_UnknownOperatorKeyNamesFile: found walking the quickstart: a seal, policy or
+// .sops.yaml signed by a key missing from the operator signers names that file, not the minter's
+// allowed_signers (SC-007).
+func TestVerify_Walk_UnknownOperatorKeyNamesFile(t *testing.T) {
+	f := newSealFixture(t)
+	p := hand + "mail.env.sops"
+	f.handDotenv(p)
+	testkit.Seal(t, f.r, p, testkit.NewOperatorKey(t).Signer(), testkit.SealFields{SealedBy: "alice"})
+	res := f.verify()
+	wantFail(t, res, CheckSignature, p+".seal", "is not in the operator signers")
+	if strings.Contains(string(res.Stdout), "allowed_signers") {
+		t.Errorf("names the minter's file:\n%s", res.Stdout)
+	}
+
+	f.handDotenv(p)
+	f.seal(p, testkit.SealFields{})
+	f.signSops(testkit.NewOperatorKey(t).Signer())
+	wantFail(t, f.verify(), CheckOperatorSignatures, ".sops.yaml", "is not in the operator signers")
+}

@@ -160,7 +160,13 @@ type Options struct {
 	// AtNow says At is the current time, so a refusal says "now" rather than a timestamp that
 	// would differ from one run to the next.
 	AtNow bool
+	// SignersFile names the signers in a refusal: "allowed_signers" (the minter's keys) when
+	// empty, OperatorSignersName for the operator's.
+	SignersFile string
 }
+
+// OperatorSignersName is what a refusal calls the operator's signer file.
+const OperatorSignersName = "the operator signers"
 
 // VerifyWith checks that sig is a valid signature over message as o describes, by a key listed
 // in signers, and returns the entry that allows it. A security-key signature must have the
@@ -199,7 +205,11 @@ func VerifyWith(message []byte, sig *Signature, o Options, signers []Signer) (*S
 		}
 	}
 	if len(entries) == 0 {
-		return nil, verifyErr("signing key %s is not in allowed_signers", fp)
+		file := o.SignersFile
+		if file == "" {
+			file = "allowed_signers"
+		}
+		return nil, verifyErr("signing key %s is not in %s", fp, file)
 	}
 	var reasons []string
 	for _, e := range entries {

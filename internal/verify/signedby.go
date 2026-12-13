@@ -105,7 +105,7 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 		if err != nil || sshsig.Fingerprint(sig.PublicKey) != o.Fingerprint {
 			return nil
 		}
-		_, verr := sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: time.Now(), AtNow: true}, signers)
+		_, verr := sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: time.Now(), AtNow: true}, signers)
 		res.Files = append(res.Files, SignedFile{Path: name, Kind: kind, Verifies: verr == nil})
 		return nil
 	}
@@ -134,7 +134,7 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 				continue
 			}
 			_, verr := sshsig.VerifyWith(a.Manifest, sig, sshsig.Options{Namespace: approval.Namespace, Principal: a.AcceptedBy,
-				KeyTypes: sshsig.OperatorKeyTypes, At: a.AcceptedAt}, signers)
+				KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: a.AcceptedAt}, signers)
 			res.Files = append(res.Files, SignedFile{Path: p, Kind: KindApproval, Verifies: verr == nil})
 			continue
 		}
@@ -150,7 +150,7 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 			continue
 		}
 		_, verr := sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
-			KeyTypes: sshsig.OperatorKeyTypes, At: s.SealedAt}, signers)
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, signers)
 		res.Files = append(res.Files, SignedFile{Path: p, Kind: KindSeal, Verifies: verr == nil})
 	}
 	return res, nil

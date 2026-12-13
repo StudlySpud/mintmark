@@ -88,7 +88,7 @@ func verifyArmored(message, armored []byte, ns string, ss []sshsig.Signer, at ti
 	if err != nil {
 		return nil, err
 	}
-	return sshsig.VerifyWith(message, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: at}, ss)
+	return sshsig.VerifyWith(message, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: at}, ss)
 }
 
 // candidate is one file seal was asked to seal, as read: never decrypted (F72).
@@ -340,7 +340,7 @@ func sealMatches(repo string, c *candidate, op *operator) bool {
 		return false
 	}
 	_, err = sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
-		KeyTypes: sshsig.OperatorKeyTypes, At: s.SealedAt}, op.signers)
+		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, op.signers)
 	return err == nil
 }
 

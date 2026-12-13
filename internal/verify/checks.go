@@ -325,7 +325,7 @@ func (c *checker) checkSignatures() *Failure {
 			return fail(CheckSignature, p, "%v", err)
 		}
 		if _, err := sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
-			KeyTypes: sshsig.OperatorKeyTypes, At: s.SealedAt}, c.opSigners); err != nil {
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, c.opSigners); err != nil {
 			return fail(CheckSignature, p, "%v.\nOnly seals signed by an operator key in the operator signers, under that operator's own\nname, are accepted: never the minter's key. Seal the file again with a trusted operator key.", err)
 		}
 	}
@@ -339,7 +339,7 @@ func (c *checker) checkSignatures() *Failure {
 			return fail(CheckSignature, p, "%v", err)
 		}
 		if _, err := sshsig.VerifyWith(a.Manifest, sig, sshsig.Options{Namespace: approval.Namespace, Principal: a.AcceptedBy,
-			KeyTypes: sshsig.OperatorKeyTypes, At: a.AcceptedAt}, c.opSigners); err != nil {
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: a.AcceptedAt}, c.opSigners); err != nil {
 			return fail(CheckSignature, p, "%v.\nOnly approvals signed by an operator key in the operator signers (the base's, with --base),\nunder that operator's own name, are accepted. Approve the change again with mintmark accept.", err)
 		}
 	}
