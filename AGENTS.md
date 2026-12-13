@@ -21,6 +21,27 @@ truth. Section 3 opens with the principle everything serves: make ciphertext rev
   principles, below.
 - If a feature spec and the product spec disagree, stop and fix the product spec first.
 
+## Working through a milestone
+
+Each milestone follows the same sequence. The operator reviews at every **stop**.
+
+1. **Specify:** `/speckit-specify`, then `/speckit-clarify` (questions go to the operator one at a
+   time), `/speckit-plan`, `/speckit-tasks` and `/speckit-analyze`. Stop after each for review.
+   The task list always ends with a task for step 4.
+2. **Implement one phase at a time** with `/speckit-implement`, tests first. Before each stop at a
+   phase checkpoint, build, vet and test pass locally and CI passes on the pushed branch.
+3. **Prove the tests bite.** Break the code a new test guards and see it fail, then restore it.
+   CI's own failure detection is shown once per milestone with a deliberately failing draft pull
+   request, only with the operator's go-ahead; it is closed and its branch deleted afterwards.
+4. **Finish:**
+   - `/speckit-converge`; implement any tasks it appends.
+   - `/code-review` and `/security-review` on the branch. Fix every confirmed finding with a
+     regression test, shown to fail without its fix.
+   - Walk through the feature's `quickstart.md` by hand against the built binary.
+   - Write the as-built documentation (see *Document as you build*).
+5. **One pull request** into `main` for the milestone, once CI passes, describing what was built,
+   how it was verified and the follow-up issues. Merging is the operator's decision.
+
 ## Invariants: never break these
 
 1. **The minter holds no decryption key.** No age private key is ever configured, mounted,
