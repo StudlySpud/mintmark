@@ -150,3 +150,9 @@ func Emit(f Fields) []byte {
 	)
 	return manifest.Emit(Version, kv...)
 }
+
+// Assemble joins a manifest and its armored signature into the approval file's bytes: the
+// manifest, one empty line, the signature.
+func Assemble(manifestBytes, armoredSig []byte) []byte {
+	return manifest.Assemble(manifestBytes, armoredSig)
+}

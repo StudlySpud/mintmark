@@ -1,0 +1,195 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/StudlySpud/mintmark/internal/operator"
+	"github.com/StudlySpud/mintmark/internal/testkit"
+)
+
+const acceptSecret = "hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+
+// mintAt mints MYAPP_DATA_KEY with the minter key.
+func (r *sealRepo) mintData(t *testing.T, rotation, at string) string {
+	t.Helper()
+	testkit.Encrypt(t, r.Repo, acceptSecret, "MYAPP_DATA_KEY", testkit.Canary("data"))
+	testkit.Mint(t, r.Repo, acceptSecret, r.mintKey, testkit.Fields{Rotation: rotation, MintedAt: at})
+	return testkit.ContentHash(r.ReadFile(acceptSecret))
+}
+
+func (r *sealRepo) accept(t *testing.T, args ...string) result {
+	t.Helper()
+	args[len(args)-1] = r.Path(args[len(args)-1]) // a file is named as in a shell, from the working directory
+	res := mm(t, append([]string{"accept", "--repo", r.Dir, "--key", r.opKey.Private}, args...)...)
+	testkit.CheckNoLeak(t, []byte(res.stdout), []byte(res.stderr))
+	return res
+}
+
+// TestAccept_US4_1_ForbiddenChange: scenario 1: accept shows the identity, both hashes and both
+// receipt times, and writes an approval in the F83 format that ssh-keygen verifies; verify
+// --base then passes.
+func TestAccept_US4_1_ForbiddenChange(t *testing.T) {
+	r := newSealRepo(t)
+	from := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	to := r.mintData(t, "forbidden", "2026-12-08T01:02:03Z")
+
+	res := r.accept(t, "--reason", "suspected leak", "--yes", acceptSecret)
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	for _, want := range []string{"MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden at main",
+		from, to, "2026-12-03T04:05:06Z", "2026-12-08T01:02:03Z", "wrote " + acceptSecret + ".accept"} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("output does not show %q:\n%s", want, res.stdout)
+		}
+	}
+	a := string(r.ReadFile(acceptSecret + ".accept"))
+	for _, want := range []string{"mintmark-accept/v1\nminted_for: app-host-01\nname: MYAPP_DATA_KEY\n",
+		"from_sha256: " + from + "\nto_sha256: " + to + "\nreason: suspected leak\naccepted_by: alice\naccepted_at: "} {
+		if !strings.Contains(a, want) {
+			t.Errorf("approval lacks %q:\n%s", want, a)
+		}
+	}
+	m, sig, _ := strings.Cut(a, "\n\n")
+	dir := t.TempDir()
+	r.writeTemp(t, filepath.Join(dir, "m"), m+"\n")
+	r.writeTemp(t, filepath.Join(dir, "m.sig"), sig)
+	if err := sshVerify(t, r.opKey.PublicKey, "alice", "mintmark-accept/v1", filepath.Join(dir, "m"), filepath.Join(dir, "m.sig")); err != nil {
+		t.Errorf("ssh-keygen -Y verify: %v", err)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
+	}
+}
+
+// TestAccept_ReasonPrompt: without --reason the reason is asked on the terminal, then the plan
+// is confirmed; with no terminal and no --reason it cannot run.
+func TestAccept_ReasonPrompt(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	r.mintData(t, "forbidden", "2026-12-08T01:02:03Z")
+
+	var out, errOut bytes.Buffer
+	io := &operator.IO{Stdin: strings.NewReader("key rotated after an audit\ny\n"), Stdout: &out, Stderr: &errOut,
+		IsTerminal: func() bool { return true }, Getenv: func(string) string { return "" }}
+	code := operator.Accept(io, operator.AcceptOptions{Repo: r.Dir, Key: r.opKey.Private, File: r.Path(acceptSecret)})
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "Reason (") || !strings.Contains(out.String(), "Proceed? [y/N]") {
+		t.Errorf("prompts not shown:\n%s", out.String())
+	}
+	if !strings.Contains(string(r.ReadFile(acceptSecret+".accept")), "reason: key rotated after an audit\n") {
+		t.Errorf("reason not kept:\n%s", r.ReadFile(acceptSecret+".accept"))
+	}
+
+	res := r.accept(t, acceptSecret) // tests have no terminal
+	if res.code != 2 || !strings.Contains(res.stderr, "--reason") {
+		t.Errorf("no terminal, no --reason: exit %d:\n%s", res.code, res.stderr)
+	}
+	res = r.accept(t, "--reason", " padded", "--yes", acceptSecret)
+	if res.code != 2 || !strings.Contains(res.stderr, "reason") {
+		t.Errorf("bad reason: exit %d:\n%s", res.code, res.stderr)
+	}
+}
+
+// TestAccept_RefusesWhenNotNeeded: unchanged, new, or an ordinary rotation of an allowed secret
+// needs no approval; nothing is written.
+func TestAccept_RefusesWhenNotNeeded(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "allowed", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	for name, setup := range map[string]func(){
+		"unchanged":        func() {},
+		"allowed rotation": func() { r.mintData(t, "allowed", "2026-12-08T01:02:03Z") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			setup()
+			res := r.accept(t, "--reason", "test", "--yes", acceptSecret)
+			if res.code != 1 || !strings.Contains(res.stderr, "Nothing was written") {
+				t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+			}
+			if r.exists(acceptSecret + ".accept") {
+				t.Error("an approval was written")
+			}
+		})
+	}
+	other := "hosts/app-host-01/secrets/myapp/MYAPP_NEW.env.sops"
+	testkit.Encrypt(t, r.Repo, other, "MYAPP_NEW", testkit.Canary("new"))
+	testkit.Mint(t, r.Repo, other, r.mintKey, testkit.Fields{})
+	if res := r.accept(t, "--reason", "test", "--yes", other); res.code != 1 || !strings.Contains(res.stderr, "not at main") {
+		t.Errorf("new secret: exit %d:\n%s", res.code, res.stderr)
+	}
+}
+
+// TestAccept_US4_6_Rollback: scenario 6: rolling back to an older receipt is approved from the
+// current content to the older one, and verify accepts the approval as well-formed.
+func TestAccept_US4_6_Rollback(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "allowed", "2026-12-03T04:05:06Z")
+	old, oldReceipt := r.ReadFile(acceptSecret), r.ReadFile(acceptSecret+".mint")
+	r.Commit("old")
+	cur := r.mintData(t, "allowed", "2026-12-08T01:02:03Z")
+	r.Commit("base")
+	r.Branch("rollback")
+	r.WriteFile(acceptSecret, old)
+	r.WriteFile(acceptSecret+".mint", oldReceipt)
+
+	res := r.accept(t, "--reason", "roll back a bad value", "--yes", acceptSecret)
+	if res.code != 0 || !strings.Contains(res.stdout, "rollback") {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	a := string(r.ReadFile(acceptSecret + ".accept"))
+	if !strings.Contains(a, "from_sha256: "+cur+"\nto_sha256: "+testkit.ContentHash(old)+"\n") {
+		t.Errorf("rollback approval is not from the current content to the older:\n%s", a)
+	}
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Errorf("verify: exit %d:\n%s", v.Code, v.Stdout)
+	}
+}
+
+// TestAccept_US4_7_SealedFile: scenario 7: an approval for a sealed file names its path.
+func TestAccept_US4_7_SealedFile(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice", SealedAt: "2026-12-01T00:00:00Z"})
+	old, oldSeal := r.ReadFile(p), r.ReadFile(p+".seal")
+	r.Commit("old")
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice", SealedAt: "2026-12-05T00:00:00Z"})
+	r.Commit("base")
+	r.Branch("rollback")
+	r.WriteFile(p, old)
+	r.WriteFile(p+".seal", oldSeal)
+
+	res := r.accept(t, "--reason", "restore the old relay password", "--yes", p)
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	a := string(r.ReadFile(p + ".accept"))
+	if !strings.HasPrefix(a, "mintmark-accept/v1\npath: "+p+"\nfrom_sha256: ") || strings.Contains(a, "minted_for") {
+		t.Errorf("sealed-file approval:\n%s", a)
+	}
+}
+
+func (r *sealRepo) writeTemp(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *sealRepo) exists(rel string) bool {
+	_, err := os.Stat(r.Path(rel))
+	return err == nil
+}

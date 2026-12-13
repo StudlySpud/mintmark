@@ -1,7 +1,6 @@
 package operator
 
 import (
-	"bufio"
 	"fmt"
 	"strings"
 )
@@ -80,7 +79,7 @@ func Confirm(io *IO, p *Plan, o ConfirmOptions) (proceed bool, code int) {
 		return false, ExitCannotRun
 	}
 	fmt.Fprint(io.Stdout, "Proceed? [y/N] ")
-	answer, _ := bufio.NewReader(io.Stdin).ReadString('\n')
+	answer := readLine(io.Stdin)
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":
 		return true, ExitOK

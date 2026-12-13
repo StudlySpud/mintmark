@@ -29,6 +29,7 @@ const (
 	CheckPairing            = "pairing"
 	CheckReceipt            = "receipt"
 	CheckSeal               = "seal"
+	CheckApproval           = "approval"
 	CheckSignature          = "signature"
 	CheckParse              = "parse"
 	CheckContentHash        = "content-hash"
@@ -95,6 +96,7 @@ type Counts struct {
 	SecretFiles int `json:"secret_files"`
 	Receipts    int `json:"receipts"`
 	Seals       int `json:"seals"`
+	Approvals   int `json:"approvals"`
 }
 
 // Base is the commit a CI-mode run compared with.

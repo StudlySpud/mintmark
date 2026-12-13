@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/recipient"
@@ -46,10 +47,11 @@ type checker struct {
 	baseCommit   *gitread.Commit // the base commit, with --base
 	baseRef      string          // --base as given
 
-	receipts    map[string]*receipt.Receipt // by receipt path
-	files       map[string]*sopsfile.File   // minted dotenv secret files, by path
-	seals       map[string]*seal.Seal       // by seal path
-	sealed      map[string]*sealedFile      // sealed files, by path
+	receipts    map[string]*receipt.Receipt   // by receipt path
+	files       map[string]*sopsfile.File     // minted dotenv secret files, by path
+	seals       map[string]*seal.Seal         // by seal path
+	approvals   map[string]*approval.Approval // by approval path
+	sealed      map[string]*sealedFile        // sealed files, by path
 	counts      Counts
 	changes     []Change // with --base, once rotation has compared
 	rotationRan bool     // the rotation check ran: --base was given and every earlier check passed
@@ -139,6 +141,8 @@ func (c *checker) run() *Failure {
 			c.counts.Receipts++
 		case strings.HasSuffix(p, sealSuffix):
 			c.counts.Seals++
+		case strings.HasSuffix(p, acceptSuffix):
+			c.counts.Approvals++
 		case e.format != sopsfile.NotSOPS:
 			c.counts.SecretFiles++
 		}
@@ -151,6 +155,7 @@ func (c *checker) run() *Failure {
 		c.checkPairing,
 		c.checkReceipts,
 		c.checkSeals,
+		c.checkApprovals,
 		c.checkSignatures,
 		c.checkParse,
 		c.checkContentHash,
@@ -215,7 +220,10 @@ func (c *checker) checkPairing() *Failure {
 				return fail(CheckPairing, p, "is a symbolic link. Secret files, receipts and trust files must be regular files,\nso that the verifier checks the bytes Git stores.")
 			}
 		case strings.HasSuffix(base, acceptSuffix):
-			return fail(CheckPairing, p, "approvals are not accepted yet")
+			secret := strings.TrimSuffix(p, acceptSuffix)
+			if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
+				return fail(CheckPairing, p, "is an approval with no SOPS-encrypted file beside it (%s). Remove the approval, or\nrestore the file it approves.", secret)
+			}
 		case strings.HasSuffix(base, sealSuffix):
 			secret := strings.TrimSuffix(p, sealSuffix)
 			if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
@@ -320,6 +328,51 @@ func (c *checker) checkSignatures() *Failure {
 			KeyTypes: sshsig.OperatorKeyTypes, At: s.SealedAt}, c.opSigners); err != nil {
 			return fail(CheckSignature, p, "%v.\nOnly seals signed by an operator key in the operator signers, under that operator's own\nname, are accepted: never the minter's key. Seal the file again with a trusted operator key.", err)
 		}
+	}
+	for _, p := range sortedKeys(c.approvals) {
+		a := c.approvals[p]
+		if c.opSigners == nil {
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for an approval. Add the operator's key (FR-013).")
+		}
+		sig, err := sshsig.ParseSignature(a.Signature)
+		if err != nil {
+			return fail(CheckSignature, p, "%v", err)
+		}
+		if _, err := sshsig.VerifyWith(a.Manifest, sig, sshsig.Options{Namespace: approval.Namespace, Principal: a.AcceptedBy,
+			KeyTypes: sshsig.OperatorKeyTypes, At: a.AcceptedAt}, c.opSigners); err != nil {
+			return fail(CheckSignature, p, "%v.\nOnly approvals signed by an operator key in the operator signers (the base's, with --base),\nunder that operator's own name, are accepted. Approve the change again with mintmark accept.", err)
+		}
+	}
+	return nil
+}
+
+// approval: every approval parses strictly, and its identity form fits its file: path, equal to
+// the file's own, beside a sealed file; minted_for and name beside a minted one (F83, FR-021).
+// Not narrowed by path arguments, since rotation is not.
+func (c *checker) checkApprovals() *Failure {
+	c.approvals = map[string]*approval.Approval{}
+	for _, p := range c.tree.paths {
+		e := c.tree.get(p)
+		if e == nil || !strings.HasSuffix(p, acceptSuffix) {
+			continue
+		}
+		secret := strings.TrimSuffix(p, acceptSuffix)
+		if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
+			return fail(CheckPairing, p, "is an approval with no SOPS-encrypted file beside it (%s). Remove the approval, or\nrestore the file it approves.", secret)
+		}
+		a, err := approval.Parse(e.data)
+		if err != nil {
+			return fail(CheckApproval, p, "is not a valid %s approval: %v. Approve the change again with mintmark accept.", approval.Version, err)
+		}
+		switch sealed := c.tree.get(secret+sealSuffix) != nil; {
+		case sealed && !a.Sealed():
+			return fail(CheckApproval, p, "names a minted secret (minted_for, name), but %s is sealed: an approval for a\nsealed file names it by path: %s. Approve the change again with mintmark accept.", secret, secret)
+		case !sealed && a.Sealed():
+			return fail(CheckApproval, p, "names a sealed file by path, but %s has a receipt: an approval for a minted secret\nnames its minted_for and name. Approve the change again with mintmark accept.", secret)
+		case a.Sealed() && a.Path != secret:
+			return fail(CheckApproval, p, "names path %s, but it is beside %s. An approval sits beside the file it\napproves. Approve the change again with mintmark accept.", a.Path, secret)
+		}
+		c.approvals[p] = a
 	}
 	return nil
 }

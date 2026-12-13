@@ -348,11 +348,11 @@ func repoRel(abs, f string) (string, error) {
 		fa, err = filepath.EvalSymlinks(fa)
 	}
 	if err != nil {
-		return "", CannotRun("%s does not exist. Nothing was sealed.", f)
+		return "", CannotRun("%s does not exist. Nothing was changed.", f)
 	}
 	rel, err := filepath.Rel(abs, fa)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", CannotRun("%s is outside the repository. Nothing was sealed.", f)
+		return "", CannotRun("%s is outside the repository. Nothing was changed.", f)
 	}
 	return filepath.ToSlash(rel), nil
 }

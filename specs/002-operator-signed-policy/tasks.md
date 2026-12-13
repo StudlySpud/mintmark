@@ -187,15 +187,15 @@ approval in US4's scenarios.
 
 ### Tests for User Story 4
 
-- [ ] T046 [P] [US4] Write `internal/verify/us4approval_test.go`: scenarios 2 to 5 and 7: a matching approval passes and is listed first with its reason; missing, or each mismatched field, fails naming it; untrusted or change-added key fails; an `accepted_by` that is not the signing entry's name fails naming both (F85); a stale approval lets nothing through; a sealed-file approval parses and is inert; every failure names the file, the check and what to do (SC-007); JSON fields (data-model.md `Change.Approval`, `Change.Sealed`, `Change.Kind`)
-- [ ] T047 [P] [US4] Write `cmd/mintmark/accept_test.go`: scenario 1 and 6: the shown identity, hashes and times; reason prompt and `--reason`; refusal when no approval is needed; rollback approval with `from` current and `to` older; the written approval verifies with `ssh-keygen -Y verify`
+- [X] T046 [P] [US4] Write `internal/verify/us4approval_test.go`: scenarios 2 to 5 and 7: a matching approval passes and is listed first with its reason; missing, or each mismatched field, fails naming it; untrusted or change-added key fails; an `accepted_by` that is not the signing entry's name fails naming both (F85); a stale approval lets nothing through; a sealed-file approval parses and is inert; every failure names the file, the check and what to do (SC-007); JSON fields (data-model.md `Change.Approval`, `Change.Sealed`, `Change.Kind`)
+- [X] T047 [P] [US4] Write `cmd/mintmark/accept_test.go`: scenario 1 and 6: the shown identity, hashes and times; reason prompt and `--reason`; refusal when no approval is needed; rollback approval with `from` current and `to` older; the written approval verifies with `ssh-keygen -Y verify`
 
 ### Implementation for User Story 4
 
-- [ ] T048 [US4] Extend `internal/verify/checks.go`: approval parsing and signatures at `accepted_at`, the entry's principals including `accepted_by` (data-model.md `Approval.AcceptedAt`, `Approval.AcceptedBy`, `Operator key.ValidAfter`, `Operator key.ValidBefore`), pairing (FR-019, FR-021)
-- [ ] T049 [US4] Extend `checkRotation` in `internal/verify/compare.go`: a forbidden change passes with a matching approval (research R12); sealed-file changes in the summary by path with kind `changed`; ordering (data-model.md `Change.Kind`, `Change.Sealed`, `Change.Approval`)
-- [ ] T050 [US4] Update `internal/verify/output.go` and `json.go` for approvals and sealed-file changes (contract verify-cli.md, Summary and JSON)
-- [ ] T051 [US4] Implement `internal/operator/accept.go` and `cmd/mintmark/accept.go` (FR-024)
+- [X] T048 [US4] Extend `internal/verify/checks.go`: approval parsing and signatures at `accepted_at`, the entry's principals including `accepted_by` (data-model.md `Approval.AcceptedAt`, `Approval.AcceptedBy`, `Operator key.ValidAfter`, `Operator key.ValidBefore`), pairing (FR-019, FR-021)
+- [X] T049 [US4] Extend `checkRotation` in `internal/verify/compare.go`: a forbidden change passes with a matching approval (research R12); sealed-file changes in the summary by path with kind `changed`; ordering (data-model.md `Change.Kind`, `Change.Sealed`, `Change.Approval`)
+- [X] T050 [US4] Update `internal/verify/output.go` and `json.go` for approvals and sealed-file changes (contract verify-cli.md, Summary and JSON)
+- [X] T051 [US4] Implement `internal/operator/accept.go` and `cmd/mintmark/accept.go` (FR-024)
 
 **Checkpoint**: a deliberate forbidden rotation is one pull request that CI passes.
 
