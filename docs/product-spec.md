@@ -1355,7 +1355,8 @@ All of them share these rules:
      only (F66), operator recipients present (F68), no two hosts identical (F74).
   2. Shows, per host, the recipients added and removed and how many minted and sealed files are
      affected, and asks for confirmation.
-  3. Signs `.sops.yaml` (F42).
+  3. Signs `.sops.yaml` (F42), and the policy too when it changed since it was last signed (an
+     inline host's new key, F67), both shown in the plan of step 2.
   4. Runs `sops updatekeys` on every secret file whose recipients differ from what `.sops.yaml`
      now assigns to it, and seals again each sealed file that is not dotenv, whose whole-file
      seal the re-key changes (F72): one touch per such file.
@@ -2477,7 +2478,8 @@ own changes are in `CHANGELOG.md`.
   (`--policy` or `MINTMARK_POLICY` for one kept elsewhere), so the operator commands find it and
   CI checks it: check 8 covers its signature and F62's checks, and F59's re-key exception now
   accepts any change to `.sops.yaml` or the policy that an operator key from the base signed
-  (F38, F14, F59, section 8). Decided while specifying milestone 3.
+  (F38, F14, F59, section 8). `mintmark rekey` signs the policy as well when it changed (F78).
+  Decided while specifying milestone 3.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

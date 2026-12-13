@@ -40,6 +40,9 @@ otherwise.
   provides for a host with no pinned operator key. The first-setup runbook gives the bootstrap
   order, since nothing older can vouch for the first operator key: the trust files alone in one
   deliberately merged change, then the seals, then `verify --base` as a required check.
+- Q: When a re-key also changes the policy (an inline host's new key), does `rekey` sign the
+  policy too? → A: Yes: it signs `.sops.yaml`, and the policy when its content no longer matches
+  its signature, both shown in the plan before confirmation (product spec F78 updated).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -257,12 +260,16 @@ with and without `--base`; interrupt each after its first file and run it again.
 
 1. **Given** `.sops.yaml` edited to replace `app-host-02`'s key, **When** `mintmark rekey` runs,
    **Then** it runs `policy check`, shows per host the recipients added and removed and the
-   number of minted and sealed files affected, asks for confirmation, signs `.sops.yaml`, runs
+   number of minted and sealed files affected, asks for confirmation, signs `.sops.yaml` (and the
+   policy, when an inline host's keys changed it since it was last signed), runs
    `sops updatekeys` on exactly the files whose recipients differ, re-seals each affected sealed
    file that is not dotenv, runs `verify`, and ends with the reminder that the minter still
    encrypts to the old recipients until it loads the new `.sops.yaml` (F78, F82).
 2. **Given** `rekey` has just run, **When** it runs again, **Then** it changes nothing and says
    so (F78, N12).
+2a. **Given** `lab-host`'s new key written into both the policy's inline recipients and
+   `.sops.yaml`, **When** `rekey` runs, **Then** its plan names both files, it signs both, and
+   `verify` (check 8) passes the policy and `.sops.yaml` afterwards (F78, F67).
 3. **Given** an edited `.sops.yaml` that fails `policy check` (two hosts identical, a classic
    key, no operator recipient), **When** `rekey` runs, **Then** it signs and re-keys nothing
    (F78 step 1).
@@ -536,6 +543,9 @@ follow each runbook in order against what it produced.
   finds the operator's age key itself.
 - **FR-026**: `rekey` and `move` MUST re-seal each sealed non-dotenv file they re-key, in the same
   run (F72, F78). `move` MUST move a file's receipt, seal or approval with it unchanged.
+- **FR-026a**: `rekey` MUST sign `.sops.yaml` and, when the policy's content no longer matches its
+  signature, the policy as well, showing both in its plan before asking for confirmation; with
+  `--dry-run` it signs nothing (F78 step 3).
 - **FR-027**: `rekey` MUST end with the F82 reminder. Its `--server` check arrives with the
   minter (milestones 4 and 5); in this milestone the reminder says to check by hand.
 - **FR-028**: Plaintext MUST exist only where `sops edit` puts it; no Mintmark command writes,
