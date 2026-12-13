@@ -60,6 +60,9 @@ The minter encrypts in-process with SOPS's packages, at a pinned version.
 - **`.sops.yaml` rules** can be matched with SOPS's own `config.LoadCreationRuleForFile`, exactly
   as `sops` matches them (F28). It returns the rule's key groups and its partial-encryption
   settings; the minter uses the key groups and ignores the rest (F5).
+  *Revisited for milestone 4 (issue #10), and kept:* `stores/dotenv`, which the minter needs
+  to encrypt, imports `config` itself, so a matcher of our own would save neither size nor
+  dependencies, and would be a second reading of `.sops.yaml` that could differ from `sops`.
 - **Plaintext in memory can only partly be wiped.** SOPS copies each value into a Go string,
   and Go strings cannot be overwritten. The minter can wipe only its own buffers and the data
   key (F8). So the minter disables its own crash dumps (N8), and the README advises against

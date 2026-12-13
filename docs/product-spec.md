@@ -574,9 +574,10 @@ Git host's settings, so those are where the roots of trust sit.
   signers file itself always fails. The operator's signature is the same proof the minter
   already requires before it trusts `.sops.yaml` or the policy (F41, F42), so CI asks for
   nothing less than the minter does. A passing run lists every trust file accepted this way,
-  prominently, so a reviewer cannot mistake it for a run where no trust file changed: the
-  signature is not bound to a version, so an older signed `.sops.yaml` or policy restored from
-  history is accepted too (issue #20).
+  prominently, so a reviewer cannot mistake it for a run where no trust file changed. A signed
+  file restored from history is not accepted: the changed policy must carry a greater `serial`
+  than the base's, and a changed `.sops.yaml` must match the policy's `sops_config_sha256`
+  (F86, issue #20).
 - **F60 (must). Line endings.** The content hash covers the file's exact bytes, line endings
   included, but Git on Windows can convert line endings when it checks files out
   (`core.autocrlf`), which would change the hash of a perfectly good file. So:
@@ -837,6 +838,32 @@ or a recipient unless the operator signed it.
   signature too (`.sops.yaml.sig`, namespace `mintmark-sops/v1`). Otherwise an unsigned file would
   decide who can decrypt, and the policy signature would guard only half of the trust decision.
   An invalid signature is treated as in F41.
+- **F86 (must). Signed trust files are ordered.** An SSH signature covers only a file's bytes,
+  so without more, every policy and `.sops.yaml` an operator ever signed, with a key still
+  trusted, would stay valid for good, and Git history keeps them all. One restored from history
+  could bring back a recipient removed because it leaked (issue #20). So the policy carries two
+  more keys, both covered by its signature:
+  - **`serial`**: a positive integer, greater in each newly signed policy than in the one before;
+  - **`sops_config_sha256`**: the SHA-256 of the exact `.sops.yaml` the policy was signed with.
+
+  Every reader of the policy (the minter, `mintmark policy check`, `verify`'s check 8) refuses
+  it when `.sops.yaml` does not match `sops_config_sha256`, naming both files and saying to sign
+  them together. `.sops.yaml` is therefore tied to one policy, and the policy's `serial` orders
+  them both:
+  - **CI**: under F59's signed exception, a changed policy must have a `serial` greater than the
+    base's. A changed `.sops.yaml` needs a changed policy, since its hash is in it. Restoring an
+    older pair fails on the `serial`; restoring an older `.sops.yaml` alone fails on the hash. Where
+    the policy is kept outside the repository (F38), CI has no policy to order by, and only the
+    minter enforces this.
+  - **The minter** records, in its data directory, the greatest `serial` it has loaded, with the
+    policy's hash. It refuses, as in F41, a policy with a lower `serial`, or the same `serial`
+    with different bytes. A minter started with an empty data directory accepts any validly
+    signed policy and logs its `serial`; the operator checks it against the repository (F82).
+
+  `mintmark sign` (F75) and `mintmark rekey` (F78) set both keys whenever they sign the policy,
+  so the operator never edits them by hand, and `rekey` signs the policy every time it signs
+  `.sops.yaml`. The signatures themselves are unchanged (`mintmark-policy/v1`,
+  `mintmark-sops/v1`), and the policy still carries no signed time (F70).
 - **F43 (should).** `mintmark verify --operator-signers <file>` checks the `.sops.yaml` and policy
   signatures in CI as well, against an operator `allowed_signers` file in the repository. That file is then
   as review-critical as `.sops.yaml` itself (section 8, item 5).
@@ -915,7 +942,8 @@ or a recipient unless the operator signed it.
 
 - **F75 (should). `mintmark sign`.** One command signs the policy, `.sops.yaml` and seals,
   using `ssh-keygen -Y sign` underneath with the right namespace for each, so the operator never
-  types a namespace and cannot sign a file under the wrong one. It runs `mintmark policy check`
+  types a namespace and cannot sign a file under the wrong one. Before signing the policy it
+  sets its `serial` and `sops_config_sha256` (F86). It runs `mintmark policy check`
   first and signs nothing if that fails. With a security-key operator key, each signature needs
   a touch.
 
@@ -1386,8 +1414,9 @@ All of them share these rules:
      only (F66), operator recipients present (F68), no two hosts identical (F74).
   2. Shows, per host, the recipients added and removed and how many minted and sealed files are
      affected, and asks for confirmation.
-  3. Signs `.sops.yaml` (F42), and the policy too when it changed since it was last signed (an
-     inline host's new key, F67), both shown in the plan of step 2.
+  3. Signs `.sops.yaml` (F42), and the policy with it, with the next `serial` and the new
+     `.sops.yaml`'s hash (F86), and any change to the policy itself (an inline host's new key,
+     F67), all shown in the plan of step 2.
   4. Runs `sops updatekeys` on every secret file whose recipients differ from what `.sops.yaml`
      now assigns to it, and seals again each sealed file that is not dotenv, whose whole-file
      seal the re-key changes (F72): one touch per such file.
@@ -2056,6 +2085,7 @@ flowchart LR
 | A newly minted secret never deploys, because the deploy tool does not track its file | The secrets index changes with every mint and is the file the deploy tool tracks; the verifier keeps it exact (F81) |
 | Requester edits `.sops.yaml` (who can decrypt) in its own branch | CI fails on the changed trust file (F59); code-owner review (section 8, item 5); and the minter refuses it without a valid operator signature (F42) |
 | Requester edits the minter's policy, where it is deployed from the same repository (adding a host, or an inline recipient) | The minter refuses any policy not signed by a trusted operator key, and keeps its last valid one (F41). The operator key can only be changed from inside the container (F40) |
+| An older signed `.sops.yaml` or policy restored from Git history, bringing back a removed recipient | The policy's signed `serial` must increase, in CI and at the minter, and `.sops.yaml` must match the hash the policy names (F86); a passing CI run lists every trust file it accepted (F59); code-owner review (section 8, item 5) |
 | Requester adds a container that reads an existing secret via compose interpolation | **Outside the minter.** Review of compose changes before merge (section 3.2) |
 | Stolen API token | Token can only mint files the thief cannot decrypt; scoped to hosts; expires; revocable individually, or all at once as an emergency stop (F24); rate-limited; every use audited |
 | Compromise of the operator's key | The attacker can sign a policy, a `.sops.yaml` or a seal, but still needs a change deployed to the minter or merged, every change still passes through CI and review, and re-keying or moving a file needs an age private key, which the operator key is not. A forged seal on a hand-written file is the most direct use of a stolen key, which is why it should be a security key. Re-sign with a trusted key, then revoke the stolen one in all three places (F70). A security-key operator key cannot be copied, only stolen with the device and its PIN (F39) |
@@ -2211,6 +2241,11 @@ None at present.
     prevent the attempt, but it exits if the file exists (section 6.3) and so never runs with an
     audit backend it does not control. The image contains no such file.
   - `.sops.yaml` rules are matched with SOPS's own `config.LoadCreationRuleForFile` (F28).
+    **Kept, as decided for milestone 4 (issue #10):** the minter's encryption path needs SOPS's
+    `stores/dotenv`, which itself imports `config`, so a `creation_rules` matcher of our own
+    would remove no dependency and no size (the `mintmark` binary was about 65 MB at milestone
+    3), and would add a second reading of `.sops.yaml` that could differ from `sops`. Renovate
+    and the weekly CI run keep the indirect modules current and catch new advisories.
   - **Plaintext in memory (F8)** can be overwritten only in the minter's own buffers and the
     data key: SOPS holds values as Go strings, which cannot be. Hence no crash dumps (N8) and
     the swap advice in the README (N25).
@@ -2256,7 +2291,8 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
   release milestone and followed for every SOPS version change after it.
 - **The operator guide** (`docs/operator-guide.md`): the runbooks of F80, one per operator
   task, each written and checked against the local test kit in the milestone that builds its
-  commands, and collected for the release.
+  commands, and collected for the release. A runbook that needs a minted secret is checked in
+  milestone 4, the first with a minter in the kit (section 14).
 - **The reference** (`docs/reference/`): every file format, command and API exactly as built,
   from each milestone's contracts (section 14). With the README and the operator guide it
   replaces this spec as the description of Mintmark at v1.
@@ -2319,8 +2355,15 @@ with minting rather than after it.
 4. **`mintmark serve`: minting with tokens.** Configuration and startup checks (6.1 to 6.3), the
    signing key (4.6), host recipients from the signed policy (4.5), API tokens and their admin
    commands (4.4), and `POST /v1/mint` (4.1, section 5), with the process-level protections in
-   N8. The SOPS compatibility tests (N12) arrive with this first encryption code. Outcome: an
-   authorised `curl` against the local test kit mints a file that `mintmark verify` accepts. The
+   N8. The SOPS compatibility tests (N12) arrive with this first encryption code. The minter
+   loads the policy and `.sops.yaml` only in order (F86), and milestone 3's `policy check`,
+   `verify`, `sign` and `rekey` gain the same rule. Outcome: an
+   authorised `curl` against the local test kit mints a file that `mintmark verify` accepts.
+   With a minter in the kit, the two runbooks milestone 3 could not walk by hand, because each
+   needs a minted secret, are walked against it as written and corrected where they are wrong:
+   moving a service with a `rotation: forbidden` secret (F79), and deliberately rotating a
+   `rotation: forbidden` secret as far as CI (F83). The walk-through is part of the milestone's
+   quickstart (issue #19). The
    largest milestone; if its task list runs long, tokens can become their own feature spec, as
    long as they still land before minting is usable.
 5. **Hardening and operations.** Rate limits, timeouts and concurrency caps (N5, N6), response
@@ -2457,6 +2500,7 @@ them. Feature specs cite these numbers.
 | F83 | must | Operator-signed approvals | 4.14 |
 | F84 | must | The receipt names its minter | 4.2 |
 | F85 | must | Operator signatures name their operator | 4.13 |
+| F86 | must | Signed trust files are ordered | 4.8 |
 
 ### Non-functional requirements
 
@@ -2519,7 +2563,12 @@ own changes are in `CHANGELOG.md`.
   `verify --base` lists the trust files accepted under F59's signed exception, since a signed
   file can be restored from history (F59). Found by milestone 3's security review. Approvals
   are re-signed with a new operator key as seals are, so revoking a key that signed one does not
-  leave `verify` failing (F70, F83, issue #21). Found by milestone 3's code review.
+  leave `verify` failing (F70, F83, issue #21). Found by milestone 3's code review. The policy
+  carries a signed `serial` and the hash of its `.sops.yaml`, so neither can be restored from
+  history, in CI or at the minter (F86, F59, F75, F78, issue #20). `.sops.yaml` rules stay
+  matched with SOPS's own `config` package (section 12, issue #10). Milestone 4 walks the
+  runbooks that need a minted secret (sections 13 and 14, issue #19). Decided while starting
+  milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
