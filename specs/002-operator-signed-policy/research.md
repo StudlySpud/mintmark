@@ -146,6 +146,9 @@ here add to it and say where they change it.
   prints `File has not changed, exiting.` and **exits 200**, leaving the file byte-identical. When
   the edited text does not parse, it prints the offending line **in plaintext** in its error and
   waits for Enter to reopen the editor; with no terminal on standard input it repeats forever.
+  It does not create a missing parent directory (measured while building: "Could not open
+  in-place file for writing"), so `mintmark edit` creates it first. An encrypted comment is
+  written as `#ENC[AES256_GCM,…,type:comment]`.
 - **Decision for `edit`**: run `sops edit --input-type <t> --output-type <t>` with standard
   input, output and error connected straight to the operator's terminal, as if they had typed the
   command; Mintmark captures none of it, so nothing `sops` shows can reach a Mintmark log or

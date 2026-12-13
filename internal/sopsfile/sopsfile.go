@@ -119,7 +119,8 @@ func Detect(data []byte) Format {
 var (
 	recipientKey = regexp.MustCompile(`^sops_age__list_(0|[1-9][0-9]*)__map_(recipient|enc)$`)
 	contentKey   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	encValue     = regexp.MustCompile(`^ENC\[AES256_GCM,data:([A-Za-z0-9+/]*={0,2}),iv:([A-Za-z0-9+/]+={0,2}),tag:([A-Za-z0-9+/]+={0,2}),type:str\]$`)
+	encValue     = regexp.MustCompile(`^ENC\[AES256_GCM,data:([A-Za-z0-9+/]*={0,2}),iv:([A-Za-z0-9+/]+={0,2}),tag:([A-Za-z0-9+/]+={0,2}),type:(str|comment)\]$`)
+	sealedKey    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	versionValue = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 	timeValue    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)
 	ageArmorBody = regexp.MustCompile(`^(?:[A-Za-z0-9+/=]|\\n)+$`)
@@ -161,11 +162,25 @@ type line struct {
 	value      string
 	recipient  bool
 	contentKey bool
+	comment    bool // an encrypted comment, in a sealed file only
 }
 
-// Parse strictly parses a dotenv secret file. The checks run in the contract's order (bounds,
-// line endings, line syntax, keys, values, recipients) and the first failure is returned.
+// Parse strictly parses a minted dotenv secret file. The checks run in the contract's order
+// (bounds, line endings, line syntax, keys, values, recipients) and the first failure is
+// returned.
 func Parse(path string, data []byte) (*File, error) {
+	return parse(path, data, false)
+}
+
+// ParseSealed strictly parses a hand-written (sealed) dotenv file (research R7): as Parse, except
+// that a line that is exactly "#" and an encrypted comment, as sops edit writes one, is accepted
+// and is part of the content hash, and variable names follow the environment-variable rule
+// ^[A-Za-z_][A-Za-z0-9_]{0,127}$. A plaintext comment still fails.
+func ParseSealed(path string, data []byte) (*File, error) {
+	return parse(path, data, true)
+}
+
+func parse(path string, data []byte, sealed bool) (*File, error) {
 	fail := func(check string, n int, format string, a ...any) error {
 		return &Error{Check: check, Path: path, Line: n, Msg: fmt.Sprintf(format, a...)}
 	}
@@ -201,6 +216,11 @@ func Parse(path string, data []byte) (*File, error) {
 		switch {
 		case t == "":
 			return nil, fail(CheckParse, n, "empty line")
+		case strings.HasPrefix(t, "#") && sealed && validEncType(t[1:], "comment"):
+			lines[i] = line{n: n, text: t, comment: true}
+			continue
+		case strings.HasPrefix(t, "#") && sealed:
+			return nil, fail(CheckParse, n, "comment line that is not encrypted: write comments with sops edit, which encrypts them")
 		case strings.HasPrefix(t, "#"):
 			return nil, fail(CheckParse, n, "comment line")
 		}
@@ -215,12 +235,15 @@ func Parse(path string, data []byte) (*File, error) {
 	seen := map[string]int{}
 	for i := range lines {
 		l := &lines[i]
+		if l.comment {
+			continue
+		}
 		if prev, dup := seen[l.key]; dup {
 			return nil, fail(CheckParse, l.n, "key %s repeats line %d", l.key, prev)
 		}
 		seen[l.key] = l.n
 		if !strings.HasPrefix(l.key, "sops_") {
-			if !contentKey.MatchString(l.key) {
+			if !contentKey.MatchString(l.key) || (sealed && !sealedKey.MatchString(l.key)) {
 				return nil, fail(CheckParse, l.n, "key is not a valid variable name")
 			}
 			l.contentKey = true
@@ -246,12 +269,12 @@ func Parse(path string, data []byte) (*File, error) {
 	for _, l := range lines {
 		switch {
 		case l.contentKey:
-			if !validEnc(l.value) {
+			if !validEncType(l.value, "str") {
 				return nil, fail(CheckParse, l.n, "value of %s is not a SOPS-encrypted string", l.key)
 			}
 			variables = append(variables, l.key)
 		case l.key == "sops_mac":
-			if !validEnc(l.value) {
+			if !validEncType(l.value, "str") {
 				return nil, fail(CheckParse, l.n, "sops_mac is not a SOPS-encrypted string")
 			}
 		case l.key == "sops_version":
@@ -356,11 +379,11 @@ func ContentHash(path string, data []byte) (string, error) {
 	return f.ContentHash, nil
 }
 
-// validEnc reports whether v is ENC[AES256_GCM,...,type:str] with well-formed base64 parts: a
-// 32-byte IV and a 16-byte tag, as SOPS writes them.
-func validEnc(v string) bool {
+// validEncType reports whether v is ENC[AES256_GCM,...,type:<typ>] with well-formed base64
+// parts: a 32-byte IV and a 16-byte tag, as SOPS writes them.
+func validEncType(v, typ string) bool {
 	m := encValue.FindStringSubmatch(v)
-	if m == nil {
+	if m == nil || m[4] != typ {
 		return false
 	}
 	if _, err := base64.StdEncoding.Strict().DecodeString(m[1]); err != nil {

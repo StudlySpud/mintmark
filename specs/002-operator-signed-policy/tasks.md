@@ -81,15 +81,15 @@ story uses. Seal and approval grammars are fixed here, before anything writes th
 
 ### `internal/sopsfile` (research R7, R8)
 
-- [ ] T018 [P] Write tests in `internal/sopsfile/sealed_test.go`: a dotenv file written by the pinned `sops edit` with a comment parses in sealed mode and fails in minted mode; a plaintext `#` line fails in both; YAML, JSON, INI and binary SOPS files made by the pinned `sops` yield exactly their age recipients without any key; a non-age key type, key groups or partial-encryption settings in their metadata fail; a format/extension mismatch fails; whole-file hash for non-dotenv
-- [ ] T019 Implement in `internal/sopsfile/sopsfile.go` and a new `internal/sopsfile/stores.go`: a sealed-dotenv parse mode accepting `#ENC[...]` lines and the hand-written name pattern; `Metadata(path, data)` for non-dotenv formats through SOPS's `stores/{yaml,json,ini}` (no decryption)
+- [X] T018 [P] Write tests in `internal/sopsfile/sealed_test.go`: a dotenv file written by the pinned `sops edit` with a comment parses in sealed mode and fails in minted mode; a plaintext `#` line fails in both; YAML, JSON, INI and binary SOPS files made by the pinned `sops` yield exactly their age recipients without any key; a non-age key type, key groups or partial-encryption settings in their metadata fail; a format/extension mismatch fails; whole-file hash for non-dotenv
+- [X] T019 Implement in `internal/sopsfile/sopsfile.go` and a new `internal/sopsfile/stores.go`: a sealed-dotenv parse mode accepting `#ENC[...]` lines and the hand-written name pattern; `Metadata(path, data)` for non-dotenv formats through SOPS's `stores/{yaml,json,ini}` (no decryption)
 
 ### Tool runners (research R1, R9)
 
-- [ ] T020 [P] Write tests in `internal/sign/sign_test.go`: signing with a key file, and with a `.pub` and the key in `ssh-agent`, verifies with `ssh-keygen -Y verify` under the given namespace; `MINTMARK_OPERATOR_KEY` is used when `--key` is empty; no key gives a "could not run" error; `ssh-keygen` failure is reported without its input
-- [ ] T021 Implement `internal/sign/sign.go`: `Sign(ctx, key, namespace string, message []byte) ([]byte, error)` running `ssh-keygen -Y sign -f <key> -n <ns>` with the message on stdin, stderr to the terminal; the only reader of `MINTMARK_OPERATOR_KEY`
-- [ ] T022 [P] Write tests in `internal/sopsrun/sopsrun_test.go`: `UpdateKeys` re-keys a dotenv file (with `--input-type dotenv`) and a YAML file to a changed `.sops.yaml`; `Edit` under `testkit.pty` returns "changed", "unchanged" (exit 200) and "failed"; the environment reaches `sops` unchanged
-- [ ] T023 Implement `internal/sopsrun/sopsrun.go`: `Edit(path, format)` with the terminal attached and nothing captured; `UpdateKeys(path, format)` with output captured; format from the file name (research R8, R9)
+- [X] T020 [P] Write tests in `internal/sign/sign_test.go`: signing with a key file, and with a `.pub` and the key in `ssh-agent`, verifies with `ssh-keygen -Y verify` under the given namespace; `MINTMARK_OPERATOR_KEY` is used when `--key` is empty; no key gives a "could not run" error; `ssh-keygen` failure is reported without its input
+- [X] T021 Implement `internal/sign/sign.go`: `Sign(ctx, key, namespace string, message []byte) ([]byte, error)` running `ssh-keygen -Y sign -f <key> -n <ns>` with the message on stdin, stderr to the terminal; the only reader of `MINTMARK_OPERATOR_KEY`
+- [X] T022 [P] Write tests in `internal/sopsrun/sopsrun_test.go`: `UpdateKeys` re-keys a dotenv file (with `--input-type dotenv`) and a YAML file to a changed `.sops.yaml`; `Edit` under `testkit.pty` returns "changed", "unchanged" (exit 200) and "failed"; the environment reaches `sops` unchanged
+- [X] T023 Implement `internal/sopsrun/sopsrun.go`: `Edit(path, format)` with the terminal attached and nothing captured; `UpdateKeys(path, format)` with output captured; format from the file name (research R8, R9)
 
 ### Operator command scaffolding
 
