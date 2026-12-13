@@ -155,13 +155,13 @@ check each acceptance scenario of User Story 2.
 
 ### Tests for User Story 3
 
-- [ ] T040 [P] [US3] Write `internal/verify/us3_test.go`: User Story 3 scenarios 1 and 2; ordering (deleted forbidden first, then added, rotated, re-keyed, moved, deleted, each by host then name); "No changes to secret files"; the summary printed before a `rotation` failure and absent before earlier failures
-- [ ] T041 [P] [US3] Write `internal/verify/json_test.go`: for each outcome (verified, failed, error) the output is one JSON object matching [contracts/verify-cli.md](contracts/verify-cli.md), `format` is `mintmark-verify/v1`, null fields where the contract says, and the verdict equals the text mode's
+- [X] T040 [P] [US3] Write `internal/verify/us3_test.go`: User Story 3 scenarios 1 and 2; ordering (deleted forbidden first, then added, rotated, re-keyed, moved, deleted, each by host then name); "No changes to secret files"; the summary printed before a `rotation` failure and absent before earlier failures
+- [X] T041 [P] [US3] Write `internal/verify/json_test.go`: for each outcome (verified, failed, error) the output is one JSON object matching [contracts/verify-cli.md](contracts/verify-cli.md), `format` is `mintmark-verify/v1`, null fields where the contract says, and the verdict equals the text mode's
 
 ### Implementation for User Story 3
 
-- [ ] T042 [US3] Implement the summary in `internal/verify/output.go` from the `data-model.md` `Change` list, per [contracts/verify-cli.md](contracts/verify-cli.md) text output
-- [ ] T043 [US3] Implement `internal/verify/json.go` and the `--json` flag in `cmd/mintmark/verify.go` (the flag and the object without `base` and `changes` were built early, in `output.go`, with US1), emitting `data-model.md` `Verdict` per the contract's JSON output (FR-014)
+- [X] T042 [US3] Implement the summary in `internal/verify/output.go` from the `data-model.md` `Change` list, per [contracts/verify-cli.md](contracts/verify-cli.md) text output
+- [X] T043 [US3] Implement `internal/verify/json.go` and the `--json` flag in `cmd/mintmark/verify.go` (the flag and the object without `base` and `changes` were built early, in `output.go`, with US1), emitting `data-model.md` `Verdict` per the contract's JSON output (FR-014)
 
 **Checkpoint**: reviewers get a readable summary; tools get JSON.
 

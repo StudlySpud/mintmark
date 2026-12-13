@@ -10,3 +10,4 @@ Notable changes to Mintmark, the software. Format:
 
 - `mintmark verify`: checks every secret file in a repository against its signed receipt.
 - `mintmark verify --base <ref>`: CI mode. Reads trust files from the base, refuses changes to them, and refuses new content for a `rotation: forbidden` secret.
+- `mintmark verify --base` prints a summary of added, rotated, re-keyed, moved and deleted secrets; `--json` gives the verdict and summary as one object.

@@ -168,7 +168,10 @@ func (c *checker) checkRotation() *Failure {
 		}
 	}
 
+	// Every identity is classified before a failure is reported, so that the summary printed above
+	// a rotation failure is complete. The first failure, in identity order, is the one reported.
 	var changes []Change
+	var first *Failure
 	add := func(kind string, s *side, from string) {
 		changes = append(changes, Change{Kind: kind, MintedFor: s.rc.MintedFor, Name: s.rc.Name,
 			Service: s.rc.Service, Rotation: s.rc.Rotation, MintedBy: s.rc.MintedBy,
@@ -198,19 +201,24 @@ func (c *checker) checkRotation() *Failure {
 				if b := bs[0].secretPath(); b != n.secretPath() {
 					f.Message += fmt.Sprintf("\nAt %s it is %s.", c.baseRef, b)
 				}
-				c.changes = sortChanges(changes)
-				return f
+				if first == nil {
+					first = f
+				}
 			}
 			add(KindRotated, n, bs[0].secretPath())
+			if forbidden { // the base's setting is the one that protects it, whatever the new receipt says
+				changes[len(changes)-1].Rotation = receipt.RotationForbidden
+			}
 			continue
 		}
 		sameSet := slices.Equal(same.file.RecipientSet, n.file.RecipientSet)
 		switch {
 		case sameSet && same.file.RecipientLinesHash != n.file.RecipientLinesHash: // row 4
-			c.changes = sortChanges(changes)
-			return fail(CheckRotation, n.secretPath(), "has the same content and the same recipients as at %s, but its recipient\n"+
-				"lines were rewritten. Recipient lines change only when the set of recipients changes\n"+
-				"(F67); no tool that re-keys does this, and a broken line would only be found at deploy time.", c.baseRef)
+			if first == nil {
+				first = fail(CheckRotation, n.secretPath(), "has the same content and the same recipients as at %s, but its recipient\n"+
+					"lines were rewritten. Recipient lines change only when the set of recipients changes\n"+
+					"(F67); no tool that re-keys does this, and a broken line would only be found at deploy time.", c.baseRef)
+			}
 		case same.secretPath() != n.secretPath(): // row 5
 			add(KindMoved, n, same.secretPath())
 		case !sameSet: // row 6
@@ -226,7 +234,7 @@ func (c *checker) checkRotation() *Failure {
 		}
 	}
 	c.changes = sortChanges(changes)
-	return nil
+	return first
 }
 
 // sortChanges orders the summary as the verify-cli contract says: deleted forbidden secrets

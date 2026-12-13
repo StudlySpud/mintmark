@@ -1,7 +1,6 @@
 package verify
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -23,7 +22,11 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		if f.Hint != "" {
 			fmt.Fprint(stdout, indent("hint: "+f.Hint))
 		}
+		if f.Check == CheckRotation {
+			v.writeSummary(stdout) // it shows what the failure is part of
+		}
 	default:
+		v.writeSummary(stdout)
 		fmt.Fprintf(stdout, "verified: %s, %s\n",
 			plural(v.Counts.SecretFiles, "secret file"), plural(v.Counts.Receipts, "receipt"))
 		if v.RotationCheck == "skipped" {
@@ -47,25 +50,51 @@ func plural(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-// JSONFormat names the JSON output's format.
-const JSONFormat = "mintmark-verify/v1"
-
-type jsonVerdict struct {
-	Format        string   `json:"format"`
-	Result        string   `json:"result"`
-	Base          any      `json:"base"`
-	RotationCheck string   `json:"rotation_check"`
-	Counts        Counts   `json:"counts"`
-	Changes       any      `json:"changes"`
-	Failure       *Failure `json:"failure"`
+// kindLabels are the summary's words for each kind of change.
+var kindLabels = map[string]string{
+	KindAdded: "added", KindRotated: "rotated", KindRekeyed: "re-keyed", KindMoved: "moved", KindDeleted: "deleted",
 }
 
-// WriteJSON writes the verdict as one JSON object (verify-cli contract).
-func (v *Verdict) WriteJSON(stdout io.Writer) error {
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(jsonVerdict{
-		Format: JSONFormat, Result: v.Result, RotationCheck: v.RotationCheck,
-		Counts: v.Counts, Failure: v.Failure, Base: v.Base,
-	})
+// writeSummary prints the change summary of a --base run (FR-014, verify-cli contract). Each line
+// names the kind, the host the secret was minted for and its name, then where it is.
+func (v *Verdict) writeSummary(w io.Writer) {
+	if v.Base == nil || v.Changes == nil {
+		return
+	}
+	fmt.Fprintf(w, "changes since %s (%s):\n", v.Base.Ref, v.Base.Commit[:min(7, len(v.Base.Commit))])
+	if len(v.Changes) == 0 {
+		fmt.Fprintln(w, "  no changes to secret files")
+		return
+	}
+	rows := make([][4]string, len(v.Changes))
+	var width [3]int
+	for i, c := range v.Changes {
+		label, detail := kindLabels[c.Kind], ""
+		switch c.Kind {
+		case KindDeleted:
+			if c.Rotation == "forbidden" {
+				label = "DELETED (rotation: forbidden)"
+			}
+			detail = "was " + c.FromPath
+		case KindAdded:
+			detail = c.Path
+		case KindRotated:
+			if c.Rotation == "forbidden" { // only ever beside a rotation failure
+				label = "ROTATED (rotation: forbidden)"
+			}
+			if c.FromPath != c.Path {
+				detail = c.Path + ", was " + c.FromPath
+			}
+		case KindMoved:
+			detail = c.Path + ", moved from " + c.FromPath + "; minted for " + c.MintedFor
+		}
+		rows[i] = [4]string{label, c.MintedFor, c.Name, detail}
+		for j := range width {
+			width[j] = max(width[j], len(rows[i][j]))
+		}
+	}
+	for _, r := range rows {
+		line := fmt.Sprintf("  %-*s  %-*s  %-*s  %s", width[0], r[0], width[1], r[1], width[2], r[2], r[3])
+		fmt.Fprintln(w, strings.TrimRight(line, " "))
+	}
 }

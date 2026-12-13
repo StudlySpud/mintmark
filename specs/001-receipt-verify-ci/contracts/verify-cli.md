@@ -71,18 +71,23 @@ On success with `--base`:
 
 ```text
 changes since origin/main (a1b2c3d):
-  DELETED (rotation: forbidden)  app-host-01 MYAPP_DATA_KEY  was hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
-  added      app-host-02 OTHER_API_KEY   hosts/app-host-02/secrets/other/OTHER_API_KEY.env.sops
-  rotated    app-host-01 MYAPP_JWT_SECRET
-  re-keyed   app-host-01 MYAPP_DB_PASSWORD
-  moved      app-host-02 MYAPP_SESSION_KEY  moved from hosts/app-host-01/...; minted for app-host-01
-  deleted    app-host-01 OLD_TOKEN
+  DELETED (rotation: forbidden)  app-host-01  MYAPP_DATA_KEY     was hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
+  added                          app-host-02  OTHER_API_KEY      hosts/app-host-02/secrets/other/OTHER_API_KEY.env.sops
+  rotated                        app-host-01  MYAPP_JWT_SECRET
+  re-keyed                       app-host-01  MYAPP_DB_PASSWORD
+  moved                          app-host-01  MYAPP_SESSION_KEY  hosts/app-host-02/secrets/myapp/MYAPP_SESSION_KEY.env.sops, moved from hosts/app-host-01/secrets/myapp/MYAPP_SESSION_KEY.env.sops; minted for app-host-01
+  deleted                        app-host-01  OLD_TOKEN          was hosts/app-host-01/secrets/myapp/OLD_TOKEN.env.sops
 verified: 14 secret files, 14 receipts
 ```
 
+Each line gives the kind of change, the host the secret was minted for (`minted_for`), its name,
+then where it is: the path of an addition, the base path of a deletion, both paths of a move, and
+both paths of a rotation that also changed path. Columns are padded to line up.
+
 Deleted forbidden secrets come first; then added, rotated, re-keyed, moved, deleted, each sorted
-by host then name. A secret both moved and re-keyed is listed as moved. "No changes to secret
-files" when there are none.
+by host then name. A secret both moved and re-keyed is listed as moved. With no changes to secret
+files the summary is the line `changes since <ref> (<commit>):` followed by
+`  no changes to secret files`.
 
 On failure:
 
@@ -110,8 +115,10 @@ FAILED trust-files: .mintmark/allowed_signers
 At most 20 files are listed, then "and N more".
 
 The first line is always `FAILED <check id>: <path>`; the lines after it explain, and give a
-hint where one exists (CRLF, F82's previous `.sops.yaml`, shallow clone). The summary is printed
-before a `rotation` failure, since it explains it; earlier failures print no summary.
+hint where one exists (CRLF, F82's previous `.sops.yaml`, shallow clone). After a `rotation`
+failure the complete summary follows, since it shows what the failure is part of; there, a
+`rotation: forbidden` secret given new content is listed as `ROTATED (rotation: forbidden)`.
+Failures of earlier checks print no summary, since history was not compared.
 
 ## JSON output (`--json`)
 
@@ -134,6 +141,10 @@ One JSON object on stdout, the same in all three outcomes:
 ```
 
 - `base` is `null` without `--base`; `changes` is then `null` and `rotation_check` is `skipped`.
+  With `--base`, `changes` is also `null` when a check before `rotation` failed, and `[]` when
+  there are no changes to secret files.
+- A `rotated` entry's `rotation` is `forbidden` when the base's receipt says so, whatever the new
+  receipt says: the base's setting is the one that protects it.
 - `kind` is one of `added`, `rotated`, `rekeyed`, `moved`, `deleted`, ordered as in the text
   output (deleted forbidden secrets first).
 - `path` is the file's path in the change (`null` for a deletion); `from_path` its path at the
