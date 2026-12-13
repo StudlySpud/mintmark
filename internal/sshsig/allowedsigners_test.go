@@ -87,3 +87,16 @@ func TestParseAllowedSigners_R5_Refuses(t *testing.T) {
 		t.Error("accepted a file over 1 MiB")
 	}
 }
+
+// TestParseOperatorSigners_NamesItsFile: SC-007. A bad line in an operator signers file is
+// reported as that file's, not as allowed_signers'.
+func TestParseOperatorSigners_NamesItsFile(t *testing.T) {
+	_, err := ParseOperatorSigners([]byte("alice not-a-key\n"))
+	if err == nil || !strings.HasPrefix(err.Error(), "operator_signers line 1:") {
+		t.Errorf("error = %v, want it to name operator_signers line 1", err)
+	}
+	_, err = ParseAllowedSigners([]byte("mint-01 not-a-key\n"))
+	if err == nil || !strings.HasPrefix(err.Error(), "allowed_signers line 1:") {
+		t.Errorf("error = %v, want it to name allowed_signers line 1", err)
+	}
+}

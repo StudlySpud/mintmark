@@ -17,7 +17,14 @@ const (
 	KindRekeyed = "rekeyed"
 	KindMoved   = "moved"
 	KindDeleted = "deleted"
+	KindChanged = "changed" // a sealed file with new content and a valid seal
 )
+
+// ApprovalRef is what the summary shows of the approval that let a change through (F83).
+type ApprovalRef struct {
+	Reason     string `json:"reason"`
+	AcceptedAt string `json:"accepted_at"`
+}
 
 // Change is one entry of the change summary: a secret, by identity (minted_for, name), that
 // differs between the base and the change (data-model.md Change).
@@ -30,6 +37,10 @@ type Change struct {
 	MintedBy  string `json:"minted_by"`
 	Path      string `json:"path"`      // in the change; "" for a deletion
 	FromPath  string `json:"from_path"` // at the base; "" for an addition
+	// Sealed is a hand-written sealed file, known by path: MintedFor, Name, Service, Rotation and
+	// MintedBy are empty.
+	Sealed   bool         `json:"sealed"`
+	Approval *ApprovalRef `json:"approval"` // the approval a forbidden change passed with; nil otherwise
 }
 
 // isTrustFile reports whether p is a trust file: .sops.yaml or anything under .mintmark/ (FR-011).
@@ -54,6 +65,10 @@ func (c *checker) checkTrustFiles() *Failure {
 	slices.Sort(paths)
 	for _, p := range paths {
 		was, now := c.base.files[p], c.tree.files[p]
+		if now != nil && (was == nil || !was.same(now)) && len(now.data) <= sopsfile.MaxFileSize && c.signedChange(p) {
+			c.signedTrust = append(c.signedTrust, p) // signed by an operator key from the base (F59)
+			continue
+		}
 		var how string
 		switch {
 		case was == nil:
@@ -196,18 +211,16 @@ func (c *checker) checkRotation() *Failure {
 			}
 		}
 		if same == nil { // row 3
+			var approved *ApprovalRef
 			if forbidden {
-				f := fail(CheckRotation, n.secretPath(), "%s for %s is rotation: forbidden at %s, and this change gives it\n"+
-					"new content. Changing it makes data encrypted with it unreadable. If this is deliberate, it\n"+
-					"needs the operator's signed approval (F83, not yet available).", id[1], id[0], c.baseRef)
-				if b := bs[0].secretPath(); b != n.secretPath() {
-					f.Message += fmt.Sprintf("\nAt %s it is %s.", c.baseRef, b)
-				}
-				if first == nil {
+				var f *Failure
+				approved, f = c.forbiddenChange(id, bs[0], n)
+				if f != nil && first == nil {
 					first = f
 				}
 			}
 			add(KindRotated, n, bs[0].secretPath())
+			changes[len(changes)-1].Approval = approved
 			if forbidden { // the base's setting is the one that protects it, whatever the new receipt says
 				changes[len(changes)-1].Rotation = receipt.RotationForbidden
 			}
@@ -241,8 +254,134 @@ func (c *checker) checkRotation() *Failure {
 			changes = append(changes, ch)
 		}
 	}
-	c.changes = sortChanges(changes)
+	c.changes = sortChanges(append(changes, c.sealedChanges()...))
 	return first
+}
+
+// forbiddenChange decides a rotation: forbidden secret given new content (F46, F83, research R12):
+// it passes only with an approval beside the new file whose minted_for, name, from_sha256 (the
+// base's content hash) and to_sha256 (the change's) all match. Each mismatch is named.
+func (c *checker) forbiddenChange(id [2]string, b, n *side) (*ApprovalRef, *Failure) {
+	head := fmt.Sprintf("%s for %s is rotation: forbidden at %s, and this change gives it\n"+
+		"new content. Changing it makes data encrypted with it unreadable.", id[1], id[0], c.baseRef)
+	if bp := b.secretPath(); bp != n.secretPath() {
+		head += fmt.Sprintf(" At %s it is %s.", c.baseRef, bp)
+	}
+	a := c.approvals[n.secretPath()+acceptSuffix]
+	if a == nil {
+		return nil, fail(CheckRotation, n.secretPath(), "%s\nIf this is deliberate, the operator approves it: run mintmark accept %s against\n"+
+			"%s, and commit %s%s with this change (F83).", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix)
+	}
+	var from, to string
+	if b.file != nil {
+		from = b.file.ContentHash
+	}
+	if n.file != nil {
+		to = n.file.ContentHash
+	}
+	for _, m := range []struct{ field, got, want string }{
+		{"minted_for", a.MintedFor, id[0]},
+		{"name", a.Name, id[1]},
+		{"from_sha256", a.FromSHA256, from},
+		{"to_sha256", a.ToSHA256, to},
+	} {
+		if m.got != m.want {
+			return nil, fail(CheckRotation, n.secretPath(), "%s\nIts approval %s%s does not match this change: its %s is %s, the change's is %s.\n"+
+				"An approval covers exactly one change. If this change is deliberate, run mintmark accept %s\n"+
+				"against %s again, which replaces it (F83).", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef)
+		}
+	}
+	return &ApprovalRef{Reason: a.Reason, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "unknown (the file does not parse)"
+	}
+	return s
+}
+
+// sealedSide is a sealed file on one side of the comparison.
+type sealedSide struct {
+	hash  string
+	rcpts []string
+	data  []byte // the whole file, for a format whose hash covers its recipients
+}
+
+// sameContent reports whether two sealed files, at paths p and q, hold the same content: the
+// same hash, or, for a format whose seal covers the whole file, the same file in every part but
+// its recipients, so a re-key or a move that re-keyed is not reported as new content.
+func sameContent(p string, a sealedSide, q string, b sealedSide) bool {
+	if a.hash == b.hash {
+		return true
+	}
+	return a.data != nil && b.data != nil && sopsfile.FormatFor(p) == sopsfile.FormatFor(q) &&
+		sopsfile.SameExceptRecipients(q, a.data, b.data)
+}
+
+// sealedFiles reads every sealed file in a tree that parses, by path, never decrypting (F72).
+func sealedFiles(t *tree) map[string]sealedSide {
+	out := map[string]sealedSide{}
+	for _, p := range t.paths {
+		if !strings.HasSuffix(p, sealSuffix) || t.get(p) == nil {
+			continue
+		}
+		secret := strings.TrimSuffix(p, sealSuffix)
+		e := t.get(secret)
+		if e == nil || e.format == sopsfile.NotSOPS {
+			continue
+		}
+		if isDotenvName(secret) {
+			if f, err := sopsfile.ParseSealed(secret, e.data); err == nil {
+				out[secret] = sealedSide{f.ContentHash, f.RecipientSet, nil}
+			}
+		} else if m, err := sopsfile.Metadata(secret, e.data); err == nil {
+			out[secret] = sealedSide{m.ContentHash, m.RecipientSet, e.data}
+		}
+	}
+	return out
+}
+
+// sealedChanges compares sealed files by path: added, changed (new content), re-keyed (new
+// recipients), moved (the same content at a new path, gone from the old one) and deleted.
+// Their seals were checked already; nothing here fails.
+func (c *checker) sealedChanges() []Change {
+	was, now := sealedFiles(c.base), sealedFiles(c.tree)
+	var out []Change
+	gone := map[string]bool{}
+	for p := range was {
+		if _, ok := now[p]; !ok {
+			gone[p] = true
+		}
+	}
+	for _, p := range sortedKeys(now) {
+		n := now[p]
+		b, ok := was[p]
+		switch {
+		case !ok:
+			from := ""
+			for _, q := range sortedKeys(gone) {
+				if sameContent(q, was[q], p, n) {
+					from = q
+					break
+				}
+			}
+			if from != "" {
+				delete(gone, from)
+				out = append(out, Change{Kind: KindMoved, Path: p, FromPath: from, Sealed: true})
+			} else {
+				out = append(out, Change{Kind: KindAdded, Path: p, Sealed: true})
+			}
+		case !sameContent(p, b, p, n):
+			out = append(out, Change{Kind: KindChanged, Path: p, FromPath: p, Sealed: true})
+		case !slices.Equal(b.rcpts, n.rcpts) || b.hash != n.hash:
+			out = append(out, Change{Kind: KindRekeyed, Path: p, FromPath: p, Sealed: true})
+		}
+	}
+	for _, q := range sortedKeys(gone) {
+		out = append(out, Change{Kind: KindDeleted, FromPath: q, Sealed: true})
+	}
+	return out
 }
 
 // sortChanges orders the summary as the verify-cli contract says: deleted forbidden secrets
@@ -250,14 +389,28 @@ func (c *checker) checkRotation() *Failure {
 // never nil, so that "no changes" and "not compared" stay distinct.
 func sortChanges(cs []Change) []Change {
 	rank := func(ch Change) int {
-		if ch.Kind == KindDeleted && ch.Rotation == receipt.RotationForbidden {
+		switch {
+		case ch.Approval != nil:
+			return -1
+		case ch.Kind == KindDeleted && ch.Rotation == receipt.RotationForbidden:
 			return 0
+		case ch.Kind == KindChanged:
+			ch.Kind = KindRotated
 		}
 		return 1 + slices.Index([]string{KindAdded, KindRotated, KindRekeyed, KindMoved, KindDeleted}, ch.Kind)
 	}
 	slices.SortStableFunc(cs, func(a, b Change) int {
 		if d := rank(a) - rank(b); d != 0 {
 			return d
+		}
+		if a.Sealed != b.Sealed { // minted secrets before sealed files of the same kind
+			if a.Sealed {
+				return 1
+			}
+			return -1
+		}
+		if a.Sealed {
+			return strings.Compare(a.Path+a.FromPath, b.Path+b.FromPath)
 		}
 		if d := strings.Compare(a.MintedFor, b.MintedFor); d != 0 {
 			return d

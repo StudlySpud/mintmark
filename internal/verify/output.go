@@ -27,8 +27,34 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		}
 	default:
 		v.writeSummary(stdout)
-		fmt.Fprintf(stdout, "verified: %s, %s\n",
-			plural(v.Counts.SecretFiles, "secret file"), plural(v.Counts.Receipts, "receipt"))
+		if len(v.TrustChanges) > 0 {
+			fmt.Fprintln(stdout, "TRUST FILES CHANGED, accepted because an operator key from the base signed them. Review them: a")
+			fmt.Fprintln(stdout, "signed file can also be an older version restored from history (F59):")
+			for _, p := range v.TrustChanges {
+				fmt.Fprintf(stdout, "  %s\n", p)
+			}
+		}
+		switch v.OperatorCheck {
+		case OperatorCheckSkipped:
+			fmt.Fprintln(stdout, "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted")
+		case OperatorCheckDone:
+			fmt.Fprintln(stdout, "operator check done: seals checked against the operator signers")
+			for _, sb := range v.Signatures {
+				fmt.Fprintf(stdout, "  %s signed by %s (%s)\n", sb.File, sb.Name, sb.Fingerprint)
+			}
+		}
+		for _, w := range v.Warnings {
+			fmt.Fprintln(stdout, w)
+		}
+		seals := ""
+		if v.Counts.Seals > 0 {
+			seals = ", " + plural(v.Counts.Seals, "seal")
+		}
+		if v.Counts.Approvals > 0 {
+			seals += ", " + plural(v.Counts.Approvals, "approval")
+		}
+		fmt.Fprintf(stdout, "verified: %s, %s%s\n",
+			plural(v.Counts.SecretFiles, "secret file"), plural(v.Counts.Receipts, "receipt"), seals)
 		if v.RotationCheck == "skipped" {
 			fmt.Fprintln(stdout, "rotation check skipped: no --base given, so history was not compared (F48)")
 		}
@@ -53,6 +79,7 @@ func plural(n int, noun string) string {
 // kindLabels are the summary's words for each kind of change.
 var kindLabels = map[string]string{
 	KindAdded: "added", KindRotated: "rotated", KindRekeyed: "re-keyed", KindMoved: "moved", KindDeleted: "deleted",
+	KindChanged: "changed",
 }
 
 // writeSummary prints the change summary of a --base run (FR-014, verify-cli contract). Each line
@@ -70,6 +97,21 @@ func (v *Verdict) writeSummary(w io.Writer) {
 	var width [3]int
 	for i, c := range v.Changes {
 		label, detail := kindLabels[c.Kind], ""
+		if c.Sealed {
+			switch c.Kind {
+			case KindDeleted:
+				detail = "was " + c.FromPath
+			case KindMoved:
+				detail = c.Path + ", moved from " + c.FromPath
+			default:
+				detail = c.Path
+			}
+			rows[i] = [4]string{label, "sealed", "", detail}
+			for j := range width {
+				width[j] = max(width[j], len(rows[i][j]))
+			}
+			continue
+		}
 		switch c.Kind {
 		case KindDeleted:
 			if c.Rotation == "forbidden" {
@@ -79,7 +121,10 @@ func (v *Verdict) writeSummary(w io.Writer) {
 		case KindAdded:
 			detail = c.Path
 		case KindRotated:
-			if c.Rotation == "forbidden" { // only ever beside a rotation failure
+			switch {
+			case c.Approval != nil:
+				label = "ROTATED (rotation: forbidden, approved: " + c.Approval.Reason + ")"
+			case c.Rotation == "forbidden": // only ever beside a rotation failure
 				label = "ROTATED (rotation: forbidden)"
 			}
 			if c.FromPath != c.Path {

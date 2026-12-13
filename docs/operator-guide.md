@@ -1,0 +1,411 @@
+# Operator guide
+
+Runbooks for the operator: the person who holds the operator key, signs the policy and
+`.sops.yaml`, seals hand-written secret files and approves deliberate changes. Each runbook says
+when to use it, what you need, the exact commands, what each step changes, what to commit, how
+CI and the hosts react, how to tell it worked, and what to do if it stops halfway (product spec
+F80).
+
+Every command here that changes files can be run with `--dry-run` first, and asks before it changes
+anything unless given `--yes`. Every command that changes the repository finishes by running
+`mintmark verify`, and running it again after an interruption is safe.
+
+Examples use the hosts `app-host-01`, `app-host-02` and `lab-host` of the
+[local test kit](#trying-it-locally). This guide covers what milestone 3 ships: the operator's
+workstation and CI. The minter (`mintmark serve`) arrives in milestone 4 and `render` on the
+deploy hosts in milestone 6; where a runbook mentions them, it says what will happen.
+
+## Contents
+
+- [Before you start](#before-you-start)
+  - [Your operator key](#your-operator-key)
+  - [Where the policy lives](#where-the-policy-lives)
+  - [Trying it locally](#trying-it-locally)
+- [First setup](#first-setup)
+- [Adding a host](#adding-a-host)
+- [Rebuilding a host](#rebuilding-a-host)
+- [Editing a hand-written secret](#editing-a-hand-written-secret)
+- [Adding or retiring an operator key](#adding-or-retiring-an-operator-key)
+- [Replacing an operator key](#replacing-an-operator-key)
+- [Revoking a compromised operator key](#revoking-a-compromised-operator-key)
+- [Adding or replacing the master key](#adding-or-replacing-the-master-key)
+- [Moving a service](#moving-a-service)
+- [Approving a forbidden rotation](#approving-a-forbidden-rotation)
+
+## Before you start
+
+### Your operator key
+
+The operator key is an SSH key. Mintmark never reads it: it runs `ssh-keygen -Y sign`, which uses
+the key file or your `ssh-agent`. A security key is best, because every signature then needs a
+touch and the key cannot be copied (F39):
+
+```bash
+ssh-keygen -t ed25519-sk -f ~/.ssh/mintmark-operator     # or: -t ecdsa-sk, or plain -t ed25519
+export MINTMARK_OPERATOR_KEY=~/.ssh/mintmark-operator      # or pass --key to each command
+```
+
+Your operator key is never your minter's signing key, and Mintmark refuses a key listed as both
+(invariant 7).
+
+To re-key, move or edit secret files you also need an age identity that can decrypt them: one of
+the policy's `operator_recipients`. `sops` finds it itself (for example through
+`SOPS_AGE_KEY_FILE`); Mintmark never reads it.
+
+You are trusted in three places, kept in step by the runbooks below:
+
+| Where | File | Used by |
+|---|---|---|
+| The minter | `/data/operator_signers` in its container (`mintmark operator-key`) | the minter, to accept the policy and `.sops.yaml` |
+| Each deploy host | `/etc/mintmark/operator_signers`, pinned by hand (`mintmark trust add-operator`) | `render`, from milestone 6 |
+| The repository | `.mintmark/operator_signers` | `mintmark verify` in CI, read from the base branch |
+
+### Where the policy lives
+
+The policy says which hosts exist and who can decrypt their files (F38). There are two ways to
+keep it; pick one per repository.
+
+- **In the repository, at `.mintmark/policy.yaml` (recommended).** Nothing to set: every command
+  finds it, and CI checks its signature and runs `policy check` on every change. A change to it
+  passes CI when it is signed by an operator key already on the base branch.
+- **Elsewhere**, for example beside a minter you installed by hand. On your workstation set
+  `MINTMARK_POLICY=/path/to/policy.yaml` (read by `policy check`, `sign`, `rekey` and `move`), or
+  pass `--policy` to each command. `mintmark verify` never reads `MINTMARK_POLICY`, so that CI's
+  answer never depends on a workstation setting: give CI `--policy <file>` if it can reach the
+  file, or leave the policy out of CI's checks.
+
+Every command prints the policy it used, so a stale copy cannot go unnoticed.
+
+### Trying it locally
+
+`examples/local/setup.sh <dir>` makes a throwaway setup in `<dir>`, outside any repository:
+age keys for three hosts, the operator and a master key; an operator SSH key; a minter signing
+key (used from milestone 4); a minter data directory and a pinned file per host trusting the
+operator key; and a Git repository with a signed policy and `.sops.yaml` and a sealed
+hand-written file per host. It needs the tools `scripts/install-tools.sh` installs, plus the
+built `mintmark` on `PATH`.
+
+```bash
+examples/local/setup.sh ~/mintmark-kit
+. ~/mintmark-kit/env.sh && cd ~/mintmark-kit/repo
+mintmark verify
+```
+
+It refuses to run over an existing kit; `--fresh` deletes the kit and starts again. Its keys are
+throwaway: never use them for anything real. Every runbook below except
+[Moving a service](#moving-a-service) and [Approving a forbidden rotation](#approving-a-forbidden-rotation)
+can be followed against it; those two need minted files, which arrive with the minter in
+milestone 4.
+
+## First setup
+
+**When:** adopting Mintmark in a repository that keeps SOPS-encrypted secrets (product spec
+section 8.1, steps 2 to 4, and pinning your key on each host).
+
+**You need:** your operator key; an age identity that is (or will be) an operator recipient;
+push access to the repository and the ability to merge a change that fails CI.
+
+**Why the order matters:** nothing on the base branch can vouch for the first operator key, so
+the first change of trust files fails CI by design (F59) and you merge it deliberately. After
+that, CI checks everything against the keys the base branch holds.
+
+1. **Write the trust files**, in a change of their own:
+
+   ```bash
+   mintmark trust add-operator --out .mintmark/operator_signers --name alice "$(cat ~/.ssh/mintmark-operator.pub)"
+   ```
+
+   Shows the key's type and fingerprint and asks. The entry is for the operator namespaces
+   only, so it can never sign a receipt. Then write `.mintmark/policy.yaml` (see
+   [docs/reference/policy-format.md](reference/policy-format.md)) and make `.sops.yaml`'s rules
+   cover each host's whole directory (`^hosts/app-host-01/.*`), listing the host's key and every
+   operator recipient.
+
+2. **Check and sign the policy and `.sops.yaml`:**
+
+   ```bash
+   mintmark sign .mintmark/policy.yaml .sops.yaml
+   ```
+
+   Runs `policy check` first and signs nothing if it fails; on success writes
+   `.mintmark/policy.yaml.sig` and `.sops.yaml.sig`. One touch per file with a security key.
+
+3. **Commit and merge step 1 and 2 alone.** CI's `verify --base` fails with "trust file changed:
+   needs operator review": review the diff yourself and merge it deliberately (override the
+   required check if it is already required).
+
+4. **Seal the existing hand-written files**, in a second change:
+
+   ```bash
+   mintmark seal --all
+   ```
+
+   Checks each SOPS file that has neither a receipt nor a seal as `verify` would (recipients,
+   names, no plaintext value) and refuses all of them if any is wrong, then writes a
+   `<file>.seal` beside each, signed by you. It decrypts nothing. Commit the seals: CI now checks
+   them against the operator key on the base branch, and passes.
+
+5. **Make `mintmark verify --base <target branch>` a required check**, with a `CODEOWNERS` rule
+   naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
+
+6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
+   repository:
+
+   ```bash
+   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name alice "<public key line>"
+   ```
+
+   Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
+
+7. **Trust your key on the minter** (from milestone 4): `docker exec mintmark mintmark
+   operator-key add --name alice "<public key line>"`.
+
+**How to tell it worked:** `mintmark policy check --data-dir <minter data dir>` reports both
+signatures valid; `mintmark verify` passes; the CI run of step 4 passes.
+
+**If it fails halfway:** every step can be run again. `seal --all` leaves a seal that still
+matches alone; `sign` replaces a signature. If `policy check` fails, fix the policy or
+`.sops.yaml` as its messages say and run `sign` again.
+
+## Adding a host
+
+**When:** a new deploy host will receive secrets.
+
+**You need:** the new host's age public key; your operator key.
+
+1. Add a `.sops.yaml` rule for the host's whole directory, listing the host's key and every
+   operator recipient:
+
+   ```yaml
+     - path_regex: '^hosts/app-host-03/.*'
+       age: 'age1pq1<host key>,age1pq1<operator>,age1pq1<master>'
+   ```
+
+   and the host to the policy, under `hosts:` (`recipients: sops_config`, or an inline list).
+
+2. Check, sign and re-key in one step:
+
+   ```bash
+   mintmark rekey --dry-run      # shows policy check and what it would sign
+   mintmark rekey
+   ```
+
+   `rekey` runs `policy check`, signs `.sops.yaml` and, since its content changed, the policy,
+   then runs `verify`. A new host has no files yet, so nothing is re-keyed.
+
+3. Commit `.sops.yaml`, the policy and both `.sig` files, alone.
+
+**How CI reacts:** `verify --base` accepts the changed `.sops.yaml` and policy because a base
+operator key signed them, and runs `policy check` on the policy.
+
+**How the minter reacts:** it mints for the new host only after it loads the new `.sops.yaml` and
+policy: redeploy or restart it after the merge (F82, section 8 item 10). `rekey` reminds you.
+
+**If it fails halfway:** run `mintmark rekey` again; it signs only what is unsigned or changed.
+
+## Rebuilding a host
+
+**When:** a host gets a new age key: rebuilt, reinstalled, or its key replaced.
+
+**You need:** the host's new age public key; an age identity that can decrypt the host's files
+(an operator recipient); your operator key.
+
+1. Replace the host's old key with the new one in its `.sops.yaml` rule (or in the policy, for an
+   inline host such as `lab-host`).
+2. Run `mintmark rekey`. It shows per host the recipients added and removed, signs `.sops.yaml`
+   (and the policy, if you changed it), runs `sops updatekeys` on exactly the files whose
+   recipients differ, re-seals sealed files that are not dotenv, and runs `verify`. Receipts and
+   dotenv seals do not change: their hash leaves out the recipient lines (F65).
+3. Commit everything it changed, alone.
+
+**How CI reacts:** the files are listed as `re-keyed`; it fails a file whose recipients still do
+not match the new rules, with a hint to run `mintmark rekey`.
+
+**How the hosts react:** the rebuilt host can decrypt with its new key once the change is
+deployed. The removed key can still decrypt the copies in Git history: if it was removed because
+it leaked, rotate the secrets it could read (F67).
+
+**If it fails halfway:** run `mintmark rekey` again. For a sealed YAML, JSON or INI file
+interrupted between re-keying and re-sealing, `rekey` kept a copy of its old ciphertext in
+`~/.local/state/mintmark/pending/` and re-seals it only if nothing but the recipients changed;
+otherwise it stops, names the file, and asks you to check it and run `mintmark seal` on it.
+
+## Editing a hand-written secret
+
+**When:** changing a value a person sets by hand (an SMTP password, a vendor token), or
+creating such a file.
+
+**You need:** a terminal; an age identity that can decrypt the file; your operator key.
+
+```bash
+mintmark edit hosts/app-host-01/.env.sops
+```
+
+It runs `sops edit` on your terminal (only `sops` shows the plaintext; Mintmark captures none of
+it), then checks the file as `seal` would and seals it again. Closing the editor without changes
+changes nothing. A new path is created with the recipients `.sops.yaml` gives it. Minted files
+are refused.
+
+Commit the file and its `.seal`. **CI** lists the file as `changed`. **How to tell it worked:**
+`mintmark verify` passes.
+
+**If it fails halfway:** if the edit was saved but sealing was refused (a duplicate variable name,
+a plaintext value), fix the file with `mintmark edit` again; `verify` fails until it is sealed.
+
+## Adding or retiring an operator key
+
+**When:** adding a second key (recommended: a spare security key, or an offline key file in your
+password manager), or retiring a healthy key you no longer use.
+
+**Adding a key**, in all three places:
+
+```bash
+docker exec mintmark mintmark operator-key add --name alice "<public key line>"        # the minter (milestone 4)
+sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name alice "<public key line>"   # each host
+mintmark trust add-operator --out .mintmark/operator_signers --name alice "<public key line>"            # the repository
+```
+
+Each shows the fingerprint and asks; adding a key that is already there changes nothing. Commit
+`.mintmark/operator_signers` alone: CI fails it as a trust-file change by design, and you merge
+it deliberately after review.
+
+**Retiring a healthy key** keeps what it signed valid but refuses anything new. Re-sign the
+policy and `.sops.yaml` with another key first (they carry no signed time), then add
+`valid-before` to the old key's line in each host's file and the repository's:
+
+```text
+alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1" ssh-ed25519 AAAA...
+```
+
+A seal is judged at its signed `sealed_at` and an approval at its `accepted_at`, so those made
+before that date stay valid; the policy and `.sops.yaml` are judged at the current time. On the minter, remove the key:
+`mintmark operator-key remove <fingerprint>`.
+
+**How to tell it worked:** `mintmark policy check --data-dir <data dir>` and `mintmark verify`
+pass; `mintmark verify --signed-by <old fingerprint>` lists only seals and approvals made before
+the date.
+
+## Replacing an operator key
+
+**When:** moving from one operator key to another, for example to a new security key.
+
+**The order matters:** add the new key everywhere, re-sign everything, check, and only then
+remove the old key. Removing it first makes the minter refuse its policy and every hand-written
+file fail on the hosts.
+
+1. **Add the new key** in all three places, as in
+   [Adding or retiring an operator key](#adding-or-retiring-an-operator-key). Merge the
+   repository change deliberately.
+2. **Re-sign everything with the new key**, in a change of its own:
+
+   ```bash
+   mintmark sign --key ~/.ssh/new-operator .mintmark/policy.yaml .sops.yaml
+   mintmark sign --key ~/.ssh/new-operator --all-seals --all-approvals
+   ```
+
+   `--all-seals` keeps each seal's `content_sha256`, `names` and `sealed_at`, and changes only
+   the signature and `sealed_by` (to the new key's name). `--all-approvals` does the same for
+   approvals: every field is kept, `accepted_at` included, except `accepted_by` and the
+   signature. Both refuse to re-sign anything whose current signature is not valid, since that
+   would vouch for something no trusted key made. CI passes this change: the new key is on the
+   base branch.
+3. **Check** that the old key signs nothing any more:
+
+   ```bash
+   mintmark verify --signed-by <old key's fingerprint>
+   mintmark policy check --data-dir <minter data dir>
+   ```
+
+   The list should be empty. If it is not, sign what it still shows before step 4.
+
+4. **Remove the old key** from the minter (`operator-key remove <fingerprint>`), each host's
+   pinned file and `.mintmark/operator_signers` (delete its line). Merge the repository change
+   deliberately.
+
+**If it fails halfway:** every step can be run again; until step 4 both keys are trusted, so
+nothing is ever left without a valid signature.
+
+## Revoking a compromised operator key
+
+**When:** an operator key may be stolen.
+
+Follow [Replacing an operator key](#replacing-an-operator-key) at once, with one difference:
+re-sign everything the key signed, then **remove** it everywhere rather than giving it a
+`valid-before` date, because a stolen key could sign a seal with any `sealed_at`. Before
+re-signing, check each seal's file is what you expect: `mintmark verify --signed-by
+<fingerprint>` lists everything the key signed. A seal you cannot vouch for is better removed
+and the file sealed again after you have checked its content with `mintmark edit`. Check each
+approval the same way: re-signing it vouches for the change it approves, so confirm from the
+repository's history that you made that change. An approval you cannot vouch for is better
+deleted; the change it approved then needs a fresh `mintmark accept` if it has not yet reached
+every host.
+
+## Adding or replacing the master key
+
+**When:** adding an offline master age key as an operator recipient, or replacing one.
+
+The master key is an age recipient, not a signing key: it lets you decrypt and re-key any file
+if your everyday age identity is lost (F68).
+
+1. Make it offline: `age-keygen -o master.age` (post-quantum by default from age 1.4.0), and keep
+   the identity file somewhere safe and offline. Only its public key goes in the repository.
+2. Add (or replace) it under the policy's `operator_recipients`, in every `.sops.yaml` rule, and
+   in every inline host's recipients in the policy.
+3. Run `mintmark rekey`: it signs both files and re-keys every file of every host.
+4. Commit the result alone.
+
+**How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
+<file>` decrypts a file, and `mintmark verify --base main` lists every file as `re-keyed`.
+
+## Moving a service
+
+> Written now; walked through against the test kit in milestone 4, when it can mint files
+> (issue #19).
+
+**When:** a service, and its secrets, moves from one host to another.
+
+**You need:** an age identity that can decrypt the source files; your operator key; the target
+host in the policy and `.sops.yaml`.
+
+```bash
+mintmark move hosts/app-host-01/secrets/myapp --to app-host-02 --dry-run
+mintmark move hosts/app-host-01/secrets/myapp --to app-host-02
+```
+
+Each file goes to the path the policy's path template gives for the new host, with its receipt,
+seal or approval unchanged, re-keyed for the new host; sealed files that are not dotenv are
+re-sealed. It lists every file and its `rotation: forbidden` secrets. It refuses, changing
+nothing, a name the target host already has, a host missing from the policy or `.sops.yaml`, or a
+target path that already holds a different file.
+
+Commit the moved files together with the compose changes, in one commit (F69). **CI** lists
+them as `moved`. **If it fails halfway:** run the same command again; it copies, re-keys,
+re-seals and only then removes each source.
+
+## Approving a forbidden rotation
+
+> Written now; walked through against the test kit in milestone 4, when it can mint files
+> (issue #19).
+
+**When:** a secret marked `rotation: forbidden` must change on purpose, or a rotation must be
+rolled back (F83).
+
+1. Make the change (re-mint the secret, or restore the older file) on a branch.
+2. Approve exactly that change:
+
+   ```bash
+   mintmark accept hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops --reason "re-encrypting the store"
+   ```
+
+   It compares the file with the base branch (`--base`, default `main`), shows the secret, both
+   content hashes and times, and writes `<file>.accept`, signed by you. It refuses when there is
+   nothing to approve.
+3. Commit the `.accept` file with the change.
+
+**How CI reacts:** the change is listed first, as `ROTATED (rotation: forbidden, approved:
+<reason>)`. An approval matches only its exact old and new content, so it cannot be reused. **How
+the hosts react** (milestone 6): `render` checks the approval against your pinned key before
+deploying the new value.
+
+**If it fails halfway:** run `mintmark accept` again after any further change to the file; a
+mismatch names the field that differs.

@@ -4,7 +4,6 @@
 package receipt
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"github.com/StudlySpud/mintmark/internal/manifest"
 )
 
 // Version is the receipt's first line, and the signature namespace.
@@ -53,17 +52,7 @@ type Receipt struct {
 }
 
 // Error is a malformed receipt.
-type Error struct {
-	Line int // 1-based; 0 when the failure is not on one line
-	Msg  string
-}
-
-func (e *Error) Error() string {
-	if e.Line > 0 {
-		return fmt.Sprintf("line %d: %s", e.Line, e.Msg)
-	}
-	return e.Msg
-}
+type Error = manifest.Error
 
 type field struct {
 	key      string
@@ -161,107 +150,57 @@ func checkComment(v string) error {
 	return nil
 }
 
+// spec is the receipt's layout and field table for package manifest.
+var spec = func() manifest.Spec {
+	sp := manifest.Spec{Kind: "receipt", Version: Version, MaxSize: MaxSize}
+	for _, fd := range fields {
+		sp.Fields = append(sp.Fields, manifest.Field{Key: fd.key, Required: fd.required, Check: fd.check})
+	}
+	return sp
+}()
+
 // Emit returns the manifest for f: the bytes the minter signs. It does not check f; Parse does.
 func Emit(f Fields) []byte {
-	var b bytes.Buffer
-	b.WriteString(Version + "\n")
+	var kv []manifest.KV
 	for _, fd := range fields {
 		v := fd.get(&f)
 		if !fd.required && v == "" {
 			continue
 		}
-		b.WriteString(fd.key + ": " + v + "\n")
+		kv = append(kv, manifest.KV{Key: fd.key, Value: v})
 	}
-	return b.Bytes()
+	return manifest.Emit(Version, kv...)
 }
 
 // Parse parses a receipt strictly. Anything outside the contract fails, naming the line.
 func Parse(data []byte) (*Receipt, error) {
-	fail := func(line int, format string, a ...any) error {
-		return &Error{Line: line, Msg: fmt.Sprintf(format, a...)}
-	}
-	if len(data) > MaxSize {
-		return nil, fail(0, "receipt is larger than 8 KiB")
-	}
-	if !utf8.Valid(data) {
-		return nil, fail(0, "receipt is not valid UTF-8")
-	}
-	if len(data) == 0 || data[len(data)-1] != '\n' {
-		return nil, fail(0, "receipt does not end in LF")
-	}
-	lines := strings.Split(string(data[:len(data)-1]), "\n")
-	for i, l := range lines {
-		for _, r := range l {
-			if unicode.IsControl(r) {
-				return nil, fail(i+1, "contains the control character U+%04X (CR, tab and others are not allowed)", r)
-			}
-		}
-	}
-	if lines[0] != Version {
-		if strings.HasPrefix(lines[0], "mintmark/") {
-			return nil, fail(1, "unsupported receipt version %q", lines[0])
-		}
-		return nil, fail(1, "first line is not %s", Version)
-	}
-
-	rc := &Receipt{}
-	next := 0 // index into fields of the next field allowed
-	n := 1
-	for ; n < len(lines) && lines[n] != ""; n++ {
-		ln := n + 1
-		key, val, ok := strings.Cut(lines[n], ": ")
-		if !ok {
-			return nil, fail(ln, "not a 'key: value' line")
-		}
-		idx := -1
-		for i, fd := range fields {
-			if fd.key == key {
-				idx = i
-			}
-		}
-		switch {
-		case idx < 0:
-			return nil, fail(ln, "unknown field %q", key)
-		case idx < next:
-			return nil, fail(ln, "field %s repeats", key)
-		}
-		for i := next; i < idx; i++ {
-			if !fields[i].required {
-				continue
-			}
-			for _, later := range lines[n+1:] {
-				if strings.HasPrefix(later, fields[i].key+": ") {
-					return nil, fail(ln, "field %s is out of order: %s comes first", key, fields[i].key)
-				}
-			}
-			return nil, fail(ln, "field %s is missing before %s", fields[i].key, key)
-		}
-		if strings.HasPrefix(val, " ") {
-			return nil, fail(ln, "more than one space after %s:", key)
-		}
-		if err := fields[idx].check(val); err != nil {
-			return nil, fail(ln, "%s %v", key, err)
-		}
-		fields[idx].set(&rc.Fields, val)
-		next = idx + 1
-	}
-	for i := next; i < len(fields); i++ {
-		if fields[i].required {
-			return nil, fail(n+1, "field %s is missing", fields[i].key)
-		}
-	}
-	if n >= len(lines) {
-		return nil, fail(0, "no empty line and signature after the fields")
-	}
-	manifestEnd := 0
-	for i := 0; i < n; i++ {
-		manifestEnd += len(lines[i]) + 1
-	}
-	rc.Manifest = data[:manifestEnd]
-	sig, err := sshsig.Unarmor(data[manifestEnd+1:])
+	doc, err := manifest.Parse(data, spec)
 	if err != nil {
-		return nil, fail(n+2, "%v", err)
+		return nil, err
 	}
-	rc.Signature = sig
+	rc := &Receipt{Manifest: doc.Manifest, Signature: doc.Signature}
+	for _, fd := range fields {
+		if v, ok := doc.Values[fd.key]; ok {
+			fd.set(&rc.Fields, v)
+		}
+	}
 	return rc, nil
 }
+
+// Value rules shared with seals and approvals, which the contracts define by reference to the
+// receipt's.
+var (
+	// CheckSHA256 accepts 64 lowercase hex characters.
+	CheckSHA256 = pattern(hex64, "64 lowercase hex characters")
+	// CheckHost accepts a host or minter name.
+	CheckHost = pattern(hostName, "a valid host name")
+	// CheckOperator accepts an operator's name: the principal of an operator signer entry
+	// (F85), under the same rule as a host name.
+	CheckOperator = pattern(hostName, "a valid operator name")
+	// CheckName accepts a minted secret's variable name.
+	CheckName = checkName
+	// CheckTime accepts a UTC time YYYY-MM-DDTHH:MM:SSZ that exists.
+	CheckTime = checkTime
+	// CheckComment accepts a receipt comment; approvals use it for their reason.
+	CheckComment = checkComment
+)

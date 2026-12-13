@@ -61,7 +61,7 @@ func expectOKBase(t *testing.T, res testkit.Result) {
 	if res.Code != 0 {
 		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", res.Code, res.Stdout, res.Stderr)
 	}
-	if !strings.Contains(string(res.Stdout), "verified: ") || strings.Contains(string(res.Stdout), "skipped") {
+	if !strings.Contains(string(res.Stdout), "verified: ") || strings.Contains(string(res.Stdout), "rotation check skipped") {
 		t.Errorf("stdout:\n%s\nwant a verified line and no skipped rotation check", res.Stdout)
 	}
 }

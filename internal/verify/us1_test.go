@@ -24,7 +24,7 @@ func TestVerify_US1_2_F14_1_SOPSFileWithoutReceipt(t *testing.T) {
 		f := newFixture(t)
 		p := f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
 		f.remove(p + ".mint")
-		expectFail(t, f.verify(), CheckPairing, p, "without a receipt")
+		expectFail(t, f.verify(), CheckPairing, p, "neither a receipt nor a seal")
 	})
 	t.Run("dotenv under another name", func(t *testing.T) {
 		f := newFixture(t)
@@ -203,7 +203,7 @@ func TestVerify_US1_Edge_SealBeside(t *testing.T) {
 	f := newFixture(t)
 	p := f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
 	f.r.WriteFile(p+".seal", []byte("x\n"))
-	expectFail(t, f.verify(), CheckPairing, p+".seal", "milestone 3")
+	expectFail(t, f.verify(), CheckPairing, p, "both a receipt and a seal")
 }
 
 func TestVerify_US1_Edge_OrphanReceipt(t *testing.T) {

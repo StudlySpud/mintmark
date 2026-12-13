@@ -1,0 +1,324 @@
+package operator
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/policy"
+	"github.com/StudlySpud/mintmark/internal/recipient"
+	"github.com/StudlySpud/mintmark/internal/sopsfile"
+	"github.com/StudlySpud/mintmark/internal/sopsrules"
+)
+
+// RekeyOptions are mintmark rekey's flags.
+type RekeyOptions struct {
+	Repo, Policy, Key, OperatorSigners string
+	Confirm                            ConfirmOptions
+}
+
+// rekeyTarget is a file whose recipients differ from its rule, or whose re-key was interrupted
+// before its re-seal (research R10).
+type rekeyTarget struct {
+	*managed
+	want    []string
+	update  bool // its recipients differ: sops updatekeys
+	resume  bool // updatekeys already ran; only the re-seal is left
+	group   string
+	added   []string
+	removed []string
+}
+
+// Rekey runs mintmark rekey (F78, FR-025 to FR-027, FR-026a): policy check against the edited
+// .sops.yaml; a plan; signing .sops.yaml and the policy where their signatures are stale; sops
+// updatekeys on exactly the files whose recipients differ; re-sealing sealed files that are not
+// dotenv; verify; and the F82 and F67 reminders. A second run with nothing to do changes nothing.
+func Rekey(io *IO, o RekeyOptions) int {
+	repo, err := Repo(o.Repo)
+	if err != nil {
+		return report(io, err)
+	}
+	abs, err := evalAbs(repo)
+	if err != nil {
+		return report(io, CannotRun("cannot resolve %s", repo))
+	}
+	policyPath := PolicyPath(io, repo, o.Policy)
+	sopsPath := filepath.Join(repo, ".sops.yaml")
+	ok, err := CheckPolicyFiles(io, policyPath, sopsPath)
+	if err != nil {
+		return report(io, err)
+	}
+	if !ok {
+		fmt.Fprintln(io.Stderr, "Nothing was signed or re-keyed: fix what policy check reports, then run mintmark rekey again.")
+		return ExitFailed
+	}
+	fmt.Fprintln(io.Stdout)
+	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
+	if err != nil {
+		return report(io, err)
+	}
+	pol, rules, err := loadPolicyAndRules(policyPath, sopsPath)
+	if err != nil {
+		return report(io, err)
+	}
+	defer rules.Close()
+	pending, err := pendingRoot(io, abs)
+	if err != nil {
+		return report(io, CannotRun("%v", err))
+	}
+
+	working, err := gitread.WorkingFiles(repo)
+	if err != nil {
+		return report(io, CannotRun("cannot list the repository's files: %v", err))
+	}
+	groups := hostGroups(pol, rules)
+	var targets []*rekeyTarget
+	var refusals []string
+	for _, rel := range working {
+		if !isSOPSFile(repo, rel) {
+			continue
+		}
+		m, err := readManaged(repo, rel)
+		if err != nil {
+			refusals = append(refusals, fmt.Sprintf("%s: %v", rel, err))
+			continue
+		}
+		if m == nil {
+			continue // neither a receipt nor a seal: verify reports it, seal it first
+		}
+		want, err := rules.RecipientsFor(rel)
+		if err != nil {
+			refusals = append(refusals, fmt.Sprintf("%s: %v", rel, err))
+			continue
+		}
+		t := &rekeyTarget{managed: m, want: want, update: !slices.Equal(m.recipients(), want)}
+		if m.needsReseal() && (t.update || m.hash() != m.seal.ContentSHA256) {
+			if err := m.untrustedSeal(op.signers, false); err != nil {
+				refusals = append(refusals, fmt.Sprintf("%s: %v", rel, err))
+				continue
+			}
+		}
+		if m.needsReseal() && m.hash() != m.seal.ContentSHA256 {
+			copy, err := loadPending(pending, rel)
+			if err != nil || copy == nil || sha256Hex(copy) != m.seal.ContentSHA256 || !sopsfile.SameExceptRecipients(rel, copy, m.data) {
+				refusals = append(refusals, fmt.Sprintf("%s: its seal does not match it, and there is no pending re-key copy showing it is the\n"+
+					"  sealed file with new recipients. Inspect it; if it is right, seal it again with mintmark seal %s", rel, rel))
+				continue
+			}
+			t.resume = true
+		}
+		if !t.update && !t.resume {
+			continue
+		}
+		t.group = rel
+		if g := groups[rules.RuleIndex(rel)]; g != "" {
+			t.group = g
+		}
+		for _, r := range want {
+			if !slices.Contains(m.recipients(), r) {
+				t.added = append(t.added, r)
+			}
+		}
+		for _, r := range m.recipients() {
+			if !slices.Contains(want, r) {
+				t.removed = append(t.removed, r)
+			}
+		}
+		targets = append(targets, t)
+	}
+	if len(refusals) > 0 {
+		for _, r := range refusals {
+			fmt.Fprintf(io.Stderr, "refused: %s\n", r)
+		}
+		fmt.Fprintln(io.Stderr, "Nothing was signed or re-keyed.")
+		return ExitFailed
+	}
+
+	var plan Plan
+	signSops := !signedNow(sopsPath, NSSops, op.signers)
+	signPolicy := !signedNow(policyPath, NSPolicy, op.signers)
+	if signSops {
+		plan.Add("sign", ".sops.yaml", NSSops)
+	}
+	if signPolicy {
+		plan.Add("sign", displayPath(repo, policyPath), NSPolicy+", its content changed since it was signed")
+	}
+	printGroups(io, targets)
+	for _, t := range targets {
+		kind := "minted"
+		if t.sealed() {
+			kind = "sealed"
+		}
+		if t.update {
+			plan.Add("updatekeys", t.rel, kind)
+		}
+		if t.needsReseal() {
+			detail := "whole-file hash changes when re-keyed (F72)"
+			if t.resume {
+				detail = "finishing an interrupted re-key: the pending copy matches"
+			}
+			plan.Add("reseal", t.rel, detail)
+		}
+	}
+	if plan.Empty() {
+		fmt.Fprintln(io.Stdout, "nothing to re-key: every file's recipients match .sops.yaml, and .sops.yaml and the policy are signed.")
+		return ExitOK
+	}
+	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
+		return code
+	}
+
+	for _, s := range []struct {
+		do       bool
+		path, ns string
+	}{{signSops, sopsPath, NSSops}, {signPolicy, policyPath, NSPolicy}} {
+		if !s.do {
+			continue
+		}
+		if err := op.signWhole(s.path, s.ns); err != nil {
+			return report(io, Failed("signing %s: %v; nothing was re-keyed", s.path, err))
+		}
+		fmt.Fprintf(io.Stdout, "signed %s\n", displayPath(repo, s.path))
+	}
+	for _, t := range targets {
+		if err := rekeyOne(repo, pending, op, t); err != nil {
+			return report(io, Failed("%s: %v. Run mintmark rekey again to finish; it carries on from here.", t.rel, err))
+		}
+		if err := stepDone(t.rel); err != nil {
+			return report(io, Failed("%s: %v. Run mintmark rekey again to finish; it carries on from here.", t.rel, err))
+		}
+	}
+	code := ClosingVerify(io, repo, true)
+	fmt.Fprintln(io.Stdout, "\nThe minter still encrypts to the old recipients until it loads the new .sops.yaml (F82):\n"+
+		"redeploy or restart it once this change is merged, and check new receipts' recipients.\n"+
+		"Removed recipients can still decrypt the copies of these files in Git history (F67): if a key\n"+
+		"was removed because it leaked, rotate the secrets it could read.")
+	return code
+}
+
+// rekeyOne re-keys one file, saving a pending copy first when it must be re-sealed after.
+func rekeyOne(repo, pending string, op *operator, t *rekeyTarget) error {
+	if t.needsReseal() && !t.resume {
+		if err := savePending(pending, t.rel, t.data); err != nil {
+			return fmt.Errorf("saving its pending re-key copy: %v", err)
+		}
+	}
+	if t.update {
+		if err := sopsUpdateKeys(repo, t.rel); err != nil {
+			return err
+		}
+	}
+	if t.needsReseal() {
+		if err := op.reseal(repo, t.rel); err != nil {
+			return fmt.Errorf("re-sealing: %v", err)
+		}
+		if err := removePending(pending, t.rel); err != nil {
+			return fmt.Errorf("removing its pending re-key copy: %v", err)
+		}
+		fmt.Fprintf(op.ui.Stdout, "re-keyed and re-sealed %s\n", t.rel)
+		return nil
+	}
+	fmt.Fprintf(op.ui.Stdout, "re-keyed %s\n", t.rel)
+	return nil
+}
+
+// loadPolicyAndRules reads the policy and .sops.yaml that policy check has just accepted.
+func loadPolicyAndRules(policyPath, sopsPath string) (*policy.Policy, *sopsrules.Rules, error) {
+	data, err := os.ReadFile(policyPath)
+	if err != nil {
+		return nil, nil, CannotRun("cannot read the policy: %v", err)
+	}
+	pol, err := policy.Parse(data)
+	if err != nil {
+		return nil, nil, CannotRun("%s: %v", policyPath, err)
+	}
+	sopsData, err := os.ReadFile(sopsPath)
+	if err != nil {
+		return nil, nil, CannotRun("cannot read .sops.yaml: %v", err)
+	}
+	rules, err := sopsrules.Load(sopsData)
+	if err != nil {
+		return nil, nil, CannotRun("%s: %v", sopsPath, err)
+	}
+	return pol, rules, nil
+}
+
+// hostGroups names each .sops.yaml rule by the policy's hosts whose sample path it gives
+// (research R11).
+func hostGroups(pol *policy.Policy, rules *sopsrules.Rules) map[int]string {
+	names := map[int][]string{}
+	for _, h := range pol.Hosts {
+		if i := rules.RuleIndex(pol.SamplePath(h.Name)); i >= 0 {
+			names[i] = append(names[i], h.Name)
+		}
+	}
+	out := map[int]string{}
+	for i, n := range names {
+		out[i] = strings.Join(n, ", ")
+	}
+	return out
+}
+
+// printGroups shows, per host, the recipients added and removed and the files affected.
+func printGroups(io *IO, targets []*rekeyTarget) {
+	type group struct {
+		added, removed []string
+		minted, sealed int
+	}
+	var order []string
+	gs := map[string]*group{}
+	for _, t := range targets {
+		g := gs[t.group]
+		if g == nil {
+			g = &group{}
+			gs[t.group] = g
+			order = append(order, t.group)
+		}
+		for _, r := range t.added {
+			if !slices.Contains(g.added, r) {
+				g.added = append(g.added, r)
+			}
+		}
+		for _, r := range t.removed {
+			if !slices.Contains(g.removed, r) {
+				g.removed = append(g.removed, r)
+			}
+		}
+		if t.sealed() {
+			g.sealed++
+		} else {
+			g.minted++
+		}
+	}
+	if len(order) == 0 {
+		return
+	}
+	fmt.Fprintln(io.Stdout, "recipients per host:")
+	for _, name := range order {
+		g := gs[name]
+		fmt.Fprintf(io.Stdout, "  %s: %s minted, %s sealed\n", name, plural(g.minted, "file"), plural(g.sealed, "file"))
+		for _, r := range g.added {
+			fmt.Fprintf(io.Stdout, "    + %s\n", recipient.Short(r))
+		}
+		for _, r := range g.removed {
+			fmt.Fprintf(io.Stdout, "    - %s\n", recipient.Short(r))
+		}
+	}
+	fmt.Fprintln(io.Stdout)
+}
+
+// displayPath shows p relative to the repository when it is inside it.
+func displayPath(repo, p string) string {
+	if rel, err := filepath.Rel(repo, p); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return p
+}
+
+func sopsUpdateKeys(repo, rel string) error {
+	return sopsrunUpdateKeys(context.Background(), repo, rel)
+}

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,11 +23,29 @@ const (
 	armorLineLen = 70
 	magic        = "SSHSIG"
 
+	// skUserPresent is the authenticator flag that says the user touched the device.
+	skUserPresent = 0x01
+
 	// HashAlg is the only hash accepted in this version: ssh-keygen's default.
 	HashAlg = "sha512"
-	// KeyType is the only key type accepted in this version.
+	// KeyType is the only key type accepted for receipts and in the minter's allowed_signers.
 	KeyType = ssh.KeyAlgoED25519
 )
+
+// OperatorKeyTypes are the key types an operator key may have, in the operator signer files and
+// on every operator signature: policy, .sops.yaml, seals and approvals (F39).
+var OperatorKeyTypes = []string{ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoED25519}
+
+// receiptKeyTypes are the key types a receipt may be signed with.
+var receiptKeyTypes = []string{KeyType}
+
+// Fingerprint returns the key's fingerprint as ssh-keygen -l prints it: "SHA256:" and the
+// unpadded base64 SHA-256 of the key's wire form.
+func Fingerprint(k ssh.PublicKey) string { return ssh.FingerprintSHA256(k) }
+
+func isSK(keyType string) bool {
+	return keyType == ssh.KeyAlgoSKED25519 || keyType == ssh.KeyAlgoSKECDSA256
+}
 
 // Signature is a decoded SSHSIG blob.
 type Signature struct {
@@ -67,8 +86,10 @@ func Unarmor(armored []byte) ([]byte, error) {
 	return blob, nil
 }
 
-// ParseSignature decodes an SSHSIG blob: version 1, an ssh-ed25519 public key, the namespace,
-// an empty reserved field, the hash algorithm and the signature, with nothing after it.
+// ParseSignature decodes an SSHSIG blob: version 1, a public key, the namespace, an empty
+// reserved field, the hash algorithm and the signature, with nothing after it. A security-key
+// signature carries exactly its flags and counter after the signature value; any other carries
+// nothing. Which key types are acceptable is decided by VerifyWith.
 func ParseSignature(blob []byte) (*Signature, error) {
 	if !bytes.HasPrefix(blob, []byte(magic)) {
 		return nil, errors.New("not an SSHSIG signature")
@@ -94,7 +115,14 @@ func ParseSignature(blob []byte) (*Signature, error) {
 		return nil, errors.New("malformed public key in signature")
 	}
 	sig := new(ssh.Signature)
-	if err := ssh.Unmarshal(sigBlob, sig); err != nil || len(sig.Rest) != 0 {
+	if err := ssh.Unmarshal(sigBlob, sig); err != nil {
+		return nil, errors.New("malformed signature value")
+	}
+	wantRest := 0
+	if isSK(sig.Format) {
+		wantRest = 5 // flags byte and uint32 counter
+	}
+	if len(sig.Rest) != wantRest {
 		return nil, errors.New("malformed signature value")
 	}
 	return &Signature{PublicKey: key, Namespace: string(ns), HashAlg: string(hash), Sig: sig}, nil
@@ -111,18 +139,53 @@ func verifyErr(format string, a ...any) error {
 	return &VerifyError{Msg: fmt.Sprintf(format, a...)}
 }
 
-// Verify checks that sig is a valid signature over message in namespace, by a key listed in
-// signers on an entry that names principal, permits namespace and is valid at the time at
-// (research R5: the receipt's minted_at, not the current time). It returns that entry.
+// Verify checks a receipt signature: a valid ssh-ed25519 signature over message in namespace,
+// by a key listed in signers on an entry that names principal, permits namespace and is valid
+// at the time at (research R5: the receipt's minted_at, not the current time). It returns that
+// entry.
 func Verify(message []byte, sig *Signature, namespace, principal string, at time.Time, signers []Signer) (*Signer, error) {
+	return VerifyWith(message, sig, Options{Namespace: namespace, Principal: principal, KeyTypes: receiptKeyTypes, At: at}, signers)
+}
+
+// Options says what VerifyWith accepts.
+type Options struct {
+	Namespace string
+	// Principal the entry must name: a receipt's minted_by (F84), a seal's sealed_by or an
+	// approval's accepted_by (F85). Empty accepts any: the policy and .sops.yaml carry no name.
+	Principal string
+	// KeyTypes the signing key may have.
+	KeyTypes []string
+	// At is the time the entry must be valid at.
+	At time.Time
+	// AtNow says At is the current time, so a refusal says "now" rather than a timestamp that
+	// would differ from one run to the next.
+	AtNow bool
+	// SignersFile names the signers in a refusal: "allowed_signers" (the minter's keys) when
+	// empty, OperatorSignersName for the operator's.
+	SignersFile string
+}
+
+// OperatorSignersName is what a refusal calls the operator's signer file.
+const OperatorSignersName = "the operator signers"
+
+// VerifyWith checks that sig is a valid signature over message as o describes, by a key listed
+// in signers, and returns the entry that allows it. A security-key signature must have the
+// user-presence flag set (F39, research R2): ssh-keygen -Y verify does not check it, Mintmark
+// does.
+func VerifyWith(message []byte, sig *Signature, o Options, signers []Signer) (*Signer, error) {
+	namespace, principal := o.Namespace, o.Principal
 	if sig.Namespace != namespace {
 		return nil, verifyErr("signature namespace is %q, not %q", sig.Namespace, namespace)
 	}
 	if sig.HashAlg != HashAlg {
 		return nil, verifyErr("signature hash is %q, not %q", sig.HashAlg, HashAlg)
 	}
-	if sig.PublicKey.Type() != KeyType || sig.Sig.Format != KeyType {
-		return nil, verifyErr("signature key type is %q, not %q", sig.PublicKey.Type(), KeyType)
+	keyType := sig.PublicKey.Type()
+	if !slices.Contains(o.KeyTypes, keyType) || sig.Sig.Format != keyType {
+		return nil, verifyErr("signature key type is %q, not one of %s", keyType, strings.Join(o.KeyTypes, ", "))
+	}
+	if isSK(keyType) && (len(sig.Sig.Rest) != 5 || sig.Sig.Rest[0]&skUserPresent == 0) {
+		return nil, verifyErr("security-key signature was made without a touch (user-presence flag not set)")
 	}
 	h := sha512.Sum512(message)
 	signed := []byte(magic)
@@ -142,21 +205,32 @@ func Verify(message []byte, sig *Signature, namespace, principal string, at time
 		}
 	}
 	if len(entries) == 0 {
-		return nil, verifyErr("signing key %s is not in allowed_signers", fp)
+		file := o.SignersFile
+		if file == "" {
+			file = "allowed_signers"
+		}
+		return nil, verifyErr("signing key %s is not in %s", fp, file)
 	}
 	var reasons []string
 	for _, e := range entries {
 		switch {
-		case !e.HasPrincipal(principal):
-			reasons = append(reasons, fmt.Sprintf("line %d lists %s, not %s (F84)",
+		case principal != "" && !e.HasPrincipal(principal):
+			reasons = append(reasons, fmt.Sprintf("line %d lists %s, not %s (the signed name must be one of the entry's principals)",
 				e.Line, strings.Join(e.Principals, ","), principal))
 		case !e.PermitsNamespace(namespace):
 			reasons = append(reasons, fmt.Sprintf("line %d does not permit namespace %s", e.Line, namespace))
-		case !e.ValidAt(at):
-			reasons = append(reasons, fmt.Sprintf("line %d is not valid at %s", e.Line, at.UTC().Format(time.RFC3339)))
+		case !e.ValidAt(o.At):
+			when := "at " + o.At.UTC().Format(time.RFC3339)
+			if o.AtNow {
+				when = "now"
+			}
+			reasons = append(reasons, fmt.Sprintf("line %d is not valid %s", e.Line, when))
 		default:
 			return e, nil
 		}
+	}
+	if principal == "" {
+		return nil, verifyErr("signing key %s is not allowed to sign: %s", fp, strings.Join(reasons, "; "))
 	}
 	return nil, verifyErr("signing key %s is not allowed to sign as %s: %s", fp, principal, strings.Join(reasons, "; "))
 }

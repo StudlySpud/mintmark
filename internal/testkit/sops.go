@@ -50,10 +50,13 @@ func EncryptAs(t testing.TB, r *Repo, path, format string, plaintext []byte) {
 
 // Rekey re-encrypts the file's data key to the recipients its .sops.yaml rule now names, as an
 // operator does with sops updatekeys. keyFile is an age identity that can decrypt the file; it
-// is given to the sops process only (research R2).
+// is given to the sops process only (research R2). A dotenv file by Mintmark's naming (.env.sops)
+// is named to sops as dotenv, which it would not guess; other formats go by their extension.
 func Rekey(t testing.TB, r *Repo, path, keyFile string) {
 	t.Helper()
-	run(t, r.Dir, []string{"SOPS_AGE_KEY_FILE=" + keyFile}, nil,
-		"sops", "--disable-version-check", "--config", r.Path(".sops.yaml"),
-		"updatekeys", "-y", "--input-type", "dotenv", path)
+	args := []string{"--disable-version-check", "--config", r.Path(".sops.yaml"), "updatekeys", "-y"}
+	if IsDotenvName(path) {
+		args = append(args, "--input-type", "dotenv")
+	}
+	run(t, r.Dir, []string{"SOPS_AGE_KEY_FILE=" + keyFile}, nil, "sops", append(args, path)...)
 }

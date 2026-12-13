@@ -70,19 +70,25 @@ first, with the reasoning.
 
 ## Building and testing
 
-Milestone 2 is built: the receipt format and `mintmark verify`. Milestone 1, a throwaway spike,
+Milestones 2 and 3 are built: the receipt format and `mintmark verify`, then the operator's
+side (signed policy and `.sops.yaml`, seals, approvals and the operator commands). Milestone 1, a throwaway spike,
 is recorded in
 [docs/decisions/0001-encrypt-with-sops-in-process.md](docs/decisions/0001-encrypt-with-sops-in-process.md).
 
 - Go, one module, one binary (`cmd/mintmark`), everything else under `internal/`.
 - `go build ./...`, `go vet ./...` and `go test ./...` must pass before any change is proposed.
-  `go test -short ./...` skips the slow 1,000-file test; CI runs everything, plus `govulncheck`.
+  `go test -short ./...` skips the slow scale tests; CI runs everything, plus `govulncheck`.
+  A test that runs the built binary from another package (most of `internal/operator` and
+  `internal/verify`) is not re-run by Go's test cache when only `cmd/mintmark` changed: use
+  `-count=1` when proving a test bites.
 - `internal/testkit` makes throwaway keys, repositories and minted files for tests. Run the
-  binary only through `testkit.Verify`: it also checks every run for leaked values, offline and
-  in JSON mode. `internal/archtest` tests the repository itself: no private-key APIs in product
+  binary only through `testkit.Verify`, `testkit.Run`/`RunEnv` or `testkit.RunPTY`: they check
+  every run for leaked values (and `Verify` also offline and in JSON mode). `internal/archtest` tests the repository itself: no private-key APIs in product
   code, pinned actions and tools.
-- Tests need `sops` 3.13.3, `ssh-keygen` and `git` on `PATH`. `scripts/install-tools.sh`
-  installs them (and `govulncheck`) at the pinned versions; CI uses it too. After a `sops`
+- Tests need `sops` 3.13.3, `age-keygen` 1.4.0 (for the local test kit's test), `ssh-keygen`,
+  `ssh-agent`, `ssh-add`, `script` (util-linux) and `git` on `PATH`; a missing one fails the
+  test. `scripts/install-tools.sh` installs `sops`, `age` and `govulncheck` at the pinned
+  versions; CI uses it too. The operator-key tests also use inotify, so they run on Linux. After a `sops`
   version change, `scripts/update-tool-sums.sh` pins the new checksums.
   On a machine whose own Go is older than `go.mod`'s toolchain, add `--link-go` so `go` and
   `govulncheck` agree on the Go version. Call `sops` on `.env.sops` files with

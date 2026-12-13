@@ -2,6 +2,7 @@ package verify
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,40 @@ func BenchmarkVerify1000(b *testing.B) {
 		if v := f.run("main"); v.Result != ResultVerified {
 			b.Fatalf("result %s: %+v", v.Result, v.Failure)
 		}
+	}
+}
+
+// SC-006: 1,000 files, half of them sealed hand-written files, with --base and the operator
+// check, also verify in under 10 seconds.
+func TestVerify_SC006_HalfSealed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds 1,000 secret files; run without -short (CI does)")
+	}
+	f := newSealFixture(t)
+	for i := range scaleFiles {
+		name := fmt.Sprintf("SVC%03d_SECRET_%04d", i/10, i)
+		p := fmt.Sprintf("%ssvc%03d/%s.env.sops", host1, i/10, name)
+		if i%2 == 0 {
+			f.mintAt(p, name, testkit.Fields{})
+			continue
+		}
+		testkit.Encrypt(t, f.r, p, name, testkit.Canary(name))
+		f.seal(p, testkit.SealFields{})
+	}
+	f.commitBase()
+	for i := 1; i < 40; i += 4 { // change ten sealed files
+		name := fmt.Sprintf("SVC%03d_SECRET_%04d", i/10, i)
+		p := fmt.Sprintf("%ssvc%03d/%s.env.sops", host1, i/10, name)
+		testkit.Encrypt(t, f.r, p, name, testkit.Canary(name+"2"))
+		f.seal(p, testkit.SealFields{})
+	}
+	res := f.verify("--base", "main")
+	expectOKBase(t, res)
+	if want := fmt.Sprintf("%d receipts, %d seals", scaleFiles/2, scaleFiles/2); !strings.Contains(string(res.Stdout), want) {
+		t.Errorf("output lacks %q:\n%s", want, res.Stdout[max(0, len(res.Stdout)-300):])
+	}
+	t.Logf("verify --base on %d files, half sealed: %v", scaleFiles, res.Elapsed)
+	if res.Elapsed > 10*time.Second {
+		t.Errorf("verify --base took %v, over SC-006's 10 s", res.Elapsed)
 	}
 }

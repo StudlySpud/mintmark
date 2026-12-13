@@ -30,3 +30,21 @@ func TestOffline_BaseMode(t *testing.T) {
 	f.mint("MYAPP_DB_KEY", testkit.Fields{Rotation: "forbidden"})
 	expectFail(t, f.verify("--base", "main"), CheckRotation, p)
 }
+
+// TestOffline_OperatorScenarios: a run with seals, an approved forbidden change and check 8 on a
+// signed .sops.yaml and policy is the same offline (F15; testkit.Verify runs it both ways).
+func TestOffline_OperatorScenarios(t *testing.T) {
+	f := newSealFixture(t)
+	f.writePolicy(f.policyFor(""))
+	p := hand + "mail.env.sops"
+	f.handDotenv(p)
+	f.seal(p, testkit.SealFields{})
+	d := f.mint("MYAPP_DATA_KEY", testkit.Fields{Rotation: "forbidden"})
+	from := testkit.ContentHash(f.r.ReadFile(d))
+	f.commitBase()
+	f.mint("MYAPP_DATA_KEY", testkit.Fields{Rotation: "forbidden", MintedAt: "2026-12-08T01:02:03Z"})
+	testkit.Approve(t, f.r, d, f.op.Signer(), testkit.ApprovalFields{MintedFor: "app-host-01", Name: "MYAPP_DATA_KEY",
+		FromSHA256: from, ToSHA256: testkit.ContentHash(f.r.ReadFile(d)), AcceptedBy: "alice"})
+	expectOKBase(t, f.verify("--base", "main"))
+	f.verify("--signed-by", f.op.Fingerprint(t))
+}

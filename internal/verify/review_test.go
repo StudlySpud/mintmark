@@ -21,7 +21,7 @@ func TestVerify_Review_F14_1_LargeSOPSFileIsSeen(t *testing.T) {
 	}
 	b.WriteString("sops:\n    mac: ENC[AES256_GCM,data:QUJD,iv:QUJD,tag:QUJD,type:str]\n    version: 3.13.3\n")
 	f.r.WriteFile("config/app.yaml", []byte(b.String()))
-	expectFail(t, f.verify(), CheckPairing, "config/app.yaml", "without a receipt")
+	expectFail(t, f.verify(), CheckPairing, "config/app.yaml", "neither a receipt nor a seal")
 	// The same from the base: a large file there is read the same way.
 	f.commitBase()
 	f.r.Git("rm", "-q", "config/app.yaml")

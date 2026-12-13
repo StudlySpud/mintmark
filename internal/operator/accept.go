@@ -1,0 +1,294 @@
+package operator
+
+import (
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/StudlySpud/mintmark/internal/approval"
+	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/seal"
+	"github.com/StudlySpud/mintmark/internal/signers"
+	"github.com/StudlySpud/mintmark/internal/sopsfile"
+)
+
+// AcceptOptions are mintmark accept's flags and file.
+type AcceptOptions struct {
+	Repo, Base, Key, OperatorSigners string
+	Reason                           string // --reason; empty: asked on the terminal
+	Confirm                          ConfirmOptions
+	File                             string
+}
+
+// version is one side of the transition an approval covers.
+type version struct {
+	hash string
+	at   time.Time
+	ref  string // where it is: the base ref, or "this change"
+}
+
+// Accept writes <file>.accept, the operator's signed approval of the one transition the file
+// makes between the base and the working tree: a forbidden secret given new content, or a
+// rollback to an older receipt or seal (FR-024, F83). It refuses when no approval is needed.
+func Accept(io *IO, o AcceptOptions) int {
+	repo, err := Repo(o.Repo)
+	if err != nil {
+		return report(io, err)
+	}
+	abs, err := evalAbs(repo)
+	if err != nil {
+		return report(io, CannotRun("cannot resolve %s", repo))
+	}
+	rel, err := repoRel(abs, o.File)
+	if err != nil {
+		return report(io, err)
+	}
+	if !isSOPSFile(repo, rel) {
+		return report(io, CannotRun("%s is not a SOPS-encrypted file, so there is nothing to approve. Nothing was written.", rel))
+	}
+	base := o.Base
+	if base == "" {
+		base = "main"
+	}
+	commit, err := gitread.Open(repo, base)
+	if err != nil {
+		return report(io, CannotRun("%v", err))
+	}
+
+	fields, from, to, why, err := transition(repo, rel, commit)
+	if err != nil {
+		return report(io, err)
+	}
+
+	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
+	if err != nil {
+		return report(io, err)
+	}
+	if fields.Sealed() {
+		fmt.Fprintf(io.Stdout, "approval for the sealed file %s (%s)\n", rel, why)
+	} else {
+		fmt.Fprintf(io.Stdout, "approval for %s minted for %s (%s)\n", fields.Name, fields.MintedFor, why)
+	}
+	verb := "minted"
+	if fields.Sealed() {
+		verb = "sealed"
+	}
+	for _, v := range []struct {
+		label string
+		v     version
+	}{{"from", from}, {"to", to}} {
+		fmt.Fprintf(io.Stdout, "  %-4s  content_sha256 %s  %s %s  (%s)\n", v.label, v.v.hash, verb, v.v.at.UTC().Format(receipt.TimeLayout), v.v.ref)
+	}
+
+	reason := o.Reason
+	if reason == "" {
+		if o.Confirm.Yes || o.Confirm.DryRun || !io.IsTerminal() {
+			if !o.Confirm.DryRun {
+				return report(io, CannotRun("no reason given: give --reason, or run on a terminal to type it. Nothing was written."))
+			}
+			reason = "(dry run)"
+		} else {
+			fmt.Fprint(io.Stdout, "Reason (1 to 200 characters, kept in the approval): ")
+			reason = strings.TrimSpace(readLine(io.Stdin))
+		}
+	}
+	if err := receipt.CheckComment(reason); err != nil {
+		return report(io, CannotRun("the reason %v: it is 1 to 200 characters of printable text, with no leading or trailing space. Nothing was written.", err))
+	}
+
+	var plan Plan
+	plan.Add("accept", rel, "writes "+rel+approvalSuffix)
+	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
+		return code
+	}
+	fields.Reason, fields.AcceptedBy = reason, op.name
+	fields.AcceptedAt = time.Now().UTC().Truncate(time.Second)
+	m := approval.Emit(fields)
+	sig, err := op.signVerified(approval.Namespace, m)
+	if err != nil {
+		return report(io, Failed("%s: %v; the approval was not written", rel, err))
+	}
+	if err := signers.WriteAtomic(filepath.Join(repo, filepath.FromSlash(rel))+approvalSuffix, approval.Assemble(m, sig), 0o644); err != nil {
+		return report(io, Failed("writing %s%s: %v", rel, approvalSuffix, err))
+	}
+	fmt.Fprintf(io.Stdout, "wrote %s%s\n", rel, approvalSuffix)
+	return ClosingVerify(io, repo, true)
+}
+
+const approvalSuffix = ".accept"
+
+// transition works out what the approval covers, never decrypting: for a minted file, by its
+// receipt's minted_for and name, against the base's receipt for that identity; for a sealed
+// file, by path. why says which kind of change needs approving.
+func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, from, to version, why string, err error) {
+	data, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)))
+	if err != nil {
+		return f, from, to, "", CannotRun("reading %s: %v", rel, err)
+	}
+	baseRef := commit.Ref()
+	switch {
+	case exists(repo, rel+".mint"):
+		rdata, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)) + ".mint")
+		if err != nil {
+			return f, from, to, "", CannotRun("reading %s.mint: %v", rel, err)
+		}
+		rc, err := receipt.Parse(rdata)
+		if err != nil {
+			return f, from, to, "", CannotRun("%s.mint: %v", rel, err)
+		}
+		file, err := sopsfile.Parse(rel, data)
+		if err != nil {
+			return f, from, to, "", CannotRun("%s: %v", rel, err)
+		}
+		bfile, brc, err := baseMinted(commit, rc.MintedFor, rc.Name)
+		if err != nil {
+			return f, from, to, "", err
+		}
+		if brc == nil {
+			return f, from, to, "", Failed("%s for %s is not at %s: a new secret needs no approval. Nothing was written.", rc.Name, rc.MintedFor, baseRef)
+		}
+		f.MintedFor, f.Name = rc.MintedFor, rc.Name
+		from = version{bfile.ContentHash, brc.MintedAt, baseRef}
+		to = version{file.ContentHash, rc.MintedAt, "this change"}
+		switch {
+		case from.hash == to.hash:
+			return f, from, to, "", Failed("%s has the same content as at %s: there is no change to approve. Nothing was written.", rel, baseRef)
+		case to.at.Before(from.at):
+			why = "a rollback to an older receipt"
+		case brc.Rotation == receipt.RotationForbidden:
+			why = "rotation: forbidden at " + baseRef
+		default:
+			return f, from, to, "", Failed("%s is rotation: allowed at %s, and this is not a rollback: the change needs no approval. Nothing was written.", rel, baseRef)
+		}
+	case exists(repo, rel+".seal"):
+		sdata, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)) + ".seal")
+		if err != nil {
+			return f, from, to, "", CannotRun("reading %s.seal: %v", rel, err)
+		}
+		s, err := seal.Parse(sdata)
+		if err != nil {
+			return f, from, to, "", CannotRun("%s.seal: %v", rel, err)
+		}
+		hash, err := sealedHash(rel, data)
+		if err != nil {
+			return f, from, to, "", CannotRun("%s: %v", rel, err)
+		}
+		bdata, ok, err1 := commit.Read(rel, sopsfile.MaxFileSize)
+		bseal, ok2, err2 := commit.Read(rel+".seal", seal.MaxSize)
+		if err1 != nil || err2 != nil {
+			return f, from, to, "", CannotRun("reading %s at %s: %v", rel, baseRef, firstErr(err1, err2))
+		}
+		if !ok || !ok2 {
+			return f, from, to, "", Failed("%s is not sealed at %s: a new file needs no approval. Nothing was written.", rel, baseRef)
+		}
+		bs, err := seal.Parse(bseal)
+		if err != nil {
+			return f, from, to, "", CannotRun("%s.seal at %s: %v", rel, baseRef, err)
+		}
+		bhash, err := sealedHash(rel, bdata)
+		if err != nil {
+			return f, from, to, "", CannotRun("%s at %s: %v", rel, baseRef, err)
+		}
+		f.Path = rel
+		from = version{bhash, bs.SealedAt, baseRef}
+		to = version{hash, s.SealedAt, "this change"}
+		switch {
+		case from.hash == to.hash:
+			return f, from, to, "", Failed("%s has the same content as at %s: there is no change to approve. Nothing was written.", rel, baseRef)
+		case !to.at.Before(from.at):
+			return f, from, to, "", Failed("%s is sealed again with new content, which needs no approval; only a rollback to an\nolder seal does. Nothing was written.", rel)
+		}
+		why = "a rollback to an older seal"
+	default:
+		return f, from, to, "", CannotRun("%s has neither a receipt nor a seal: run mintmark seal on it first. Nothing was written.", rel)
+	}
+	f.FromSHA256, f.ToSHA256 = from.hash, to.hash
+	return f, from, to, why, nil
+}
+
+// baseMinted finds the base's receipt for an identity, and its file. nil when there is none.
+func baseMinted(commit *gitread.Commit, mintedFor, name string) (*sopsfile.File, *receipt.Receipt, error) {
+	files, err := commit.Files()
+	if err != nil {
+		return nil, nil, CannotRun("%v", err)
+	}
+	var mints []gitread.File
+	for _, file := range files {
+		if strings.HasSuffix(file.Path, ".mint") && file.Mode == gitread.Regular {
+			mints = append(mints, file)
+		}
+	}
+	var found *receipt.Receipt
+	var at string
+	err = commit.ReadAll(mints, receipt.MaxSize, func(file gitread.File, c gitread.Content) error {
+		if found != nil {
+			return nil
+		}
+		if rc, err := receipt.Parse(c.Head); err == nil && rc.MintedFor == mintedFor && rc.Name == name {
+			found, at = rc, strings.TrimSuffix(file.Path, ".mint")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, CannotRun("%v", err)
+	}
+	if found == nil {
+		return nil, nil, nil
+	}
+	data, ok, err := commit.Read(at, sopsfile.MaxFileSize)
+	if err != nil || !ok {
+		return nil, nil, CannotRun("%s at %s cannot be read", at, commit.Ref())
+	}
+	file, err := sopsfile.Parse(at, data)
+	if err != nil {
+		return nil, nil, CannotRun("%s at %s: %v", at, commit.Ref(), err)
+	}
+	return file, found, nil
+}
+
+// sealedHash is a sealed file's content hash, as its seal records it (F65, F72).
+func sealedHash(rel string, data []byte) (string, error) {
+	if sopsfile.FormatFor(rel) == sopsfile.FormatDotenv {
+		f, err := sopsfile.ParseSealed(rel, data)
+		if err != nil {
+			return "", err
+		}
+		return f.ContentHash, nil
+	}
+	m, err := sopsfile.Metadata(rel, data)
+	if err != nil {
+		return "", err
+	}
+	return m.ContentHash, nil
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// readLine reads one line a byte at a time, so that a later prompt still sees what follows.
+func readLine(r io.Reader) string {
+	var b strings.Builder
+	one := make([]byte, 1)
+	for b.Len() < 4096 {
+		n, err := r.Read(one)
+		if n == 1 {
+			if one[0] == '\n' {
+				break
+			}
+			b.WriteByte(one[0])
+		}
+		if err != nil {
+			break
+		}
+	}
+	return b.String()
+}
