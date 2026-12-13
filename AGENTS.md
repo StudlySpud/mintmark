@@ -49,12 +49,23 @@ first, with the reasoning.
 
 ## Building and testing
 
-Not built yet. Milestone 1, a throwaway spike, is done: its outcome is
+Milestone 2 is built: the receipt format and `mintmark verify`. Milestone 1, a throwaway spike,
+is recorded in
 [docs/decisions/0001-encrypt-with-sops-in-process.md](docs/decisions/0001-encrypt-with-sops-in-process.md).
-Milestone 2 starts the real code. Planned:
 
 - Go, one module, one binary (`cmd/mintmark`), everything else under `internal/`.
-- `go build ./...` and `go test ./...` must pass before any change is proposed.
+- `go build ./...`, `go vet ./...` and `go test ./...` must pass before any change is proposed.
+  `go test -short ./...` skips the slow 1,000-file test; CI runs everything, plus `govulncheck`.
+- `internal/testkit` makes throwaway keys, repositories and minted files for tests. Run the
+  binary only through `testkit.Verify`: it also checks every run for leaked values, offline and
+  in JSON mode. `internal/archtest` tests the repository itself: no private-key APIs in product
+  code, pinned actions and tools.
+- Tests need `sops` 3.13.3, `ssh-keygen` and `git` on `PATH`. `scripts/install-tools.sh`
+  installs them (and `govulncheck`) at the pinned versions; CI uses it too. After a `sops`
+  version change, `scripts/update-tool-sums.sh` pins the new checksums.
+  On a machine whose own Go is older than `go.mod`'s toolchain, add `--link-go` so `go` and
+  `govulncheck` agree on the Go version. Call `sops` on `.env.sops` files with
+  `--input-type dotenv`, since it guesses the format from the extension.
 - Tests enforce the promises, not only the features (N12). In particular, every success and
   failure path is checked for secret values leaking into logs and responses.
 
@@ -66,6 +77,10 @@ Milestone 2 starts the real code. Planned:
   `myapp`, `mint.example.com`).
 - **Minted-file fixtures keep LF line endings.** `.gitattributes` protects them; do not change it.
 - **Dependencies are pinned** and kept to what the product spec needs.
+- **Document as you build.** A milestone is not done until its as-built documentation is: its
+  contracts copied into `docs/reference/`, and the README and operator guide updated for what
+  it shipped (product spec section 14). Follow-ups that belong to a later milestone go in a
+  GitHub issue naming that milestone, not only in a conversation.
 - Update [CHANGELOG.md](CHANGELOG.md) under *Unreleased* for changes to the software: its
   behaviour, commands, API or file formats. One short line each. Spec and process edits do not
   go there; changes to the product spec go in its revision history (section 17).

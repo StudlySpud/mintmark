@@ -246,8 +246,8 @@ it, and why it exists. The requirements in section 4 define each in detail.
 | Approval, `<file>.accept` | the operator | an operator key | `verify`, `render` | "The operator approves this one change to a `rotation: forbidden` secret, or this rollback" (F83) |
 | Secrets index, `hosts/HOST/secrets/mintmark.index` | Mintmark's commands | none (derived, checked by `verify`) | the deploy tool | One file that changes whenever a secret changes, for deploy tools that track named files (F81) |
 | `.sops.yaml` and `.sops.yaml.sig` | the operator | an operator key | `sops`, the minter, `verify`, `render` | Who can decrypt each path (F28, F42) |
-| `allowed_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The minter's public signing keys, for CI (F33, F59) |
-| Operator signers file | the operator | none (a trust file) | CI's `verify`, from the base branch | The operator's public keys, for CI (F43, F59) |
+| `.mintmark/allowed_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The minter's public signing keys, for CI (F33, F59) |
+| Operator signers file, `.mintmark/operator_signers` | the operator | none (a trust file) | CI's `verify`, from the base branch | The operator's public keys, for CI (F43, F59) |
 | `.gitignore`, `.gitattributes`, `CODEOWNERS` | the integrator | none | Git, the Git host | Keep `.env` out of Git, line endings untouched, trust files reviewed (section 8) |
 
 **On the minter's host:**
@@ -360,6 +360,7 @@ receipt closes this gap.
   minted_for: app-host-02
   rotation: allowed
   requester: agent-cloud
+  minted_by: mint-01
   request_id: 0b7d6c1e-...-3f2a
   minted_at: 2026-12-03T04:05:06Z
   comment: Signs login sessions. Changing it logs everyone out.
@@ -386,6 +387,14 @@ receipt closes this gap.
   (F14, check 4), so an unchanged copy passes at another host's path only if the two hosts have
   identical recipients, which the policy refuses (F74). Binding the path in v0.3 added nothing
   beyond this, and cost an operator-signed move note for every move.
+- **F84 (must). The receipt names its minter.** `minted_by` is the minter's name, set by the
+  operator in `mintmark.yaml` when the minter is installed (section 6.2), so a reviewer reading a
+  receipt sees which minter made it, which matters once there is more than one. The verifier
+  requires `minted_by` to be one of the **principals** of the `allowed_signers` entry whose key
+  verified the signature. The name is therefore not taken on the minter's word: the pairing of
+  name and key comes from a file the operator placed (F58, F59). A replacement signing key
+  (F34) is added under the same name, so old and new receipts read alike; a renamed minter keeps
+  its old name as a second principal on its key's line, or its earlier receipts stop verifying.
 - **F13 (must).** The receipt contains the name, never the value. It also carries the secret's
   optional comment, as `comment: text`, so reviewers can read what the secret is for and the
   signature covers it. Because comments are free text in a signed line-based file, the request
@@ -446,7 +455,11 @@ any file in its own branch. It cannot write the deploy hosts, the minter's data 
 Git host's settings, so those are where the roots of trust sit.
 
 - **F14 (must).** `mintmark verify` checks every **secret file** under the paths it is given
-  (default: the whole repository), and fails with a clear message on the first problem. A
+  (default: the whole repository), and fails with a clear message on the first problem. The
+  repository is what Git would commit: tracked files, and untracked files that `.gitignore` does
+  not exclude, read from the working tree. Ignored files are not part of it, so a host's
+  rendered `.env` or a developer's local one is not read, while a file force-added with
+  `git add -f` is tracked and checked like any other. `verify` therefore needs a Git checkout. A
   secret file is **any SOPS-encrypted file**, recognised by its SOPS metadata whatever its name
   or format: a minted file, a hand-written `.env.sops`, or an encrypted YAML or JSON
   configuration file. Most checks below concern the **dotenv** secret files (`.env.sops` and
@@ -542,6 +555,15 @@ Git host's settings, so those are where the roots of trust sit.
   but a change to one passes only with a valid seal by an operator key from the base ref (check
   2), so a requester cannot change one either.
 
+  **A trust file changes alone.** A change to a trust file is merged only by the operator
+  overriding the failed check, and the verifier stops at that check, so nothing else in the same
+  change would be checked against the trust files being approved: a change could add a minter
+  key and receipts signed by it together. So when a trust-file failure comes with changes to any
+  other file, the failure lists those files and says to change trust files in a change of their
+  own. The legitimate flow is two changes: the trust file alone, merged deliberately; then the
+  files that rely on it, checked against it as the base. A re-key accepted under the exception
+  below is not a failure, so its `.sops.yaml` and the re-keyed files travel together.
+
   **One exception, for re-keying (F67):** with `--operator-signers`, a change to `.sops.yaml` is
   accepted when the new `.sops.yaml` carries a valid operator signature by a key in the
   operator signers file **read from the base ref**. The changed `.sops.yaml` is then used for
@@ -559,6 +581,24 @@ Git host's settings, so those are where the roots of trust sit.
   (`mintmark/v1`). A verifier accepts **every receipt version ever issued**, so upgrading
   Mintmark never invalidates files already committed. A new version is added alongside, never
   in place of, an old one. The same applies to seals and to the policy signature namespaces.
+
+  How a format evolves:
+  - **Versions are frozen and self-contained.** A version's fields, which of them are
+    required, its content-hash definition and its checks never change once it is issued. A
+    receipt is judged only by the rules of the version it states, so a field a later version
+    requires is never demanded of an earlier receipt. The signature namespace equals the
+    version line, so a signature made for one version can never be read as another. A version's
+    grammar admits no unknown fields: anything new is a new version, never an optional extra an
+    older verifier would silently skip.
+  - **New requirements reach existing repositories only through added files.** A rule that
+    only a newer version can meet applies, with `--base`, to receipts **added** by the change
+    being checked, never to those already committed: a `rotation: forbidden` secret cannot be
+    minted again, so its receipt must keep verifying as issued.
+  - **Verifiers are upgraded before minters.** A verifier refuses a version it does not know, so
+    a new version is rolled out in order: release a verifier that accepts it, upgrade CI and every
+    deploy host, then switch the minter to issue it. The version the minter issues is a setting
+    in `mintmark.yaml`, defaulting to the newest version that has been released for at least one
+    full release cycle.
 
 ### 4.4 API tokens and their administration
 
@@ -583,8 +623,13 @@ Git host's settings, so those are where the roots of trust sit.
   `token list` shows, for every token: its id, its **name** (who it was issued to), permitted
   hosts, created, expires, last used, and whether it is revoked. Never the token itself.
 
+  A token's name matches `^[a-z0-9][a-z0-9-]{0,62}$` and is **unique among every token ever
+  created**, revoked ones included, so a name always means one credential. It is what a
+  receipt's `requester` records (F11); the receipt's `request_id` leads to the token's id
+  through the audit log.
+
 - **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a short public identifier used in
-  logs and receipts; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
+  logs; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
   (GitHub's, gitleaks and others) recognise a leaked token.
 - **F21 (must).** The full token is printed **once**, at creation, and never again. The minter
   stores only its SHA-256 hash (sufficient for a 256-bit random secret; a slow password hash
@@ -672,10 +717,12 @@ outside Mintmark.
   fingerprint. Alternatively, a key file supplied by the operator is used.
 - **F32 (must).** The private signing key never leaves the minter: no API returns it and no log
   prints it.
-- **F33 (must).** `GET /v1/signing-key` returns the public key and fingerprint, so the operator
+- **F33 (must).** `GET /v1/signing-key` returns the minter's name (F84), public key and fingerprint, so the operator
   can pin it on each deploy host (F58) and add it to the repository's `allowed_signers` for CI.
   `docker exec mintmark mintmark signing-key show` prints the same, from inside the container,
-  for checking a fingerprint against something the network cannot alter.
+  for checking a fingerprint against something the network cannot alter. Both give the
+  `allowed_signers` line to use, with the minter's name as its principal:
+  `mint-01 namespaces="mintmark/v1" ssh-ed25519 AAAA…`.
 - **Signatures and quantum computers.** The signing key and operator keys are Ed25519 (or a
   hardware-backed equivalent, F39), which is not post-quantum. That is accepted for v1, because a
   signature can only be forged by a quantum computer that exists at the moment of the attack:
@@ -689,9 +736,9 @@ outside Mintmark.
   as the old public key stays in those files; SSH's `valid-before` option can mark it as no
   longer accepted for new signatures. The README documents this rotation.
 - **F58 (must). Pinning the key on a deploy host.** `mintmark trust add` fetches the public key
-  from a minter, shows its fingerprint, and writes it to the host's pinned file only after the
-  operator confirms the fingerprint matches what `signing-key show` printed on the minter's own
-  host. This is trust on first use, as SSH does for a new server:
+  from a minter, shows its name and fingerprint, and writes it to the host's pinned file, with
+  the name as its principal (F84), only after the operator confirms both match what
+  `signing-key show` printed on the minter's own host. This is trust on first use, as SSH does for a new server:
 
   ```bash
   mintmark trust add --server https://mint.example.com --out /etc/mintmark/allowed_signers
@@ -1389,13 +1436,13 @@ Validation, all of it **must**, every failure refusing the whole request:
 | Field | Rule |
 |---|---|
 | Body | `Content-Type: application/json`; at most 16 KiB; valid UTF-8; strict JSON parsing; **unknown fields rejected**; duplicate keys rejected |
-| `host` | Exactly equals a host in the signed policy, and is permitted for the token |
+| `host` | Exactly equals a host in the signed policy, and is permitted for the token. Host names in the policy match `^[a-z0-9][a-z0-9.-]{0,62}$` |
 | `service` | `^[a-z0-9][a-z0-9-]{0,62}$` |
 | `secrets` | 1 to 32 entries |
 | `name` | `^[A-Z][A-Z0-9_]{0,63}$`; unique within the request; must not start with `SOPS_`; must not end with any configured unencrypted suffix (default `_unencrypted`); must start with the service prefix when the policy requires it (F64) |
 | `type` | One of the types in F3 |
 | `bytes` / `length` | Present for the types that take it, absent otherwise, within bounds |
-| `comment` | Optional; at most 200 characters; printable characters only, no newline or control characters. Written into the receipt, never into the encrypted file (F13) |
+| `comment` | Optional; 1 to 200 characters; printable characters only: Unicode graphic characters and the ASCII space, no control or format characters (such as bidirectional overrides), no leading or trailing space. Written into the receipt, never into the encrypted file (F13) |
 | `rotation` | Required on every secret; `allowed` or `forbidden` (section 4.9) |
 | `dry_run` | Optional boolean |
 
@@ -1493,6 +1540,7 @@ hosts:                                     # no two may have identical recipient
 `mintmark.yaml`, unsigned:
 
 ```yaml
+name: mint-01            # this minter's name, in every receipt it signs (F84)
 listen: ":8080"
 
 # Requests arriving from these addresses may set X-Forwarded-For / X-Forwarded-Proto.
@@ -1515,8 +1563,8 @@ log:
 
 Two kinds of problem, handled differently:
 
-- **Fatal: the process exits.** The operational configuration does not parse or has unknown
-  keys; a supplied signing key file is readable by group or others; the data directory is
+- **Fatal: the process exits.** The operational configuration does not parse, has unknown
+  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84); a supplied signing key file is readable by group or others; the data directory is
   not writable; or `/etc/sops/audit.yaml` exists (SOPS's own audit feature, out of scope,
   section 10). Nothing can be fixed from inside the container, so exiting is the honest signal.
 - **Not ready: the process stays up but mints nothing.** No operator key is trusted yet; the
@@ -1775,15 +1823,23 @@ repository. The README must list these obligations, and v1 ships an example of e
    feedback for mistakes, not the guard against a hostile change: a change can edit the CI
    workflow too. The host's `render` is the guard.
 4. **The decrypted `.env` is never committed.** `render` writes plaintext into the repository
-   checkout on the host, so `.gitignore` must exclude every `.env` it writes (`hosts/*/.env`, or
-   the layout's equivalent). As a guard for hosts that can push, `mintmark verify` fails if the
-   repository holds any file named `.env` that is not SOPS-encrypted.
+   checkout on the host, so `.gitignore` excludes every `.env`, at any depth:
+
+   ```text
+   .env
+   ```
+
+   As a guard against one committed anyway (force-added, or on a host that can push),
+   `mintmark verify` fails if the repository holds any file named `.env` that is not
+   SOPS-encrypted (F14: ignored files are not part of the repository, so `verify` does not read
+   them).
 5. **Trust files and CI workflows need the operator's review, enforced by the Git host.** The
    trust files are `.sops.yaml` (who can decrypt), `allowed_signers` (whose receipts count in
    CI) and the operator signers file. A `CODEOWNERS` rule naming the operator for those files and
    for the CI workflow files, plus a branch rule requiring code-owner review, is strongly
    recommended. GitHub reads `CODEOWNERS` from the **base** branch, so a change cannot remove
-   itself from the rule. The operator signatures on the policy, `.sops.yaml` and seals are a
+   itself from the rule. Change a trust file in a change of its own, never bundled with other
+   files: `verify` stops at the trust file, so it does not check the rest (F59). The operator signatures on the policy, `.sops.yaml` and seals are a
    further line behind that review (section 4.8): a bad change that is merged anyway is refused
    by the minter or the host unless the operator signed it.
 6. **Compose files reference minted secrets the strict way:** `${MYAPP_JWT_SECRET:?minted}`, so a
@@ -1903,7 +1959,8 @@ order. Each step depends on the one before it. The README turns this into a walk
    then **seal the existing hand-written secret files**, of every format: `mintmark seal --all`
    (F76). Each needs one touch.
 5. **Record the minter's signing key.** Note the fingerprint from `docker exec mintmark mintmark
-   signing-key show`. Commit the public key to the repository's `allowed_signers` for CI.
+   signing-key show`. Commit the `allowed_signers` line it prints, with the minter's name as
+   principal (F84), to the repository's `.mintmark/allowed_signers` for CI.
 6. **Set up each deploy host:** pin the minter's key with `mintmark trust add`, confirming the
    fingerprint from step 5 (F58), and the operator's key with `mintmark trust add-operator`;
    start its ledger with `render --init-ledger` on its first deploy; then replace the host's
@@ -2151,6 +2208,9 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
 - **The operator guide** (`docs/operator-guide.md`): the runbooks of F80, one per operator
   task, each written and checked against the local test kit in the milestone that builds its
   commands, and collected for the release.
+- **The reference** (`docs/reference/`): every file format, command and API exactly as built,
+  from each milestone's contracts (section 14). With the README and the operator guide it
+  replaces this spec as the description of Mintmark at v1.
 - **The skill** (F56) and **integration examples**: a CI step, a deploy-time verify and decrypt
   script, and a `.gitattributes` and `CODEOWNERS` to copy.
 - **The local test kit** (`examples/local/`, section 14): runs the whole system on one computer
@@ -2167,6 +2227,14 @@ throwaway keys and the example hosts (`app-host-01`, `app-host-02`, `lab-host`),
 infrastructure. A **local test kit** (a script and a compose file under `examples/local/`)
 generates throwaway age keys, an operator SSH key and a signing key, signs an example policy,
 and starts the minter. It arrives with milestone 3 and grows with each milestone after.
+
+**Documentation is written as the product is built.** When a milestone merges, its feature
+spec's contracts (formats, commands, APIs) move into the reference (`docs/reference/`), and the
+README and operator guide gain the sections for what it shipped. The as-built documents grow
+with the code, so the release edits and assembles them rather than reconstructing six
+milestones from notes. Decisions that change what users see are made in this spec first, as
+always; follow-ups found along the way are tracked as issues naming the milestone that owns
+them.
 
 **No shortcuts for development.** There is never an unsigned-policy mode, an unauthenticated
 mode, or any other switch that weakens a check "for testing". The local test kit makes the real
@@ -2188,7 +2256,8 @@ with minting rather than after it.
    start.
    Also the first real code, so it brings the repository's own CI: every
    push and pull request runs the build, `go vet`, the tests and `govulncheck`, with the pinned
-   `sops` command line installed; workflow actions are pinned by commit; and Renovate raises
+   `sops` command line installed, and the same runs weekly so newly published vulnerabilities
+   are found between changes; workflow actions are pinned by commit; and Renovate raises
    dependency updates (N10).
 3. **Operator-signed policy.** The policy format (4.8), signing and checking it
    (`mintmark policy check`), signed `.sops.yaml` (F42, F43), `allow_classic_recipients` (F66),
@@ -2212,9 +2281,11 @@ with minting rather than after it.
    ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
    4.14). With this milestone the local test kit runs the
    whole loop: mint, verify, render, compose up.
-7. **Release:** binaries, signed image, SBOM, skill, README, integration examples and the SOPS
-   upgrade runbook (N10, N11, section 13). Ready to share. Mostly release engineering and
-   writing; its feature spec may be little more than a checklist.
+7. **Release:** binaries, signed image, SBOM, skill, integration examples and the SOPS upgrade
+   runbook (N10, N11, section 13), and a final pass over the README, operator guide and
+   reference built up since milestone 2, checked against the released binary. Ready to share.
+   Mostly release engineering and editing; its feature spec may be little more than a
+   checklist.
 
 ## 15. Done when (v1)
 
@@ -2335,6 +2406,7 @@ them. Feature specs cite these numbers.
 | F81 | must | Secrets index | 4.14 |
 | F82 | must | Minter reports its loaded trust files | 4.14 |
 | F83 | must | Operator-signed approvals | 4.14 |
+| F84 | must | The receipt names its minter | 4.2 |
 
 ### Non-functional requirements
 
@@ -2372,6 +2444,18 @@ them. Feature specs cite these numbers.
 Changes to this spec between drafts. Retired with the spec when v1 is released; the software's
 own changes are in `CHANGELOG.md`.
 
+- **Since v0.4**: the repository's trust files for CI live in `.mintmark/` (section 3.4),
+  mirroring `/etc/mintmark/` on hosts. Receipts record the token's name as `requester`, not its
+  id; token names are unique for good (F20). Patterns for host and token names, and an exact
+  comment rule (5.2). Receipts name their minter in `minted_by`, checked against the principal
+  of the verifying key in `allowed_signers` (F84). How receipt and seal formats evolve without
+  invalidating committed files (F61). Decided while planning milestone 2. `verify` reads the
+  files Git would commit, not every file in the directory, so ignored files such as a host's
+  rendered `.env` are not checked; `.gitignore` excludes `.env` at any depth (F14, section 8).
+  CI also runs weekly, for new vulnerabilities (section 14, milestone 2). Documentation is
+  written milestone by milestone, and the reference (`docs/reference/`) is a named deliverable
+  (sections 13 and 14). A trust file changes in a change of its own: a trust-file failure lists
+  any other files the change touches (F59, section 8). Found while building milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

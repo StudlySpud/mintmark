@@ -67,8 +67,71 @@ The constraints are not negotiable:
 
 ## Status
 
-**Design stage. Nothing is built yet.** The design is in
-[docs/product-spec.md](docs/product-spec.md), and its milestones (section 14) are the build order.
+**Under construction.** The design is in [docs/product-spec.md](docs/product-spec.md), and its
+milestones (section 14) are the build order. Built so far (milestone 2): the `mintmark/v1`
+receipt format and **`mintmark verify`**, which checks a repository's minted files in CI. The
+minter itself, operator signatures, seals and `mintmark render` come in later milestones. The
+exact formats and commands as built are in [docs/reference/](docs/reference/README.md).
+
+## Checking a repository with `mintmark verify`
+
+`mintmark verify` checks every SOPS-encrypted file in a repository against its signed receipt. It
+never decrypts, needs no private key and makes no network connection. There are no releases
+yet; build it with Go from a checkout: `go build -o mintmark ./cmd/mintmark`.
+
+The repository needs two trust files, both reviewed by the operator (`CODEOWNERS`):
+
+- `.sops.yaml`, as SOPS already uses it: which age recipients each path is encrypted to.
+- `.mintmark/allowed_signers`: the minter's public signing key, under the minter's name. One
+  line per minter, as the minter prints it:
+
+  ```text
+  mint-01 namespaces="mintmark/v1" ssh-ed25519 AAAAC3Nz...
+  ```
+
+  A receipt verifies only if its `minted_by` names an entry whose key signed it. To retire a
+  key on schedule, add `valid-before="20270101000000Z"` (always UTC, ending in `Z`): receipts
+  minted before then keep verifying. If a key may be **stolen**, remove its line instead: a thief
+  can sign any date. The full rules are in
+  [docs/reference/allowed-signers.md](docs/reference/allowed-signers.md).
+
+### In CI
+
+Run it on every pull request with `--base`, so that trust files are read from the branch being
+merged into, never from the change itself, and so that a secret marked `rotation: forbidden`
+cannot be given a new value. It needs the base branch's history:
+
+```yaml
+- uses: actions/checkout@<commit> # pin by commit
+  with:
+    fetch-depth: 0 # verify --base reads the base branch
+- run: mintmark verify --base "origin/${{ github.base_ref }}"
+```
+
+It prints which secrets the change adds, rotates, re-keys, moves or deletes, and exits 0
+(verified), 1 (a check failed, with the reason) or 2 (could not run, such as a shallow clone).
+A change to `.sops.yaml` or anything under `.mintmark/` always fails, for the operator to review
+and merge deliberately: make such changes in a pull request of their own. `--json` gives the
+same as one JSON object. Details: [docs/reference/verify.md](docs/reference/verify.md).
+
+### By hand
+
+A receipt can be checked with standard tools, without Mintmark:
+
+```bash
+r=hosts/app-host-01/secrets/myapp/MYAPP_JWT_SECRET.env.sops.mint
+sed '/^$/,$d' "$r" > manifest                  # the signed part
+sed '1,/^$/d' "$r" > signature                 # the signature
+m=$(sed -n 's/^minted_by: //p' manifest)       # the minter it claims
+ssh-keygen -Y verify -f .mintmark/allowed_signers -I "$m" -n mintmark/v1 -s signature < manifest
+grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' "${r%.mint}" | sha256sum
+# compare with content_sha256 in the manifest
+```
+
+Minted files are SOPS dotenv files named `*.env.sops`. SOPS guesses a file's format from its
+extension, so tell it: `sops decrypt --input-type dotenv FILE`, and the same for
+`sops updatekeys`. Re-keying with `sops updatekeys` keeps every receipt valid, because a
+receipt covers a file's values, not its recipients.
 
 ## Please read before relying on it
 

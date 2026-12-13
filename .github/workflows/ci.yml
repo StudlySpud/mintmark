@@ -1,0 +1,89 @@
+# Builds, vets, tests and scans every push and pull request (product spec N10), and once a
+# week, so a newly published vulnerability is found without waiting for the next change.
+# Three jobs run side by side, so a failure says what kind it is: build (format, compile, vet),
+# test (the race-enabled tests, with the pinned tools), and vulncheck (govulncheck).
+# Every action is pinned by commit; tool versions and checksums live in scripts/install-tools.sh.
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1" # Mondays 05:23 UTC, on the default branch
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check the Go toolchain is the pinned one
+        run: |
+          want=$(sed -n 's/^toolchain //p' go.mod)
+          got=$(go env GOVERSION)
+          [ "$got" = "$want" ] || { echo "Go is $got, go.mod pins $want"; exit 1; }
+
+      - name: Format
+        run: |
+          unformatted=$(gofmt -l .)
+          [ -z "$unformatted" ] || { echo "Not formatted with gofmt:"; echo "$unformatted"; exit 1; }
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tests and `verify --base` read history
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install pinned tools
+        run: |
+          scripts/install-tools.sh --prefix "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: go test -race ./...
+
+  vulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install pinned tools
+        run: |
+          scripts/install-tools.sh --prefix "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Vulnerability scan
+        run: govulncheck ./...
