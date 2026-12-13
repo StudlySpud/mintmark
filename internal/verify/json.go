@@ -14,6 +14,7 @@ type jsonVerdict struct {
 	Result        string       `json:"result"`
 	Base          *Base        `json:"base"`
 	RotationCheck string       `json:"rotation_check"`
+	OperatorCheck string       `json:"operator_check"`
 	Counts        Counts       `json:"counts"`
 	Changes       []jsonChange `json:"changes"`
 	Failure       *Failure     `json:"failure"`
@@ -43,7 +44,7 @@ func nullable(s string) *string {
 // before rotation failed.
 func (v *Verdict) WriteJSON(stdout io.Writer) error {
 	out := jsonVerdict{Format: JSONFormat, Result: v.Result, Base: v.Base, RotationCheck: v.RotationCheck,
-		Counts: v.Counts, Failure: v.Failure}
+		OperatorCheck: v.OperatorCheck, Counts: v.Counts, Failure: v.Failure}
 	if v.Changes != nil {
 		out.Changes = make([]jsonChange, 0, len(v.Changes))
 		for _, c := range v.Changes {

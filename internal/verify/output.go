@@ -27,8 +27,18 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		}
 	default:
 		v.writeSummary(stdout)
-		fmt.Fprintf(stdout, "verified: %s, %s\n",
-			plural(v.Counts.SecretFiles, "secret file"), plural(v.Counts.Receipts, "receipt"))
+		switch v.OperatorCheck {
+		case OperatorCheckSkipped:
+			fmt.Fprintln(stdout, "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted (FR-013)")
+		case OperatorCheckDone:
+			fmt.Fprintln(stdout, "operator check done: seals checked against the operator signers")
+		}
+		seals := ""
+		if v.Counts.Seals > 0 {
+			seals = ", " + plural(v.Counts.Seals, "seal")
+		}
+		fmt.Fprintf(stdout, "verified: %s, %s%s\n",
+			plural(v.Counts.SecretFiles, "secret file"), plural(v.Counts.Receipts, "receipt"), seals)
 		if v.RotationCheck == "skipped" {
 			fmt.Fprintln(stdout, "rotation check skipped: no --base given, so history was not compared (F48)")
 		}

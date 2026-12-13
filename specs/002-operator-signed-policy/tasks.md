@@ -142,15 +142,15 @@ each tampering in US2's scenarios fails with its own message.
 
 ### Tests for User Story 2
 
-- [ ] T035 [P] [US2] Write `internal/verify/us2seal_test.go`: scenarios 1 to 6: a sealed dotenv file passes; re-keyed dotenv still passes; re-keyed YAML fails until resealed; no receipt or seal fails whatever the format; changed value or names fail; seals by the minter's key, an unknown key or the wrong namespace fail; a `sealed_by` that is not a principal of the signing key's entry fails naming both (F85); encrypted comments accepted; every failure names the file, the check and what to do (SC-007)
-- [ ] T036 [P] [US2] Write `internal/verify/operatorsigners_test.go`: default `.mintmark/operator_signers`, `--operator-signers`, from the base with `--base`; absent default reports check 8 skipped and fails every seal and approval; a missing file named by the flag is exit 2; a key in both signer files is exit 2 naming it (FR-012, FR-013, FR-015)
-- [ ] T037 [P] [US2] Write `cmd/mintmark/seal_test.go`: scenarios 7 to 10: `seal --all` seals exactly the unsealed, unminted SOPS files; a minted file is refused; wrong recipients, a plaintext value or a name shared on the host are refused; an already-matching seal is left alone; no value in any output; every seal written verifies by hand with `ssh-keygen -Y verify` and, for dotenv, the F16 hash command (SC-002)
+- [X] T035 [P] [US2] Write `internal/verify/us2seal_test.go`: scenarios 1 to 6: a sealed dotenv file passes; re-keyed dotenv still passes; re-keyed YAML fails until resealed; no receipt or seal fails whatever the format; changed value or names fail; seals by the minter's key, an unknown key or the wrong namespace fail; a `sealed_by` that is not a principal of the signing key's entry fails naming both (F85); encrypted comments accepted; every failure names the file, the check and what to do (SC-007)
+- [X] T036 [P] [US2] Write `internal/verify/operatorsigners_test.go`: default `.mintmark/operator_signers`, `--operator-signers`, from the base with `--base`; absent default reports check 8 skipped and fails every seal and approval; a missing file named by the flag is exit 2; a key in both signer files is exit 2 naming it (FR-012, FR-013, FR-015)
+- [X] T037 [P] [US2] Write `cmd/mintmark/seal_test.go`: scenarios 7 to 10: `seal --all` seals exactly the unsealed, unminted SOPS files; a minted file is refused; wrong recipients, a plaintext value or a name shared on the host are refused; an already-matching seal is left alone; no value in any output; every seal written verifies by hand with `ssh-keygen -Y verify` and, for dotenv, the F16 hash command (SC-002)
 
 ### Implementation for User Story 2
 
-- [ ] T038 [US2] Extend `internal/verify/verify.go` and `tree.go`: load operator signers (default, flag, base), the skipped state, the invariant-7 overlap error (data-model.md `Verdict.OperatorCheck`, `Verdict.Counts`)
-- [ ] T039 [US2] Extend `internal/verify/checks.go`: pairing with `.seal` and `.accept`; seal parsing; seal signatures against operator keys at `sealed_at`, the entry's principals including `sealed_by` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`, `Seal.SealedBy`); content hash, recipients, names and duplicates for sealed files of every format (FR-016 to FR-018)
-- [ ] T040 [US2] Implement `internal/operator/seal.go` and `cmd/mintmark/seal.go`: the FR-022 checks, seal emit and sign, `--all` with one confirmation (FR-023)
+- [X] T038 [US2] Extend `internal/verify/verify.go` and `tree.go`: load operator signers (default, flag, base), the skipped state, the invariant-7 overlap error (data-model.md `Verdict.OperatorCheck`, `Verdict.Counts`)
+- [X] T039 [US2] Extend `internal/verify/checks.go`: pairing with `.seal` and `.accept`; seal parsing; seal signatures against operator keys at `sealed_at`, the entry's principals including `sealed_by` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`, `Seal.SealedBy`); content hash, recipients, names and duplicates for sealed files of every format (FR-016 to FR-018)
+- [X] T040 [US2] Implement `internal/operator/seal.go` and `cmd/mintmark/seal.go`: the FR-022 checks, seal emit and sign, `--all` with one confirmation (FR-023)
 
 **Checkpoint**: a real repository with hand-written files can adopt `verify`.
 

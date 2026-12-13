@@ -143,3 +143,28 @@ func TestStdIO_DevNullIsNotATerminal(t *testing.T) {
 		t.Error("/dev/null was taken for a terminal")
 	}
 }
+
+// TestClosingVerify_SaysWhatHappened: after a command changed files, a verify that fails and
+// one that could not run each fail the command, saying which, so nobody commits unchecked files.
+func TestClosingVerify_SaysWhatHappened(t *testing.T) {
+	r := testkit.NewRepo(t)
+	_, rc := testkit.NewAgeKey(t, true)
+	r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/`, Age: []string{rc}})
+
+	io, _, errb := testIO("", false)
+	if code := ClosingVerify(io, r.Dir, true); code != ExitFailed || !strings.Contains(errb.String(), "could not run") {
+		t.Errorf("no allowed_signers: exit %d, stderr %q", code, errb.String())
+	}
+	io, _, errb = testIO("", false)
+	if code := ClosingVerify(io, r.Dir, false); code != ExitCannotRun || errb.String() == "" {
+		t.Errorf("nothing changed: exit %d, want verify's own 2", code)
+	}
+
+	_, pub := testkit.NewSigningKey(t)
+	r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", pub))
+	testkit.EncryptLines(t, r, "hosts/a/x.env.sops", "X_TOKEN="+testkit.Canary("x"))
+	io, _, errb = testIO("", false)
+	if code := ClosingVerify(io, r.Dir, true); code != ExitFailed || !strings.Contains(errb.String(), "verify now fails") {
+		t.Errorf("unsealed file: exit %d, stderr %q", code, errb.String())
+	}
+}

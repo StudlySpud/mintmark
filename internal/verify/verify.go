@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	mintsigners "github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
 )
@@ -22,6 +24,7 @@ const (
 	CheckLineEndings  = "line-endings"
 	CheckPairing      = "pairing"
 	CheckReceipt      = "receipt"
+	CheckSeal         = "seal"
 	CheckSignature    = "signature"
 	CheckParse        = "parse"
 	CheckContentHash  = "content-hash"
@@ -41,13 +44,25 @@ const (
 // DefaultAllowedSigners is where the repository keeps the minter's public keys (FR-010a).
 const DefaultAllowedSigners = ".mintmark/allowed_signers"
 
+// DefaultOperatorSigners is where the repository keeps the operator's public keys (FR-012).
+const DefaultOperatorSigners = ".mintmark/operator_signers"
+
+// Operator check states (data-model.md Verdict.OperatorCheck).
+const (
+	OperatorCheckDone    = "done"
+	OperatorCheckSkipped = "skipped"
+)
+
 // Options are the verifier's inputs.
 type Options struct {
 	Repo           string   // repository root
 	Base           string   // --base: compare with this ref, and read trust files from it (F59)
 	Paths          []string // narrow checks 1 to 6 and 10 to these; empty means everything
 	AllowedSigners string   // a file outside the repository; empty means DefaultAllowedSigners
-	AllowClassic   bool     // --allow-classic-recipients (F66)
+	// OperatorSigners is a file outside the repository; empty means DefaultOperatorSigners, and
+	// without that file the operator check is skipped (FR-012, FR-013).
+	OperatorSigners string
+	AllowClassic    bool // --allow-classic-recipients (F66)
 }
 
 // Failure is the first check that failed.
@@ -62,6 +77,7 @@ type Failure struct {
 type Counts struct {
 	SecretFiles int `json:"secret_files"`
 	Receipts    int `json:"receipts"`
+	Seals       int `json:"seals"`
 }
 
 // Base is the commit a CI-mode run compared with.
@@ -75,6 +91,7 @@ type Verdict struct {
 	Result        string
 	Failure       *Failure
 	RotationCheck string
+	OperatorCheck string // OperatorCheckDone, or OperatorCheckSkipped with no operator signers
 	Counts        Counts
 	Base          *Base    // nil without --base
 	Changes       []Change // nil without --base, or when a check before rotation failed
@@ -92,7 +109,7 @@ func (v *Verdict) ExitCode() int {
 }
 
 func usageError(format string, a ...any) *Verdict {
-	return &Verdict{Result: ResultError, RotationCheck: "skipped",
+	return &Verdict{Result: ResultError, RotationCheck: "skipped", OperatorCheck: OperatorCheckSkipped,
 		Failure: &Failure{Check: CheckUsage, Message: fmt.Sprintf(format, a...)}}
 }
 
@@ -158,6 +175,26 @@ func Run(opts Options) *Verdict {
 		return usageError("%v", err)
 	}
 
+	var opSigners []sshsig.Signer
+	opCheck := OperatorCheckSkipped
+	var opData []byte
+	if opts.OperatorSigners != "" {
+		if opData, err = readLimited(opts.OperatorSigners, sshsig.MaxAllowedSignersSize, opts.OperatorSigners); err != nil {
+			return usageError("reading --operator-signers: %v", err)
+		}
+	} else if opData, err = optionalTrustFile(root, baseTree, DefaultOperatorSigners, sshsig.MaxAllowedSignersSize); err != nil {
+		return usageError("%v", err)
+	}
+	if opData != nil {
+		if opSigners, err = sshsig.ParseOperatorSigners(opData); err != nil {
+			return usageError("operator signers: %v", err)
+		}
+		opCheck = OperatorCheckDone
+		if both := mintsigners.Overlap(signers, opSigners); len(both) > 0 {
+			return usageError("the key %s is in both the minter's allowed_signers and the operator signers. A minter key and an operator key are never the same key (invariant 7): remove it from one of them", strings.Join(both, ", "))
+		}
+	}
+
 	var scope []string
 	for _, arg := range opts.Paths {
 		p, err := cleanPath(root, arg)
@@ -172,9 +209,9 @@ func Run(opts Options) *Verdict {
 		return usageError("%v", err)
 	}
 
-	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, allowClassic: opts.AllowClassic,
-		base: baseTree, baseCommit: base, baseRef: opts.Base}
-	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped"}
+	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, opSigners: opSigners, opCheck: opCheck,
+		allowClassic: opts.AllowClassic, base: baseTree, baseCommit: base, baseRef: opts.Base}
+	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped", OperatorCheck: opCheck}
 	if base != nil {
 		v.Base = &Base{Ref: base.Ref(), Commit: base.ID()}
 	}
@@ -210,6 +247,31 @@ func trustFile(root string, base *tree, ref, rel string, limit int64) ([]byte, e
 		return nil, fmt.Errorf("%s at --base %s is a symbolic link; it must be a regular file", rel, ref)
 	case int64(len(e.data)) > limit:
 		return nil, fmt.Errorf("%s at --base %s is larger than %d KiB", rel, ref, limit>>10)
+	}
+	return e.data, nil
+}
+
+// optionalTrustFile reads a trust file that may be absent, from the base with one (F59): nil
+// when it does not exist there.
+func optionalTrustFile(root string, base *tree, rel string, limit int64) ([]byte, error) {
+	if base == nil {
+		data, err := readTrustFile(root, rel, limit)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %v", rel, err)
+		}
+		return data, nil
+	}
+	e := base.files[rel]
+	switch {
+	case e == nil:
+		return nil, nil
+	case e.symlink:
+		return nil, fmt.Errorf("%s at the base is a symbolic link; it must be a regular file", rel)
+	case int64(len(e.data)) > limit:
+		return nil, fmt.Errorf("%s at the base is larger than %d KiB", rel, limit>>10)
 	}
 	return e.data, nil
 }

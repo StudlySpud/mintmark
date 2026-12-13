@@ -131,7 +131,11 @@ func ClosingVerify(io *IO, repo string, changed bool) int {
 	v := verify.Run(verify.Options{Repo: repo})
 	v.WriteText(io.Stdout, io.Stderr)
 	code := v.ExitCode()
-	if code != ExitOK && changed {
+	switch {
+	case code == ExitCannotRun && changed:
+		fmt.Fprintln(io.Stderr, "The files listed above were changed, but verify could not run, so they are not checked yet: fix what it reports, then run mintmark verify before committing.")
+		return ExitFailed
+	case code != ExitOK && changed:
 		fmt.Fprintln(io.Stderr, "The files listed above were changed, and verify now fails: fix what it reports before committing.")
 		return ExitFailed
 	}

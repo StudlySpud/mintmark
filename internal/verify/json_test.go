@@ -24,7 +24,7 @@ func decodeOne(t *testing.T, out []byte) map[string]json.RawMessage {
 	if dec.More() {
 		t.Fatalf("more than one JSON value:\n%s", out)
 	}
-	keys := []string{"format", "result", "base", "rotation_check", "counts", "changes", "failure"}
+	keys := []string{"format", "result", "base", "rotation_check", "operator_check", "counts", "changes", "failure"}
 	if len(obj) != len(keys) {
 		t.Errorf("keys %v, want %v", obj, keys)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/recipient"
+	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
@@ -38,13 +39,17 @@ type checker struct {
 	scope        []string // empty: everything
 	rules        *sopsrules.Rules
 	signers      []sshsig.Signer
+	opSigners    []sshsig.Signer // the operator's keys; nil when the operator check is skipped
+	opCheck      string
 	allowClassic bool
 	base         *tree           // the base commit's files, with --base; nil otherwise
 	baseCommit   *gitread.Commit // the base commit, with --base
 	baseRef      string          // --base as given
 
 	receipts    map[string]*receipt.Receipt // by receipt path
-	files       map[string]*sopsfile.File   // dotenv secret files, by path
+	files       map[string]*sopsfile.File   // minted dotenv secret files, by path
+	seals       map[string]*seal.Seal       // by seal path
+	sealed      map[string]*sealedFile      // sealed files, by path
 	counts      Counts
 	changes     []Change // with --base, once rotation has compared
 	rotationRan bool     // the rotation check ran: --base was given and every earlier check passed
@@ -69,10 +74,38 @@ func (c *checker) inScope(p string) bool {
 		}
 		return false
 	}
-	if strings.HasSuffix(p, receiptSuffix) {
-		return under(p) || under(strings.TrimSuffix(p, receiptSuffix))
+	for _, s := range []string{receiptSuffix, sealSuffix, acceptSuffix} {
+		if strings.HasSuffix(p, s) {
+			return under(p) || under(strings.TrimSuffix(p, s))
+		}
 	}
-	return under(p) || under(p+receiptSuffix)
+	return under(p) || under(p+receiptSuffix) || under(p+sealSuffix) || under(p+acceptSuffix)
+}
+
+// sealedFile is a sealed secret file as parsed: a dotenv file strictly (with encrypted comment
+// lines allowed), any other format through its SOPS metadata (FR-017, research R7, R8).
+type sealedFile struct {
+	dotenv *sopsfile.File
+	meta   *sopsfile.Meta
+}
+
+func (s *sealedFile) contentHash() string {
+	if s.dotenv != nil {
+		return s.dotenv.ContentHash
+	}
+	return s.meta.ContentHash
+}
+
+func (s *sealedFile) recipientSet() []string {
+	if s.dotenv != nil {
+		return s.dotenv.RecipientSet
+	}
+	return s.meta.RecipientSet
+}
+
+// isDotenvName reports whether a file's name makes it dotenv, as sops decides (research R8).
+func isDotenvName(p string) bool {
+	return sopsfile.FormatFor(p) == sopsfile.FormatDotenv
 }
 
 // isDotenvSecret reports whether e is a dotenv secret file: a SOPS dotenv file named
@@ -99,6 +132,8 @@ func (c *checker) run() *Failure {
 		case e == nil || !c.inScope(p):
 		case strings.HasSuffix(p, receiptSuffix):
 			c.counts.Receipts++
+		case strings.HasSuffix(p, sealSuffix):
+			c.counts.Seals++
 		case e.format != sopsfile.NotSOPS:
 			c.counts.SecretFiles++
 		}
@@ -109,6 +144,7 @@ func (c *checker) run() *Failure {
 		c.checkLineEndings,
 		c.checkPairing,
 		c.checkReceipts,
+		c.checkSeals,
 		c.checkSignatures,
 		c.checkParse,
 		c.checkContentHash,
@@ -146,7 +182,7 @@ func (c *checker) checkEnvPlaintext() *Failure {
 func (c *checker) checkLineEndings() *Failure {
 	for _, p := range c.tree.paths {
 		e := c.tree.get(p)
-		if e == nil || !c.inScope(p) || (e.format == sopsfile.NotSOPS && !strings.HasSuffix(p, receiptSuffix)) {
+		if e == nil || !c.inScope(p) || (e.format == sopsfile.NotSOPS && !lineChecked(p)) {
 			continue
 		}
 		if i := bytes.IndexByte(e.data, '\r'); i >= 0 {
@@ -172,19 +208,29 @@ func (c *checker) checkPairing() *Failure {
 			if guarded(p) {
 				return fail(CheckPairing, p, "is a symbolic link. Secret files, receipts and trust files must be regular files,\nso that the verifier checks the bytes Git stores.")
 			}
-		case strings.HasSuffix(base, sealSuffix), strings.HasSuffix(base, acceptSuffix):
-			return fail(CheckPairing, p, "seals and approvals are not accepted yet (milestone 3)")
+		case strings.HasSuffix(base, acceptSuffix):
+			return fail(CheckPairing, p, "approvals are not accepted yet")
+		case strings.HasSuffix(base, sealSuffix):
+			secret := strings.TrimSuffix(p, sealSuffix)
+			if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
+				return fail(CheckPairing, p, "is a seal with no SOPS-encrypted file beside it (%s). Remove the seal, or restore\nthe file it seals.", secret)
+			}
 		case strings.HasSuffix(base, receiptSuffix):
 			secret := strings.TrimSuffix(p, receiptSuffix)
-			if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
+			s := c.tree.get(secret)
+			if s == nil || s.format == sopsfile.NotSOPS {
 				return fail(CheckPairing, p, "is a receipt with no SOPS-encrypted file beside it (%s)", secret)
 			}
-		case e.format != sopsfile.NotSOPS:
-			if !isDotenvSecret(e) {
-				return fail(CheckPairing, p, "is a SOPS-encrypted file without a receipt. Only dotenv files named *.env.sops are\nminted; other SOPS files (YAML, JSON, INI, binary, or any other name) cannot be verified,\nand hand-written files need a seal, which arrives in milestone 3.")
+			if !isDotenvSecret(s) {
+				return fail(CheckPairing, secret, "has a receipt, but only dotenv files named *.env.sops are minted. A file written\nby hand needs a seal instead: remove %s and run mintmark seal on the file.", path.Base(p))
 			}
-			if c.tree.get(p+receiptSuffix) == nil {
-				return fail(CheckPairing, p, "is a SOPS-encrypted file without a receipt (%s%s). Every secret file must\ncome from the minter; a file encrypted any other way cannot be verified.", base, receiptSuffix)
+		case e.format != sopsfile.NotSOPS:
+			minted, sealed := c.tree.get(p+receiptSuffix) != nil, c.tree.get(p+sealSuffix) != nil
+			switch {
+			case minted && sealed:
+				return fail(CheckPairing, p, "has both a receipt and a seal. A file is either minted or written by hand, never\nboth: remove the one that does not apply.")
+			case !minted && !sealed:
+				return fail(CheckPairing, p, "is a SOPS-encrypted file with neither a receipt nor a seal. A minted file comes with\nits receipt; a file written by hand must be sealed by the operator: check it is meant to be\nhere, then run mintmark seal %s.", p)
 			}
 		case strings.HasSuffix(base, ".sops"):
 			return fail(CheckPairing, p, "is named like a SOPS file but is not SOPS-encrypted")
@@ -213,9 +259,66 @@ func (c *checker) checkReceipts() *Failure {
 	return nil
 }
 
+// lineChecked names the files besides SOPS files whose bytes are hashed or signed, so must hold
+// no CR (F14 check 10): receipts, seals, approvals, the policy and the two detached signatures.
+func lineChecked(p string) bool {
+	for _, s := range []string{receiptSuffix, sealSuffix, acceptSuffix} {
+		if strings.HasSuffix(p, s) {
+			return true
+		}
+	}
+	return p == ".mintmark/policy.yaml" || p == ".mintmark/policy.yaml.sig" || p == ".sops.yaml.sig"
+}
+
+// seal: every seal parses strictly, and has names exactly when it seals a dotenv file (F72,
+// N3, FR-016).
+func (c *checker) checkSeals() *Failure {
+	c.seals = map[string]*seal.Seal{}
+	for _, p := range c.tree.paths {
+		if !c.inScope(p) || !strings.HasSuffix(p, sealSuffix) {
+			continue
+		}
+		e := c.tree.get(p)
+		if e == nil {
+			continue
+		}
+		s, err := seal.Parse(e.data)
+		if err != nil {
+			return fail(CheckSeal, p, "is not a valid %s seal: %v. Seal the file again with mintmark seal.", seal.Version, err)
+		}
+		if err := s.CheckFormat(isDotenvName(strings.TrimSuffix(p, sealSuffix))); err != nil {
+			return fail(CheckSeal, p, "%v. Seal the file again with mintmark seal.", err)
+		}
+		c.seals[p] = s
+	}
+	return nil
+}
+
 // signature: signed for mintmark/v1 by an allowed key whose entry lists minted_by, valid at
-// minted_at (F14 check 2, F84).
+// minted_at (F14 check 2, F84); seals for mintmark-seal/v1 by an operator key whose entry lists
+// sealed_by, valid at sealed_at (F70, F85, FR-018).
 func (c *checker) checkSignatures() *Failure {
+	if f := c.checkReceiptSignatures(); f != nil {
+		return f
+	}
+	for _, p := range sortedKeys(c.seals) {
+		s := c.seals[p]
+		if c.opSigners == nil {
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a seal. Add the operator's key (FR-013).")
+		}
+		sig, err := sshsig.ParseSignature(s.Signature)
+		if err != nil {
+			return fail(CheckSignature, p, "%v", err)
+		}
+		if _, err := sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
+			KeyTypes: sshsig.OperatorKeyTypes, At: s.SealedAt}, c.opSigners); err != nil {
+			return fail(CheckSignature, p, "%v.\nOnly seals signed by an operator key in the operator signers, under that operator's own\nname, are accepted: never the minter's key. Seal the file again with a trusted operator key.", err)
+		}
+	}
+	return nil
+}
+
+func (c *checker) checkReceiptSignatures() *Failure {
 	for _, p := range sortedKeys(c.receipts) {
 		rc := c.receipts[p]
 		sig, err := sshsig.ParseSignature(rc.Signature)
@@ -252,6 +355,37 @@ func (c *checker) checkParse() *Failure {
 		}
 		c.files[secret] = f
 	}
+	c.sealed = map[string]*sealedFile{}
+	for _, p := range sortedKeys(c.seals) {
+		secret := strings.TrimSuffix(p, sealSuffix)
+		e := c.tree.get(secret)
+		var sf sealedFile
+		var err error
+		if isDotenvName(secret) {
+			if e.format != sopsfile.Dotenv {
+				return fail(CheckParse, secret, "is named as a dotenv file but is not a SOPS dotenv file")
+			}
+			sf.dotenv, err = sopsfile.ParseSealed(secret, e.data)
+		} else {
+			sf.meta, err = sopsfile.Metadata(secret, e.data)
+		}
+		if err != nil {
+			var se *sopsfile.Error
+			if errors.As(err, &se) {
+				where := ""
+				if se.Line > 0 {
+					where = fmt.Sprintf("line %d: ", se.Line)
+				}
+				out := fail(se.Check, secret, "%s%s", where, se.Msg)
+				if se.Check == sopsfile.CheckLineEndings {
+					out.Hint = lineEndingsHint
+				}
+				return out
+			}
+			return fail(CheckParse, secret, "%v", err)
+		}
+		c.sealed[secret] = &sf
+	}
 	return nil
 }
 
@@ -263,38 +397,55 @@ func (c *checker) checkContentHash() *Failure {
 			return fail(CheckContentHash, p, "does not match its receipt: the file's content hash is %s,\nthe receipt's content_sha256 is %s. The file was changed after it was minted.", got, want)
 		}
 	}
+	for _, p := range sortedKeys(c.sealed) {
+		got, want := c.sealed[p].contentHash(), c.seals[p+sealSuffix].ContentSHA256
+		if got != want {
+			what := "content hash (its lines other than recipients)"
+			if c.sealed[p].meta != nil {
+				what = "SHA-256 (of the whole file, recipients included)"
+			}
+			return fail(CheckContentHash, p, "does not match its seal: the file's %s is %s,\nthe seal's content_sha256 is %s. The file was changed after it was sealed. If the operator\nmade this change (an edit, or a re-key of a file that is not dotenv), check it and run\nmintmark seal on the file again.", what, got, want)
+		}
+	}
 	return nil
 }
 
 // recipients: the file's recipients are exactly what .sops.yaml assigns to its path, and
 // post-quantum unless classic ones are allowed (F14 check 4, F66, F29).
 func (c *checker) checkRecipients() *Failure {
-	for _, p := range sortedKeys(c.files) {
-		f := c.files[p]
+	sets := map[string][]string{}
+	for p, f := range c.files {
+		sets[p] = f.RecipientSet
+	}
+	for p, s := range c.sealed {
+		sets[p] = s.recipientSet()
+	}
+	for _, p := range sortedKeys(sets) {
+		got := sets[p]
 		want, err := c.rules.RecipientsFor(p)
 		if err != nil {
 			return fail(CheckRecipients, p, "%v", err)
 		}
-		if !slices.Equal(f.RecipientSet, want) {
+		if !slices.Equal(got, want) {
 			var lines []string
 			for _, r := range want {
-				if !slices.Contains(f.RecipientSet, r) {
+				if !slices.Contains(got, r) {
 					lines = append(lines, "  missing: "+recipient.Short(r))
 				}
 			}
-			for _, r := range f.RecipientSet {
+			for _, r := range got {
 				if !slices.Contains(want, r) {
 					lines = append(lines, "  extra:   "+recipient.Short(r))
 				}
 			}
 			out := fail(CheckRecipients, p, "is encrypted to different recipients from those .sops.yaml assigns to its path:\n%s", strings.Join(lines, "\n"))
-			out.Hint = c.previousRulesHint(p, f.RecipientSet)
+			out.Hint = c.previousRulesHint(p, got)
 			return out
 		}
 		if !c.allowClassic {
-			for _, r := range f.Recipients {
-				if r.Kind == recipient.Classic {
-					return fail(CheckRecipients, p, "is encrypted to the classic X25519 recipient %s. Recipients must be\npost-quantum (age1pq1...) unless --allow-classic-recipients is given (F66).", recipient.Short(r.Recipient))
+			for _, r := range got {
+				if k, _ := recipient.Parse(r); k == recipient.Classic {
+					return fail(CheckRecipients, p, "is encrypted to the classic X25519 recipient %s. Recipients must be\npost-quantum (age1pq1...) unless --allow-classic-recipients is given (F66).", recipient.Short(r))
 				}
 			}
 		}
@@ -310,6 +461,17 @@ func (c *checker) checkNames() *Failure {
 			return fail(CheckNames, p, "holds %s, but its receipt is for %s alone.\nA minted file holds exactly one variable, the one named in its receipt.", strings.Join(vars, ", "), name)
 		}
 	}
+	for _, p := range sortedKeys(c.sealed) {
+		f := c.sealed[p].dotenv
+		if f == nil {
+			continue
+		}
+		vars := slices.Clone(f.Variables)
+		slices.Sort(vars)
+		if want := c.seals[p+sealSuffix].Names; !slices.Equal(vars, want) {
+			return fail(CheckNames, p, "holds %s, but its seal lists %s. The file's variables changed after it was\nsealed: check the change, then run mintmark seal on the file again.", strings.Join(vars, ", "), strings.Join(want, ", "))
+		}
+	}
 	return nil
 }
 
@@ -319,14 +481,19 @@ func (c *checker) checkDuplicates() *Failure {
 	groups := map[string]map[string]string{} // recipient set -> variable -> path
 	for _, p := range c.tree.paths {
 		e := c.tree.get(p)
-		if e == nil || !isDotenvSecret(e) {
+		if e == nil || e.format != sopsfile.Dotenv || !isDotenvName(p) {
 			continue
 		}
 		f := c.files[p]
+		if s := c.sealed[p]; s != nil {
+			f = s.dotenv
+		}
 		if f == nil {
 			var err error
 			if f, err = sopsfile.Parse(p, e.data); err != nil {
-				continue // outside the path arguments and not parseable: not this run's concern
+				if f, err = sopsfile.ParseSealed(p, e.data); err != nil {
+					continue // outside the path arguments and not parseable: not this run's concern
+				}
 			}
 		}
 		key := strings.Join(f.RecipientSet, "\n")
