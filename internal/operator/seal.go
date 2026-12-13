@@ -31,6 +31,7 @@ type SealOptions struct {
 
 // operator is who signs: the key named, its public half and its name in the operator signers.
 type operator struct {
+	ui      *IO // where progress is reported
 	key     string
 	pub     ssh.PublicKey
 	name    string
@@ -61,7 +62,7 @@ func loadOperator(io *IO, repo, keyFlag, signersFlag string) (*operator, error) 
 		return nil, CannotRun("%v. Nothing was signed.", err)
 	}
 	fmt.Fprintf(io.Stdout, "signing as %s (%s)\n", name, sshsig.Fingerprint(pub))
-	return &operator{key: key, pub: pub, name: name, signers: ss}, nil
+	return &operator{ui: io, key: key, pub: pub, name: name, signers: ss}, nil
 }
 
 // signVerified signs message in namespace and checks the signature is by the operator's key,

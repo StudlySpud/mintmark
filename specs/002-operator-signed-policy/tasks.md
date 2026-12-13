@@ -210,17 +210,17 @@ with and without `--base`; each interrupted after its first file and run again.
 
 ### Tests for User Story 5
 
-- [ ] T052 [P] [US5] Write `cmd/mintmark/edit_test.go` (under `testkit.pty`): scenarios 6 to 8: changed value re-encrypted and resealed; unchanged leaves file and seal byte-identical; new path created and sealed; minted file refused naming `mint --replace`; failed `sops edit` leaves both alone; no terminal refused; the edited value never in output
-- [ ] T053 [P] [US5] Write `cmd/mintmark/rekey_test.go`: scenarios 1, 2, 2a, 3: the plan's per-host recipients and files; exactly the differing files re-keyed; non-dotenv sealed files resealed; `.sops.yaml` and the policy signed only when stale (FR-026a); second run does nothing; failing policy changes nothing; the F82 reminder and F67 caveat printed
-- [ ] T054 [P] [US5] Write `cmd/mintmark/move_test.go`: scenarios 4 and 5: a service directory moved with receipts, seals and approvals, re-keyed, `verify --base` reports moves with `minted_for`; name collision, missing destination host and a hand-written `.env.sops` refused with nothing changed
-- [ ] T055 [P] [US5] Write `internal/operator/resume_test.go`: scenario 10 and research R10: `rekey` and `move` interrupted (an injected failure after the first file) complete on a second run; a stale seal without a pending copy, or whose file differs from the copy beyond recipients, stops the command naming the file; pending copies removed after success (data-model.md Pending re-key copy)
+- [X] T052 [P] [US5] Write `cmd/mintmark/edit_test.go` (under `testkit.pty`): scenarios 6 to 8: changed value re-encrypted and resealed; unchanged leaves file and seal byte-identical; new path created and sealed; minted file refused naming `mint --replace`; failed `sops edit` leaves both alone; no terminal refused; the edited value never in output
+- [X] T053 [P] [US5] Write `cmd/mintmark/rekey_test.go`: scenarios 1, 2, 2a, 3: the plan's per-host recipients and files; exactly the differing files re-keyed; non-dotenv sealed files resealed; `.sops.yaml` and the policy signed only when stale (FR-026a); second run does nothing; failing policy changes nothing; the F82 reminder and F67 caveat printed
+- [X] T054 [P] [US5] Write `cmd/mintmark/move_test.go`: scenarios 4 and 5: a service directory moved with receipts, seals and approvals, re-keyed, `verify --base` reports moves with `minted_for`; name collision, missing destination host and a hand-written `.env.sops` refused with nothing changed
+- [X] T055 [P] [US5] Write `internal/operator/resume_test.go`: scenario 10 and research R10: `rekey` and `move` interrupted (an injected failure after the first file) complete on a second run; a stale seal without a pending copy, or whose file differs from the copy beyond recipients, stops the command naming the file; pending copies removed after success (data-model.md Pending re-key copy)
 
 ### Implementation for User Story 5
 
-- [ ] T056 [US5] Implement `internal/operator/pending.go`: pending copies and the "same except recipients" comparison through SOPS's stores (research R10), placed, filled and removed as data-model.md `Pending re-key copy.Location`, `Pending re-key copy.Content`, `Pending re-key copy.Lifetime`
-- [ ] T057 [US5] Implement `internal/operator/edit.go` and `cmd/mintmark/edit.go` (F77, FR-025, FR-028)
-- [ ] T058 [US5] Implement `internal/operator/rekey.go` and `cmd/mintmark/rekey.go` (F78, FR-025 to FR-027, FR-026a)
-- [ ] T059 [US5] Implement `internal/operator/move.go` and `cmd/mintmark/move.go` (F79, FR-025, FR-026; research R10's copy, re-key, re-seal, remove order)
+- [X] T056 [US5] Implement `internal/operator/pending.go`: pending copies and the "same except recipients" comparison through SOPS's stores (research R10), placed, filled and removed as data-model.md `Pending re-key copy.Location`, `Pending re-key copy.Content`, `Pending re-key copy.Lifetime`
+- [X] T057 [US5] Implement `internal/operator/edit.go` and `cmd/mintmark/edit.go` (F77, FR-025, FR-028)
+- [X] T058 [US5] Implement `internal/operator/rekey.go` and `cmd/mintmark/rekey.go` (F78, FR-025 to FR-027, FR-026a)
+- [X] T059 [US5] Implement `internal/operator/move.go` and `cmd/mintmark/move.go` (F79, FR-025, FR-026; research R10's copy, re-key, re-seal, remove order)
 
 **Checkpoint**: each operator task in section 4.15 is one command.
 

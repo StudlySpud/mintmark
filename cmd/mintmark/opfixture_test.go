@@ -13,12 +13,13 @@ import (
 type opRepo struct {
 	*testkit.Repo
 	op, a, b, lab, classic string
+	opAge                  string // the age identity file for op, which sops finds through SOPS_AGE_KEY_FILE
 }
 
 func newOpRepo(t *testing.T) *opRepo {
 	t.Helper()
 	r := &opRepo{Repo: testkit.NewRepo(t)}
-	_, r.op = testkit.NewAgeKey(t, true)
+	r.opAge, r.op = testkit.NewAgeKey(t, true)
 	_, r.a = testkit.NewAgeKey(t, true)
 	_, r.b = testkit.NewAgeKey(t, true)
 	_, r.lab = testkit.NewAgeKey(t, true)

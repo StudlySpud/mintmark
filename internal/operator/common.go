@@ -141,3 +141,13 @@ func ClosingVerify(io *IO, repo string, changed bool) int {
 	}
 	return code
 }
+
+// evalAbs is dir as an absolute path with symlinks resolved: the form repoRel and the pending
+// re-key copies are keyed by.
+func evalAbs(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}

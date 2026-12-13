@@ -38,10 +38,7 @@ func Accept(io *IO, o AcceptOptions) int {
 	if err != nil {
 		return report(io, err)
 	}
-	abs, err := filepath.Abs(repo)
-	if err == nil {
-		abs, err = filepath.EvalSymlinks(abs)
-	}
+	abs, err := evalAbs(repo)
 	if err != nil {
 		return report(io, CannotRun("cannot resolve %s", repo))
 	}

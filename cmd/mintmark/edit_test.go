@@ -1,0 +1,100 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/StudlySpud/mintmark/internal/testkit"
+)
+
+// editPTY runs the built mintmark edit under a pseudo-terminal, as an operator types it, with an
+// editor that writes content (nil: changes nothing). The transcript is checked for every canary.
+func (r *sealRepo) editPTY(t *testing.T, content []byte, withAgeKey bool, p string) testkit.PTYResult {
+	t.Helper()
+	env := []string{"EDITOR=" + testkit.EditorScript(t, content)}
+	if withAgeKey {
+		env = append(env, "SOPS_AGE_KEY_FILE="+r.opAge)
+	}
+	return testkit.RunPTY(t, r.Dir, env, "", testkit.Binary(t), "edit", "--key", r.opKey.Private, p)
+}
+
+// TestEdit_US5_6_ChangedAndUnchanged: scenario 6: a changed value is re-encrypted by sops edit
+// and sealed again, and verify passes; an editor that changes nothing leaves file and seal
+// byte-identical.
+func TestEdit_US5_6_ChangedAndUnchanged(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	file, sealBytes := string(r.ReadFile(p)), string(r.ReadFile(p+".seal"))
+
+	res := r.editPTY(t, nil, true, p)
+	if res.ExitCode != 0 || !strings.Contains(string(res.Transcript), "unchanged") {
+		t.Fatalf("unchanged edit: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+	if string(r.ReadFile(p)) != file || string(r.ReadFile(p+".seal")) != sealBytes {
+		t.Error("an edit that changed nothing changed the file or its seal")
+	}
+
+	res = r.editPTY(t, []byte("SMTP_PASSWORD="+testkit.Canary("new")+"\nSMTP_USER="+testkit.Canary("user")+"\n"), true, p)
+	if res.ExitCode != 0 || !strings.Contains(string(res.Transcript), "sealed "+p) {
+		t.Fatalf("changed edit: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+	if string(r.ReadFile(p)) == file || string(r.ReadFile(p+".seal")) == sealBytes {
+		t.Error("the file or its seal is unchanged")
+	}
+	if !strings.Contains(string(r.ReadFile(p+".seal")), "names: SMTP_PASSWORD,SMTP_USER\n") {
+		t.Errorf("the new seal does not name both variables:\n%s", r.ReadFile(p+".seal"))
+	}
+	r.checkSealByHand(t, p)
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Errorf("verify:\n%s", v.Stdout)
+	}
+}
+
+// TestEdit_US5_7_NewFile: scenario 7: a path that does not exist is created with .sops.yaml's
+// recipients for it, and sealed.
+func TestEdit_US5_7_NewFile(t *testing.T) {
+	r := newSealRepo(t)
+	p := "hosts/app-host-02/hand/vendor.env.sops"
+	res := r.editPTY(t, []byte("VENDOR_API_TOKEN="+testkit.Canary("vendor")+"\n"), false, p)
+	if res.ExitCode != 0 {
+		t.Fatalf("exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+	if !strings.Contains(string(r.ReadFile(p)), r.b) || !r.exists(p+".seal") {
+		t.Errorf("not created for app-host-02's recipients and sealed:\n%s", r.ReadFile(p))
+	}
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Errorf("verify:\n%s", v.Stdout)
+	}
+}
+
+// TestEdit_US5_8_Refusals: scenario 8 and the failure paths: a minted file points to mint
+// --replace; a failed sops edit leaves file and seal alone; no terminal is refused.
+func TestEdit_US5_8_Refusals(t *testing.T) {
+	r := newSealRepo(t)
+	minted := "hosts/app-host-01/secrets/myapp/MYAPP_DB_KEY.env.sops"
+	testkit.Encrypt(t, r.Repo, minted, "MYAPP_DB_KEY", testkit.Canary("db"))
+	testkit.Mint(t, r.Repo, minted, r.mintKey, testkit.Fields{})
+	res := r.editPTY(t, []byte("MYAPP_DB_KEY="+testkit.Canary("typed")+"\n"), true, minted)
+	if res.ExitCode != 1 || !strings.Contains(string(res.Transcript), "mintmark mint --replace") {
+		t.Errorf("minted: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	file, sealBytes := string(r.ReadFile(p)), string(r.ReadFile(p+".seal"))
+	res = r.editPTY(t, []byte("SMTP_PASSWORD="+testkit.Canary("x")+"\n"), false, p) // sops cannot decrypt
+	if res.ExitCode != 1 || !strings.Contains(string(res.Transcript), "left as they were") {
+		t.Errorf("failed sops edit: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+	if string(r.ReadFile(p)) != file || string(r.ReadFile(p+".seal")) != sealBytes {
+		t.Error("a failed sops edit changed the file or its seal")
+	}
+
+	got := mm(t, "edit", "--repo", r.Dir, "--key", r.opKey.Private, r.Path(p))
+	if got.code != 2 || !strings.Contains(got.stderr, "needs a terminal") {
+		t.Errorf("no terminal: exit %d\n%s", got.code, got.stderr)
+	}
+}

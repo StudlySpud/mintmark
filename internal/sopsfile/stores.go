@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -70,18 +71,7 @@ func Metadata(p string, data []byte) (*Meta, error) {
 	if format == FormatDotenv || Detect(data) != Other || !looksLike(format, data) {
 		return nil, fail("content is not a SOPS %s file, the format its name says", format)
 	}
-	var tree sops.Tree
-	var err error
-	switch format {
-	case FormatYAML:
-		tree, err = sopsyaml.NewStore(&config.YAMLStoreConfig{}).LoadEncryptedFile(data)
-	case FormatJSON:
-		tree, err = sopsjson.NewStore(&config.JSONStoreConfig{}).LoadEncryptedFile(data)
-	case FormatINI:
-		tree, err = sopsini.NewStore(&config.INIStoreConfig{}).LoadEncryptedFile(data)
-	default:
-		tree, err = sopsjson.NewBinaryStore(&config.JSONBinaryStoreConfig{}).LoadEncryptedFile(data)
-	}
+	tree, err := loadTree(format, data)
 	if err != nil {
 		// SOPS's messages can quote the file; say only that it did not load.
 		return nil, fail("content is not a SOPS %s file, the format its name says (sops could not load its metadata)", format)
@@ -140,4 +130,49 @@ func looksLike(format string, data []byte) bool {
 		return !isJSON && bytes.Contains(data, []byte("\n[sops]\n"))
 	}
 	return false
+}
+
+// loadTree loads a SOPS file that is not dotenv with SOPS's own store for its format, without
+// decrypting anything.
+func loadTree(format string, data []byte) (sops.Tree, error) {
+	switch format {
+	case FormatYAML:
+		return sopsyaml.NewStore(&config.YAMLStoreConfig{}).LoadEncryptedFile(data)
+	case FormatJSON:
+		return sopsjson.NewStore(&config.JSONStoreConfig{}).LoadEncryptedFile(data)
+	case FormatINI:
+		return sopsini.NewStore(&config.INIStoreConfig{}).LoadEncryptedFile(data)
+	}
+	return sopsjson.NewBinaryStore(&config.JSONBinaryStoreConfig{}).LoadEncryptedFile(data)
+}
+
+// SameExceptRecipients reports whether two SOPS files that are not dotenv are the same in every
+// part but their age recipients, compared through SOPS's store (research R10): the same data
+// and encrypted values, the same MAC and the same other metadata. It is what lets a re-key that
+// was interrupted before its re-seal be finished without trusting the file blindly.
+func SameExceptRecipients(p string, a, b []byte) bool {
+	format := FormatFor(p)
+	if format == FormatDotenv {
+		return false
+	}
+	if _, err := Metadata(p, a); err != nil {
+		return false
+	}
+	if _, err := Metadata(p, b); err != nil {
+		return false
+	}
+	ta, err := loadTree(format, a)
+	if err != nil {
+		return false
+	}
+	tb, err := loadTree(format, b)
+	if err != nil {
+		return false
+	}
+	if !reflect.DeepEqual(ta.Branches, tb.Branches) {
+		return false
+	}
+	ma, mb := ta.Metadata, tb.Metadata
+	ma.KeyGroups, mb.KeyGroups = nil, nil
+	return reflect.DeepEqual(ma, mb)
 }
