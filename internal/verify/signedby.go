@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
@@ -24,6 +25,7 @@ const (
 	KindPolicy     = "policy"
 	KindSopsConfig = "sops-config"
 	KindSeal       = "seal"
+	KindApproval   = "approval"
 )
 
 // SignedByOptions select what --signed-by lists.
@@ -119,7 +121,24 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 	}
 	for _, p := range t.paths {
 		e := t.get(p)
-		if e == nil || !strings.HasSuffix(p, sealSuffix) {
+		if e == nil {
+			continue
+		}
+		if strings.HasSuffix(p, acceptSuffix) {
+			a, err := approval.Parse(e.data)
+			if err != nil {
+				continue // not an approval: by no key
+			}
+			sig, err := sshsig.ParseSignature(a.Signature)
+			if err != nil || sshsig.Fingerprint(sig.PublicKey) != o.Fingerprint {
+				continue
+			}
+			_, verr := sshsig.VerifyWith(a.Manifest, sig, sshsig.Options{Namespace: approval.Namespace, Principal: a.AcceptedBy,
+				KeyTypes: sshsig.OperatorKeyTypes, At: a.AcceptedAt}, signers)
+			res.Files = append(res.Files, SignedFile{Path: p, Kind: KindApproval, Verifies: verr == nil})
+			continue
+		}
+		if !strings.HasSuffix(p, sealSuffix) {
 			continue
 		}
 		s, err := seal.Parse(e.data)

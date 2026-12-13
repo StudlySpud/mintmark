@@ -2,6 +2,9 @@ package main
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -146,5 +149,110 @@ func TestMove_US5_9_DryRunAndYes(t *testing.T) {
 	res = r.move(t, "--yes", r.Path(src), "--to", "app-host-02")
 	if res.code != 0 || r.exists(src) || !r.exists("hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops") {
 		t.Errorf("--yes: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+}
+
+// TestMove_Review_UntrustedSeal: review finding: a sealed YAML file whose seal was made by a key
+// that is not an operator's, or that no longer matches its seal, is refused, not re-sealed.
+func TestMove_Review_UntrustedSeal(t *testing.T) {
+	r := moveRepo(t)
+	p := sealHost + "config.yaml"
+	watched := []string{p, p + ".seal"}
+
+	testkit.Seal(t, r.Repo, p, testkit.NewOperatorKey(t).Signer(), testkit.SealFields{SealedBy: "alice"})
+	before := r.snapshot(t, watched...)
+	res := r.move(t, "--yes", r.Path(p), "--to", "app-host-02")
+	if res.code != 1 || !strings.Contains(res.stderr, "its seal's signature does not verify") || !maps.Equal(before, r.snapshot(t, watched...)) {
+		t.Errorf("untrusted seal: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	testkit.EncryptAs(t, r.Repo, p, "yaml", []byte("smtp_password: "+testkit.Canary("other")+"\n"))
+	before = r.snapshot(t, watched...)
+	res = r.move(t, "--yes", r.Path(p), "--to", "app-host-02")
+	if res.code != 1 || !strings.Contains(res.stderr, "its seal does not match it") || !maps.Equal(before, r.snapshot(t, watched...)) {
+		t.Errorf("changed content: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+}
+
+// TestMove_Review_ResumeKeepsCompanions: review finding: a move interrupted after writing the
+// destination file but before its receipt is finished by the next run with the receipt copied,
+// not lost with the source.
+func TestMove_Review_ResumeKeepsCompanions(t *testing.T) {
+	r := moveRepo(t)
+	src := svc1 + "MYAPP_DATA_KEY.env.sops"
+	dst := "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+	receipt := r.ReadFile(src + ".mint")
+	r.WriteFile(dst, r.ReadFile(src)) // as an interrupted older run would leave it
+
+	res := r.move(t, "--yes", r.Path(src), "--to", "app-host-02")
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if !r.exists(dst+".mint") || string(r.ReadFile(dst+".mint")) != string(receipt) {
+		t.Error("the receipt was lost")
+	}
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Errorf("verify:\n%s", v.Stdout)
+	}
+}
+
+// TestMove_Review_ValidatesToAndTemplate: review finding: --to and --path-template are checked
+// even without the policy, so no destination can leave the repository; nothing changes.
+func TestMove_Review_ValidatesToAndTemplate(t *testing.T) {
+	r := moveRepo(t)
+	r.WriteSopsYAML(testkit.Rule{Age: []string{r.a, r.op}}) // a catch-all rule
+	src := svc1 + "MYAPP_DATA_KEY.env.sops"
+	before := r.snapshot(t, src, src+".mint")
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"host outside":     {[]string{"hosts/{host}/secrets/{service}/{name}.env.sops", "../../../tmp/x"}, "is not a valid host name"},
+		"template outside": {[]string{"../{host}/{service}/{name}.env.sops", "app-host-02"}, "--path-template has an empty, '.' or '..' segment"},
+	} {
+		res := r.move(t, "--yes", "--path-template", c.args[0], r.Path(src), "--to", c.args[1])
+		if res.code != 2 || !strings.Contains(res.stderr, c.want) || !strings.Contains(res.stderr, "Nothing was moved") {
+			t.Errorf("%s: exit %d:\n%s%s", name, res.code, res.stdout, res.stderr)
+		}
+	}
+	if !maps.Equal(before, r.snapshot(t, src, src+".mint")) {
+		t.Error("files changed")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(r.Dir), "tmp")); err == nil {
+		t.Error("wrote outside the repository")
+	}
+}
+
+// TestRekeyMove_Review_SealedSummary: review finding: verify --base lists a sealed YAML file that
+// rekey re-keyed as re-keyed, and one that move moved as moved, not as changed or added.
+func TestRekeyMove_Review_SealedSummary(t *testing.T) {
+	r := moveRepo(t)
+	p := sealHost + "config.yaml"
+	res := r.move(t, "--yes", r.Path(p), "--to", "app-host-02")
+	if res.code != 0 {
+		t.Fatalf("move: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	moved := "hosts/app-host-02/hand/config.yaml"
+	v := testkit.Verify(t, r.Dir, "--base", "main")
+	if out := string(v.Stdout); v.Code != 0 || !regexp.MustCompile(`moved\s+sealed\s+`+regexp.QuoteMeta(moved+", moved from "+p)).MatchString(out) {
+		t.Errorf("after move: exit %d:\n%s", v.Code, out)
+	}
+	r.Commit("moved")
+	r.Branch("rekey")
+
+	_, b2 := testkit.NewAgeKey(t, true)
+	r.WriteSopsYAML(
+		testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{r.a, r.op}},
+		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{b2, r.op}},
+		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
+	)
+	if res := mm(t, "rekey", "--repo", r.Dir, "--key", r.opKey.Private, "--yes"); res.code != 0 {
+		t.Fatalf("rekey: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	v = testkit.Verify(t, r.Dir, "--base", "move")
+	out := string(v.Stdout)
+	if v.Code != 0 || !regexp.MustCompile(`re-keyed\s+sealed\s+`+regexp.QuoteMeta(moved)).MatchString(out) {
+		t.Errorf("after rekey: exit %d:\n%s", v.Code, out)
 	}
 }

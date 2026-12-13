@@ -277,12 +277,13 @@ policy and `.sops.yaml` with another key first (they carry no signed time), then
 alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1" ssh-ed25519 AAAA...
 ```
 
-A seal is judged at its signed `sealed_at`, so seals made before that date stay valid; the policy
-and `.sops.yaml` are judged at the current time. On the minter, remove the key:
+A seal is judged at its signed `sealed_at` and an approval at its `accepted_at`, so those made
+before that date stay valid; the policy and `.sops.yaml` are judged at the current time. On the minter, remove the key:
 `mintmark operator-key remove <fingerprint>`.
 
 **How to tell it worked:** `mintmark policy check --data-dir <data dir>` and `mintmark verify`
-pass; `mintmark verify --signed-by <old fingerprint>` lists only seals made before the date.
+pass; `mintmark verify --signed-by <old fingerprint>` lists only seals and approvals made before
+the date.
 
 ## Replacing an operator key
 
@@ -312,6 +313,11 @@ file fail on the hosts.
    mintmark verify --signed-by <old key's fingerprint>
    mintmark policy check --data-dir <minter data dir>
    ```
+
+   Approvals cannot be re-signed yet. If the list still shows approvals the old key signed, do
+   not remove it in step 4: retire it with a `valid-before` date instead, as in
+   [Adding or retiring an operator key](#adding-or-retiring-an-operator-key). An approval is
+   judged at its signed `accepted_at`, so those made before the date stay valid.
 
 4. **Remove the old key** from the minter (`operator-key remove <fingerprint>`), each host's
    pinned file and `.mintmark/operator_signers` (delete its line). Merge the repository change

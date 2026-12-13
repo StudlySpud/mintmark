@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 )
@@ -53,8 +54,15 @@ func Move(io *IO, o MoveOptions) int {
 	}
 	defer rules.Close()
 
+	if !policy.ValidHostName(o.To) {
+		return report(io, CannotRun("--to %q is not a valid host name (lowercase letters, digits, '.' and '-'). Nothing was moved.", clip(o.To)))
+	}
 	template := o.PathTemplate
-	if template == "" {
+	if template != "" {
+		if err := policy.CheckPathTemplate(template); err != nil {
+			return report(io, CannotRun("--path-template %v. Nothing was moved.", err))
+		}
+	} else {
 		policyPath := PolicyPath(io, repo, o.Policy)
 		pol, prules, err := loadPolicyAndRules(policyPath, filepath.Join(repo, ".sops.yaml"))
 		if err != nil {
@@ -93,6 +101,10 @@ func Move(io *IO, o MoveOptions) int {
 	if err != nil {
 		return report(io, CannotRun("%v", err))
 	}
+	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
+	if err != nil {
+		return report(io, err)
+	}
 	var items []*moveItem
 	var refusals []string
 	refuse := func(rel, format string, a ...any) {
@@ -111,11 +123,21 @@ func Move(io *IO, o MoveOptions) int {
 			refuse(rel, "it is a hand-written .env.sops file: its variables belong to its host, so move them by\n  editing the destination's file with mintmark edit, not with move")
 			continue
 		}
+		if m.needsReseal() {
+			if err := m.untrustedSeal(op.signers, true); err != nil {
+				refuse(rel, "%v", err)
+				continue
+			}
+		}
 		var dst string
 		if m.rc != nil {
 			dst = strings.NewReplacer("{host}", o.To, "{service}", m.rc.Service, "{name}", m.rc.Name).Replace(template)
 		} else if dst, err = swapHost(template, rel, o.To); err != nil {
 			refuse(rel, "%v", err)
+			continue
+		}
+		if !cleanRel(dst) {
+			refuse(rel, "its destination %q is not a path inside the repository", clip(dst))
 			continue
 		}
 		it := &moveItem{src: m, dstRel: dst}
@@ -142,10 +164,6 @@ func Move(io *IO, o MoveOptions) int {
 		return ExitFailed
 	}
 
-	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
-	if err != nil {
-		return report(io, err)
-	}
 	var plan Plan
 	for _, it := range items {
 		if it.dst == nil {
@@ -182,21 +200,25 @@ func Move(io *IO, o MoveOptions) int {
 func moveOne(repo, pending string, op *operator, it *moveItem) error {
 	src := filepath.Join(repo, filepath.FromSlash(it.src.rel))
 	dst := filepath.Join(repo, filepath.FromSlash(it.dstRel))
-	if it.dst == nil {
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	// The companions go first and the secret file last, so a destination file found by a later
+	// run has its companions beside it. A later run (it.dst set) still copies any companion
+	// missing at the destination, and never overwrites one it already wrote or re-sealed.
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	for _, suffix := range append(slices.Clone(companions), "") {
+		if it.dst != nil && (suffix == "" || exists(repo, it.dstRel+suffix)) {
+			continue
+		}
+		data, err := os.ReadFile(src + suffix)
+		if os.IsNotExist(err) && suffix != "" {
+			continue
+		}
+		if err != nil {
 			return err
 		}
-		for _, suffix := range append([]string{""}, companions...) {
-			data, err := os.ReadFile(src + suffix)
-			if os.IsNotExist(err) && suffix != "" {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if err := writeLike(src+suffix, dst+suffix, data); err != nil {
-				return err
-			}
+		if err := writeLike(src+suffix, dst+suffix, data); err != nil {
+			return err
 		}
 	}
 	if it.src.needsReseal() {
@@ -313,4 +335,17 @@ func checkMoveNames(repo string, working []string, items []*moveItem, destSet []
 			owner[v] = it.src.rel
 		}
 	}
+}
+
+// cleanRel reports whether rel is a clean relative path that stays inside the repository.
+func cleanRel(rel string) bool {
+	return rel != "" && path.Clean(rel) == rel && !path.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// clip shortens a value quoted in a refusal.
+func clip(v string) string {
+	if len(v) > 64 {
+		return v[:60] + "…"
+	}
+	return v
 }

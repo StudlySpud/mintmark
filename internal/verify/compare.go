@@ -304,6 +304,18 @@ func orNone(s string) string {
 type sealedSide struct {
 	hash  string
 	rcpts []string
+	data  []byte // the whole file, for a format whose hash covers its recipients
+}
+
+// sameContent reports whether two sealed files, at paths p and q, hold the same content: the
+// same hash, or, for a format whose seal covers the whole file, the same file in every part but
+// its recipients, so a re-key or a move that re-keyed is not reported as new content.
+func sameContent(p string, a sealedSide, q string, b sealedSide) bool {
+	if a.hash == b.hash {
+		return true
+	}
+	return a.data != nil && b.data != nil && sopsfile.FormatFor(p) == sopsfile.FormatFor(q) &&
+		sopsfile.SameExceptRecipients(q, a.data, b.data)
 }
 
 // sealedFiles reads every sealed file in a tree that parses, by path, never decrypting (F72).
@@ -320,10 +332,10 @@ func sealedFiles(t *tree) map[string]sealedSide {
 		}
 		if isDotenvName(secret) {
 			if f, err := sopsfile.ParseSealed(secret, e.data); err == nil {
-				out[secret] = sealedSide{f.ContentHash, f.RecipientSet}
+				out[secret] = sealedSide{f.ContentHash, f.RecipientSet, nil}
 			}
 		} else if m, err := sopsfile.Metadata(secret, e.data); err == nil {
-			out[secret] = sealedSide{m.ContentHash, m.RecipientSet}
+			out[secret] = sealedSide{m.ContentHash, m.RecipientSet, e.data}
 		}
 	}
 	return out
@@ -348,7 +360,7 @@ func (c *checker) sealedChanges() []Change {
 		case !ok:
 			from := ""
 			for _, q := range sortedKeys(gone) {
-				if was[q].hash == n.hash {
+				if sameContent(q, was[q], p, n) {
 					from = q
 					break
 				}
@@ -359,9 +371,9 @@ func (c *checker) sealedChanges() []Change {
 			} else {
 				out = append(out, Change{Kind: KindAdded, Path: p, Sealed: true})
 			}
-		case b.hash != n.hash:
+		case !sameContent(p, b, p, n):
 			out = append(out, Change{Kind: KindChanged, Path: p, FromPath: p, Sealed: true})
-		case !slices.Equal(b.rcpts, n.rcpts):
+		case !slices.Equal(b.rcpts, n.rcpts) || b.hash != n.hash:
 			out = append(out, Change{Kind: KindRekeyed, Path: p, FromPath: p, Sealed: true})
 		}
 	}

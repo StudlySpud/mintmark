@@ -173,8 +173,8 @@ func Parse(path string, data []byte) (*File, error) {
 }
 
 // ParseSealed strictly parses a hand-written (sealed) dotenv file (research R7): as Parse, except
-// that a line that is exactly "#" and an encrypted comment, as sops edit writes one, is accepted
-// and is part of the content hash, and variable names follow the environment-variable rule
+// that a comment line that is "#" followed by an encrypted ENC[...,type:comment] value, as sops
+// edit writes one, is accepted and is part of the content hash, and variable names follow the environment-variable rule
 // ^[A-Za-z_][A-Za-z0-9_]{0,127}$. A plaintext comment still fails.
 func ParseSealed(path string, data []byte) (*File, error) {
 	return parse(path, data, true)

@@ -182,8 +182,8 @@ One JSON object on stdout, the same in all three outcomes:
 
 ## List mode (`--signed-by`)
 
-`mintmark verify --signed-by <fingerprint>` lists the policy, `.sops.yaml` and every seal whose
-signature was made by the key with that fingerprint (as `ssh-keygen -l` prints it), whether or
+`mintmark verify --signed-by <fingerprint>` lists the policy, `.sops.yaml` and every seal and approval
+whose signature was made by the key with that fingerprint (as `ssh-keygen -l` prints it), whether or
 not the key is trusted, and says whether each signature verifies against the operator signers.
 It runs no checks and exits 0; use it before retiring or revoking an operator key (F70).
 
@@ -201,7 +201,7 @@ With `--json`:
   "files": [ { "path": ".sops.yaml", "kind": "sops-config", "verifies": true } ] }
 ```
 
-`kind` is `policy`, `sops-config` or `seal`; `files` is `[]` when the key signed nothing.
+`kind` is `policy`, `sops-config`, `seal` or `approval`; `files` is `[]` when the key signed nothing.
 
 ## Never
 

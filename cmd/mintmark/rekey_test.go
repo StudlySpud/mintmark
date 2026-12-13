@@ -170,3 +170,25 @@ func TestRekey_StaleSealWithoutCopy(t *testing.T) {
 		t.Errorf("changed %v", got)
 	}
 }
+
+// TestRekey_Review_UntrustedSeal: review finding: a sealed YAML file whose seal was made by a key
+// that is not an operator's is refused, not re-sealed with the operator's key, and nothing changes.
+func TestRekey_Review_UntrustedSeal(t *testing.T) {
+	r := rekeyRepo(t)
+	stranger := testkit.NewOperatorKey(t)
+	testkit.Seal(t, r.Repo, host2Sealed, stranger.Signer(), testkit.SealFields{SealedBy: "alice"})
+	_, b2 := testkit.NewAgeKey(t, true)
+	r.WriteSopsYAML(
+		testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{r.a, r.op}},
+		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{b2, r.op}},
+		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
+	)
+	before := r.snapshot(t, rekeyWatched...)
+	res := r.rekey(t, "--yes")
+	if res.code != 1 || !strings.Contains(res.stderr, host2Sealed+": its seal's signature does not verify") {
+		t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if got := changed(before, r.snapshot(t, rekeyWatched...)); len(got) != 0 {
+		t.Errorf("changed %v", got)
+	}
+}

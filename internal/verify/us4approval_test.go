@@ -213,3 +213,21 @@ func TestVerify_US4_SealedChangesInSummary(t *testing.T) {
 		"  deleted | sealed | was "+hand+"deleted.env.sops",
 	)
 }
+
+// TestVerify_Review_ApprovalBesideBareFile: review finding: an approval beside a SOPS file with
+// neither a receipt nor a seal says so, even when path arguments narrow the pairing check away,
+// rather than claiming the file has a receipt.
+func TestVerify_Review_ApprovalBesideBareFile(t *testing.T) {
+	f := newSealFixture(t)
+	sealed := hand + "mail.env.sops"
+	f.handDotenv(sealed)
+	f.seal(sealed, testkit.SealFields{})
+	bare := hand + "bare.env.sops"
+	f.handDotenv(bare)
+	f.approve(bare, testkit.ApprovalFields{Path: bare, FromSHA256: strings.Repeat("a", 64), ToSHA256: strings.Repeat("b", 64)})
+	res := f.verify(sealed)
+	wantFail(t, res, CheckPairing, bare+".accept", "neither a receipt nor a seal")
+	if strings.Contains(string(res.Stdout), "has a receipt") {
+		t.Errorf("claims a receipt:\n%s", res.Stdout)
+	}
+}

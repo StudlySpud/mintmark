@@ -17,7 +17,7 @@ mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy 
 |---|---|
 | `--operator-signers <file>` | The operator's public keys ([operator-signers.md](operator-signers.md)). Default: `.mintmark/operator_signers` in the repository, read from the base with `--base`. On a deploy host: the pinned `/etc/mintmark/operator_signers`. If the default is absent, check 8 is skipped and every seal and approval fails (FR-013). A missing file named with the flag is exit 2. |
 | `--policy <file>` | The policy to check in check 8. Default: `.mintmark/policy.yaml` when present (F38); `MINTMARK_POLICY` is **not** read by `verify`, so CI's result never depends on a workstation setting. |
-| `--signed-by <fingerprint>` | List mode: print every policy, `.sops.yaml` and seal in the repository whose signature is by that key, and nothing else (F70). Lists by the key in each signature, whether or not the key is trusted, and says for each whether its signature verifies. Exit 0. |
+| `--signed-by <fingerprint>` | List mode: print every policy, `.sops.yaml`, seal and approval in the repository whose signature is by that key, and nothing else (F70). Lists by the key in each signature, whether or not the key is trusted, and says for each whether its signature verifies. Exit 0. |
 
 ## Exit status
 
@@ -60,4 +60,4 @@ F82's "previous `.sops.yaml`" hint compares against the base's.
   - the top level gains `"operator_check": "done" | "skipped"` and `counts` gains `seals` and
     `approvals`.
 - `--signed-by --json` prints
-  `{"format": "mintmark-signed-by/v1", "fingerprint": "…", "files": [{"path": "…", "kind": "policy|sops-config|seal", "verifies": true}]}`.
+  `{"format": "mintmark-signed-by/v1", "fingerprint": "…", "files": [{"path": "…", "kind": "policy|sops-config|seal|approval", "verifies": true}]}`.

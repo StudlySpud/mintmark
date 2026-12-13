@@ -162,3 +162,21 @@ func signedNow(path, ns string, ss []sshsig.Signer) bool {
 
 // sopsrunUpdateKeys runs sops updatekeys; sops finds the operator's age key itself.
 var sopsrunUpdateKeys = sopsrun.UpdateKeys
+
+// untrustedSeal says why a sealed file's seal cannot be carried forward by re-sealing it: its
+// signature does not verify against the operator signers, or (when content is set) it does not
+// match the file. Re-sealing such a file would vouch for content no trusted key sealed, so rekey
+// and move refuse it, as sign does (FR-021).
+func (m *managed) untrustedSeal(ss []sshsig.Signer, content bool) error {
+	if m.seal == nil {
+		return nil
+	}
+	if _, err := verifySeal(m.seal, ss); err != nil {
+		return fmt.Errorf("its seal's signature does not verify (%v): re-sealing it would vouch for a seal\n"+
+			"  no trusted key made. Inspect it; if it is right, seal it with mintmark seal %s", err, m.rel)
+	}
+	if content && m.hash() != m.seal.ContentSHA256 {
+		return fmt.Errorf("its seal does not match it: inspect it; if it is right, seal it again with mintmark seal %s", m.rel)
+	}
+	return nil
+}

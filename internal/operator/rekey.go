@@ -96,6 +96,12 @@ func Rekey(io *IO, o RekeyOptions) int {
 			continue
 		}
 		t := &rekeyTarget{managed: m, want: want, update: !slices.Equal(m.recipients(), want)}
+		if m.needsReseal() && (t.update || m.hash() != m.seal.ContentSHA256) {
+			if err := m.untrustedSeal(op.signers, false); err != nil {
+				refusals = append(refusals, fmt.Sprintf("%s: %v", rel, err))
+				continue
+			}
+		}
 		if m.needsReseal() && m.hash() != m.seal.ContentSHA256 {
 			copy, err := loadPending(pending, rel)
 			if err != nil || copy == nil || sha256Hex(copy) != m.seal.ContentSHA256 || !sopsfile.SameExceptRecipients(rel, copy, m.data) {

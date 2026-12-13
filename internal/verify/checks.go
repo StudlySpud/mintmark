@@ -364,7 +364,10 @@ func (c *checker) checkApprovals() *Failure {
 		if err != nil {
 			return fail(CheckApproval, p, "is not a valid %s approval: %v. Approve the change again with mintmark accept.", approval.Version, err)
 		}
-		switch sealed := c.tree.get(secret+sealSuffix) != nil; {
+		sealed, minted := c.tree.get(secret+sealSuffix) != nil, c.tree.get(secret+receiptSuffix) != nil
+		switch {
+		case !sealed && !minted:
+			return fail(CheckPairing, p, "is an approval beside %s, which has neither a receipt nor a seal. Seal the file, or\nrestore its receipt, then approve the change again with mintmark accept.", secret)
 		case sealed && !a.Sealed():
 			return fail(CheckApproval, p, "names a minted secret (minted_for, name), but %s is sealed: an approval for a\nsealed file names it by path: %s. Approve the change again with mintmark accept.", secret, secret)
 		case !sealed && a.Sealed():

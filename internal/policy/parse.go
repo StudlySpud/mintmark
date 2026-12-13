@@ -463,3 +463,10 @@ func parseHosts(n *yaml.Node, p *Policy) error {
 	}
 	return nil
 }
+
+// CheckPathTemplate applies the policy's path_template rule to a template given some other way,
+// such as move's --path-template.
+func CheckPathTemplate(s string) error { return checkTemplate(s) }
+
+// ValidHostName reports whether s is a host name the policy would accept.
+func ValidHostName(s string) bool { return hostName.MatchString(s) }

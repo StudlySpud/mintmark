@@ -152,3 +152,25 @@ func equalSignedBy(a, b SignedByResult) bool {
 	}
 	return true
 }
+
+// TestVerify_Review_SignedByApprovals: review finding: --signed-by lists the approvals a key
+// signed too, so a key about to be retired is not reported as signing nothing while an
+// approval still depends on it.
+func TestVerify_Review_SignedByApprovals(t *testing.T) {
+	f := newSignedByFixture(t)
+	f.resignWithB()
+	minted := f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	f.approve(minted, testkit.ApprovalFields{MintedFor: "app-host-01", Name: "MYAPP_JWT_SECRET",
+		FromSHA256: strings.Repeat("a", 64), ToSHA256: strings.Repeat("c", 64)})
+	wantPass(t, f.verify())
+
+	res := f.verify("--signed-by", f.op.Fingerprint(t))
+	out := string(res.Stdout)
+	if res.Code != 0 || !strings.Contains(out, "approval    "+minted+".accept (verifies)") || !strings.Contains(out, "1 file is signed by") {
+		t.Errorf("exit %d:\n%s%s", res.Code, out, res.Stderr)
+	}
+	got := signedByJSON(t, f.verify("--signed-by", f.op.Fingerprint(t), "--json"))
+	if len(got.Files) != 1 || got.Files[0] != (SignedFile{minted + ".accept", KindApproval, true}) {
+		t.Errorf("JSON: %+v", got.Files)
+	}
+}
