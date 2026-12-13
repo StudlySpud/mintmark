@@ -35,8 +35,13 @@ here add to it and say where they change it.
   equivalent): verification already refuses a signature whose flags lack user presence
   (`errSKMissingUserPresence`) unless the key carries `no-touch-required`, which only a
   certificate extension can set. v1 uses no certificates (milestone 2, R5), so a signature made
-  without a touch is always refused, as the spec's edge case requires. A test makes one and
-  checks the refusal on both sides (ours and `ssh-keygen -Y verify`).
+  without a touch is always refused, as the spec's edge case requires.
+- **Measured while building (OpenSSH 9.6p1)**: `ssh-keygen -Y verify` does **not** check the
+  user-presence flag; it reports "Good signature" for a security-key signature made without a
+  touch. So Mintmark is stricter than the F16 hand check here, never looser: the hand check
+  confirms who signed and what, and only Mintmark also confirms the touch. The tests check both
+  facts (ssh-keygen accepts the untouched signature, so it is otherwise valid; Mintmark refuses
+  it), and the README's hand-check section says the flag is not checked by `ssh-keygen`.
 - **Testing without a device**: a test-only helper in `internal/testkit` builds security-key
   public keys and signatures in the exact wire format OpenSSH writes (application `ssh:`, flags,
   counter, the device's signature over the application and message digests), from a throwaway

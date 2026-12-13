@@ -8,7 +8,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Tool versions pinned in scripts/install-tools.sh. Their SHA-256 sums are updated by hand, so CI fails until a person pins them.",
+      "description": "Tool versions pinned in scripts/install-tools.sh (sops, age, govulncheck). Their SHA-256 sums are pinned by a person, so CI fails until someone has checked them.",
       "managerFilePatterns": ["/^scripts/install-tools\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( extractVersion=(?<extractVersion>\\S+))?\\n[A-Z_]+_VERSION=(?<currentValue>\\S+)"

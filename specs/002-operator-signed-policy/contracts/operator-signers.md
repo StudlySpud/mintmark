@@ -39,7 +39,9 @@ Exactly three, wherever an operator key is added or a signature by one is checke
 | `sk-ecdsa-sha2-nistp256@openssh.com` | `ssh-keygen -t ecdsa-sk`, where the device lacks Ed25519 |
 | `ssh-ed25519` | `ssh-keygen -t ed25519` |
 
-Any other type is refused. A security-key signature without the user-presence flag is refused.
+Any other type is refused. A security-key signature without the user-presence flag is refused. (`ssh-keygen -Y verify`
+does not check the flag, so a hand check accepts such a signature; Mintmark is the stricter of
+the two.)
 
 ## Fingerprints
 

@@ -8,6 +8,7 @@ package testkit
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +22,9 @@ var (
 	toolsErr  string
 )
 
-// RequireTools fails the test, rather than skipping it, unless sops, ssh-keygen and git are on
-// PATH and sops is the pinned version: a skipped test would hide a broken promise.
+// RequireTools fails the test, rather than skipping it, unless sops, ssh-keygen, ssh-agent,
+// ssh-add, script (util-linux) and git are on PATH and sops is the pinned version: a skipped
+// test would hide a broken promise.
 func RequireTools(t testing.TB) {
 	t.Helper()
 	toolsOnce.Do(func() { toolsErr = checkTools() })
@@ -32,7 +34,7 @@ func RequireTools(t testing.TB) {
 }
 
 func checkTools() string {
-	for _, name := range []string{"sops", "ssh-keygen", "git"} {
+	for _, name := range []string{"sops", "ssh-keygen", "ssh-agent", "ssh-add", "script", "git"} {
 		if _, err := exec.LookPath(name); err != nil {
 			return name + " is not on PATH"
 		}
@@ -47,6 +49,60 @@ func checkTools() string {
 		return "sops is " + got + ", tests need sops " + SopsVersion
 	}
 	return ""
+}
+
+// AgeKeygenMinVersion is the oldest age-keygen the local test kit accepts: the first that makes
+// post-quantum keys by default (research R14).
+const AgeKeygenMinVersion = "1.4.0"
+
+var (
+	ageOnce sync.Once
+	ageErr  string
+)
+
+// RequireAgeKeygen fails the test unless age-keygen AgeKeygenMinVersion or later is on PATH. Only
+// the local test kit's test needs it; the other tests make age keys with the age library.
+func RequireAgeKeygen(t testing.TB) {
+	t.Helper()
+	RequireTools(t)
+	ageOnce.Do(func() { ageErr = checkAgeKeygen() })
+	if ageErr != "" {
+		t.Fatalf("%s: run scripts/install-tools.sh", ageErr)
+	}
+}
+
+func checkAgeKeygen() string {
+	if _, err := exec.LookPath("age-keygen"); err != nil {
+		return "age-keygen is not on PATH"
+	}
+	out, err := exec.Command("age-keygen", "--version").Output()
+	if err != nil {
+		return "age-keygen --version failed: " + err.Error()
+	}
+	got := strings.TrimSpace(string(out))
+	if !versionAtLeast(strings.TrimPrefix(got, "v"), AgeKeygenMinVersion) {
+		return "age-keygen is " + got + ", the test kit needs " + AgeKeygenMinVersion + " or later"
+	}
+	return ""
+}
+
+// versionAtLeast compares dotted decimal versions; anything that is not one is never enough.
+func versionAtLeast(got, min string) bool {
+	g, m := strings.Split(got, "."), strings.Split(min, ".")
+	if len(g) != len(m) {
+		return false
+	}
+	for i := range m {
+		gi, err1 := strconv.Atoi(g[i])
+		mi, err2 := strconv.Atoi(m[i])
+		if err1 != nil || err2 != nil {
+			return false
+		}
+		if gi != mi {
+			return gi > mi
+		}
+	}
+	return true
 }
 
 // toolEnv is the environment for every tool the test kit runs: the caller's, without anything

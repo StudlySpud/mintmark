@@ -165,14 +165,19 @@ func TestInstallTools_EveryDownloadChecked_FR022(t *testing.T) {
 		}
 	}
 	for _, arch := range []string{"AMD64", "ARM64"} {
-		if !strings.Contains(s, "SOPS_SHA256_LINUX_"+arch+"=") {
-			t.Errorf("no pinned sops SHA-256 for linux %s", strings.ToLower(arch))
+		for _, tool := range []string{"SOPS", "AGE"} {
+			if !strings.Contains(s, tool+"_SHA256_LINUX_"+arch+"=") {
+				t.Errorf("no pinned %s SHA-256 for linux %s", strings.ToLower(tool), strings.ToLower(arch))
+			}
 		}
 	}
 
 	// Versions are exact.
 	if !regexp.MustCompile(`(?m)^SOPS_VERSION=\d+\.\d+\.\d+$`).MatchString(s) {
 		t.Error("SOPS_VERSION is not an exact version")
+	}
+	if !regexp.MustCompile(`(?m)^AGE_VERSION=\d+\.\d+\.\d+$`).MatchString(s) {
+		t.Error("AGE_VERSION is not an exact version")
 	}
 	if !regexp.MustCompile(`(?m)^GOVULNCHECK_VERSION=v\d+\.\d+\.\d+$`).MatchString(s) {
 		t.Error("GOVULNCHECK_VERSION is not an exact version")
