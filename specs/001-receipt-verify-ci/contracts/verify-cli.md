@@ -14,7 +14,7 @@ mintmark verify [--base <ref>] [--allowed-signers <file>] [--allow-classic-recip
 | Flag | Meaning |
 |---|---|
 | `--repo <dir>` | Repository root. Default: the current directory, which must hold `.sops.yaml`. |
-| `<path> ...` | Files or directories to check, relative to the root. Default: the whole repository, meaning the files Git would commit: tracked, and untracked but not ignored (F14). Narrows checks 1 to 6 and 10 only (research R9). |
+| `<path> ...` | Files or directories to check, relative to the root. Default: the whole repository, meaning the files Git would commit: tracked, and untracked but not ignored (F14). Narrows checks 1 to 6 and 10 only (research R9). Naming a secret file or its receipt checks both. |
 | `--allowed-signers <file>` | The minter's public keys ([allowed-signers.md](allowed-signers.md)). Default: `.mintmark/allowed_signers` in the repository, read from the base ref with `--base`. On a deploy host: the pinned `/etc/mintmark/allowed_signers`. |
 | `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). |
 | `--allow-classic-recipients` | Accept classic X25519 recipients (F66). |

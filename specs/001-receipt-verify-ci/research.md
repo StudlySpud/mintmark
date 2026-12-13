@@ -149,7 +149,10 @@ and the SOPS 3.13.3 source from the Go module proxy.
   the bytes Git stores.
 - **Path arguments** narrow checks 1 to 6 and 10. Checks 7 and 9, the summary and the `.env`
   check always consider the whole repository, so a file cannot escape rotation protection by
-  sitting outside the paths given.
+  sitting outside the paths given. A secret file and its receipt are one unit: naming either
+  brings both into scope, so naming a single file checks it against its receipt. (Found while
+  building User Story 4: naming only `X.env.sops` used to leave `X.env.sops.mint` out of scope,
+  and the file was then checked against nothing.)
 
 ## R10. Bounds (N3)
 

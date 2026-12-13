@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/recipient"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
@@ -38,8 +39,9 @@ type checker struct {
 	rules        *sopsrules.Rules
 	signers      []sshsig.Signer
 	allowClassic bool
-	base         *tree  // the base commit's files, with --base; nil otherwise
-	baseRef      string // --base as given
+	base         *tree           // the base commit's files, with --base; nil otherwise
+	baseCommit   *gitread.Commit // the base commit, with --base
+	baseRef      string          // --base as given
 
 	receipts map[string]*receipt.Receipt // by receipt path
 	files    map[string]*sopsfile.File   // dotenv secret files, by path
@@ -51,17 +53,25 @@ func fail(check, p, format string, a ...any) *Failure {
 	return &Failure{Check: check, Path: p, Message: fmt.Sprintf(format, a...)}
 }
 
-// inScope reports whether p is under one of the path arguments (research R9).
+// inScope reports whether p is under one of the path arguments (research R9). A secret file and
+// its receipt are one unit: naming either one brings both into scope, so that naming a single
+// file checks it against its receipt.
 func (c *checker) inScope(p string) bool {
 	if len(c.scope) == 0 {
 		return true
 	}
-	for _, s := range c.scope {
-		if s == "." || p == s || strings.HasPrefix(p, s+"/") {
-			return true
+	under := func(p string) bool {
+		for _, s := range c.scope {
+			if s == "." || p == s || strings.HasPrefix(p, s+"/") {
+				return true
+			}
 		}
+		return false
 	}
-	return false
+	if strings.HasSuffix(p, receiptSuffix) {
+		return under(p) || under(strings.TrimSuffix(p, receiptSuffix))
+	}
+	return under(p) || under(p+receiptSuffix)
 }
 
 // isDotenvSecret reports whether e is a dotenv secret file: a SOPS dotenv file named
@@ -276,7 +286,9 @@ func (c *checker) checkRecipients() *Failure {
 					lines = append(lines, "  extra:   "+short(r))
 				}
 			}
-			return fail(CheckRecipients, p, "is encrypted to different recipients from those .sops.yaml assigns to its path:\n%s", strings.Join(lines, "\n"))
+			out := fail(CheckRecipients, p, "is encrypted to different recipients from those .sops.yaml assigns to its path:\n%s", strings.Join(lines, "\n"))
+			out.Hint = c.previousRulesHint(p, f.RecipientSet)
+			return out
 		}
 		if !c.allowClassic {
 			for _, r := range f.Recipients {
@@ -345,4 +357,29 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// previousRulesHint names F82's cause: with --base, a file this change adds that is encrypted to
+// exactly what the previous .sops.yaml assigned to its path was minted by a minter that has not
+// loaded the new .sops.yaml yet. It returns "" when that is not the cause, or cannot be told.
+func (c *checker) previousRulesHint(p string, got []string) string {
+	if c.baseCommit == nil || c.base.files[p] != nil {
+		return ""
+	}
+	data, changedIn, ok, err := c.baseCommit.PreviousSopsYAML(sopsrules.MaxSize)
+	if err != nil || !ok || len(data) > sopsrules.MaxSize {
+		return ""
+	}
+	prev, err := sopsrules.Load(data)
+	if err != nil {
+		return ""
+	}
+	defer prev.Close()
+	want, err := prev.RecipientsFor(p)
+	if err != nil || !slices.Equal(want, got) {
+		return ""
+	}
+	return fmt.Sprintf("these are the recipients the previous .sops.yaml assigned to this path, before commit %s\n"+
+		"changed it. The minter has probably not loaded the new .sops.yaml yet (F82): update the minter,\n"+
+		"then mint this secret again.", changedIn[:min(12, len(changedIn))])
 }

@@ -159,7 +159,7 @@ func Run(opts Options) *Verdict {
 	}
 
 	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, allowClassic: opts.AllowClassic,
-		base: baseTree, baseRef: opts.Base}
+		base: baseTree, baseCommit: base, baseRef: opts.Base}
 	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped"}
 	if base != nil {
 		v.RotationCheck = "done"

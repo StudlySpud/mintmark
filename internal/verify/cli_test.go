@@ -106,6 +106,16 @@ func TestVerify_R9_PathArguments(t *testing.T) {
 	expectOK(t, f.verify("--", "hosts/app-host-01/"), 1)
 	expectFail(t, f.verify("hosts/app-host-02"), CheckPairing, bad)
 
+	// Naming one secret file, or its receipt, checks the file against its receipt.
+	good := host1 + "MYAPP_JWT_SECRET.env.sops"
+	expectOK(t, f.verify(good), 1)
+	expectOK(t, f.verify(good+".mint"), 1)
+	saved := f.r.ReadFile(good)
+	testkit.Encrypt(t, f.r, good, "MYAPP_JWT_SECRET", testkit.Canary("other")) // no new receipt
+	expectFail(t, f.verify(good), CheckContentHash, good)
+	expectFail(t, f.verify(good+".mint"), CheckContentHash, good)
+	f.r.WriteFile(good, saved)
+
 	// Duplicates (check 9) always considers the whole repository.
 	dup := "hosts/app-host-02/secrets/other/MYAPP_JWT_SECRET.env.sops"
 	f.remove(bad)

@@ -176,12 +176,12 @@ and without `--base`.
 
 ### Tests for User Story 4
 
-- [ ] T044 [P] [US4] Write `internal/verify/us4_test.go`: User Story 4 scenarios 1 to 6, all with the pinned `sops` (`testkit.Rekey`) and `git mv` (`testkit.Repo.Mv`); a move that is also a re-key is reported once, as moved; the re-key test from N12 ("after `sops updatekeys` with the pinned `sops`, the content hash is unchanged and the verifier passes a `rotation: forbidden` file")
+- [X] T044 [P] [US4] Write `internal/verify/us4_test.go`: User Story 4 scenarios 1 to 6, all with the pinned `sops` (`testkit.Rekey`) and `git mv` (`testkit.Repo.Mv`); a move that is also a re-key is reported once, as moved; the re-key test from N12 ("after `sops updatekeys` with the pinned `sops`, the content hash is unchanged and the verifier passes a `rotation: forbidden` file")
 
 ### Implementation for User Story 4
 
-- [ ] T045 [US4] Complete `rekeyed` and `moved` classification in `internal/verify/compare.go` with `from_path` and `minted_for` in the output ("moved from …; minted for …", F69, F12)
-- [ ] T046 [US4] Implement the F82 hint in `internal/verify/checks.go`: when `recipients` fails with `--base` on a file added by the change and its recipient set equals what `gitread.PreviousSopsYAML()` assigns to its path, say the minter has not loaded the new `.sops.yaml`
+- [X] T045 [US4] Complete `rekeyed` and `moved` classification in `internal/verify/compare.go` with `from_path` and `minted_for` in the output ("moved from …; minted for …", F69, F12)
+- [X] T046 [US4] Implement the F82 hint in `internal/verify/checks.go`: when `recipients` fails with `--base` on a file added by the change and its recipient set equals what `gitread.PreviousSopsYAML()` assigns to its path, say the minter has not loaded the new `.sops.yaml`
 
 **Checkpoint**: all verifier stories complete.
 
