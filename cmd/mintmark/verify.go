@@ -17,7 +17,9 @@ func init() {
 
 const verifyUsage = `usage: mintmark verify [--base <ref>] [--allowed-signers <file>] [--operator-signers <file>]
                        [--policy <file>] [--allow-classic-recipients]
-                       [--json] [--repo <dir>] [--] [<path> ...]`
+                       [--json] [--repo <dir>] [--] [<path> ...]
+       mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>]
+                       [--json] [--repo <dir>]`
 
 // errGivenTwice is the error a flag given more than once reports.
 var errGivenTwice = errors.New("given more than once")
@@ -60,7 +62,7 @@ func (b *onceBool) Set(v string) error {
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var repo, base, allowedSigners, operatorSigners, policyFile onceString
+	var repo, base, allowedSigners, operatorSigners, policyFile, signedBy onceString
 	var allowClassic, jsonOut onceBool
 	fs.Var(&repo, "repo", "repository root")
 	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it (F59)")
@@ -69,6 +71,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&policyFile, "policy", "the policy to check; default .mintmark/policy.yaml (MINTMARK_POLICY is not read)")
 	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients (F66)")
 	fs.Var(&jsonOut, "json", "machine-readable output")
+	fs.Var(&signedBy, "signed-by", "list what the key with this fingerprint signed (F70)")
 
 	usageErr := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "mintmark verify: %s\n%s\n", fmt.Sprintf(format, a...), verifyUsage)
@@ -89,6 +92,30 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 				return usageErr("flag %s comes after a path: flags must come first", p)
 			}
 		}
+	}
+
+	if signedBy.set {
+		switch {
+		case base.set || allowedSigners.set || allowClassic.set:
+			return usageErr("--signed-by lists files: it takes only --operator-signers, --policy, --json and --repo")
+		case len(paths) > 0:
+			return usageErr("--signed-by takes no paths: it lists the whole repository")
+		}
+		res, err := verify.ListSignedBy(verify.SignedByOptions{Repo: repo.value, Fingerprint: signedBy.value,
+			Policy: policyFile.value, OperatorSigners: operatorSigners.value})
+		if err != nil {
+			fmt.Fprintf(stderr, "mintmark verify: %v\n", err)
+			return exitCannotRun
+		}
+		if jsonOut.value {
+			if err := res.WriteJSON(stdout); err != nil {
+				fmt.Fprintf(stderr, "mintmark verify: %v\n", err)
+				return exitCannotRun
+			}
+		} else {
+			res.WriteText(stdout)
+		}
+		return 0
 	}
 
 	if base.set && base.value == "" {

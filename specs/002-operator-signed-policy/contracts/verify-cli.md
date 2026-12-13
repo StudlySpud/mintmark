@@ -10,7 +10,7 @@ unchanged.
 mintmark verify [--base <ref>] [--allowed-signers <file>] [--operator-signers <file>]
                 [--policy <file>] [--allow-classic-recipients] [--json] [--repo <dir>]
                 [<path> ...]
-mintmark verify --signed-by <fingerprint> [--repo <dir>] [--policy <file>] [--json]
+mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>] [--json] [--repo <dir>]
 ```
 
 | Flag | Meaning |

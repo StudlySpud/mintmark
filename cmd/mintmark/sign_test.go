@@ -28,6 +28,19 @@ func sshVerify(t *testing.T, pub, principal, namespace, file, sigFile string) er
 	return cmd.Run()
 }
 
+// sshVerifyAllowed checks the signature in sigFile over file with ssh-keygen -Y verify against
+// the allowed-signers file allowed.
+func sshVerifyAllowed(t *testing.T, allowed, principal, namespace, file, sigFile string) error {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", principal, "-n", namespace, "-s", sigFile)
+	cmd.Stdin = bytes.NewReader(data)
+	return cmd.Run()
+}
+
 // aliceRepo is an opRepo whose operator signers name k as alice.
 func aliceRepo(t *testing.T, k testkit.OperatorKey) *opRepo {
 	t.Helper()
@@ -152,5 +165,58 @@ func TestSign_F39_AgentKey(t *testing.T) {
 	wantCode(t, res, exitOK, "agent")
 	if err := sshVerify(t, k.PublicKey, "alice", testkit.NSSops, r.Path(".sops.yaml"), r.Path(".sops.yaml.sig")); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestSign_US6_2_AllSeals: scenario 2. With bob's key B trusted beside alice's A, sign
+// --all-seals re-signs every seal with B: each manifest stays byte for byte the same except
+// sealed_by, now bob, and sealed_at is kept; ssh-keygen accepts each; verify passes; --signed-by
+// lists nothing for A's seals. A seal no trusted key made is refused, and nothing is re-signed.
+func TestSign_US6_2_AllSeals(t *testing.T) {
+	r := newSealRepo(t)
+	b := testkit.NewOperatorKey(t)
+	bob := strings.Replace(testkit.OperatorSigner(b.PublicKey), "operator ", "bob ", 1)
+	alice := strings.Replace(testkit.OperatorSigner(r.opKey.PublicKey), "operator ", "alice ", 1)
+	r.WriteOperatorSigners(alice, bob)
+	r.signTrust(t)
+	ps := []string{sealHost + "mail.env.sops", sealHost + "vendor.env.sops"}
+	r.handDotenv(t, ps[0], "SMTP_PASSWORD")
+	r.handDotenv(t, ps[1], "VENDOR_API_TOKEN")
+	wantCode(t, r.seal(t, "--all"), exitOK, "seal --all")
+	before := map[string]string{}
+	for _, p := range ps {
+		before[p] = string(r.ReadFile(p + ".seal"))
+	}
+
+	res := mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", "--all-seals")
+	wantCode(t, res, exitOK, "sign --all-seals")
+	wantOut(t, res, "sign --all-seals", "signing as bob", "sealed_by alice -> bob")
+	for _, p := range ps {
+		oldM, _, _ := strings.Cut(before[p], "\n\n")
+		newM, _, _ := strings.Cut(string(r.ReadFile(p+".seal")), "\n\n")
+		if want := strings.Replace(oldM, "sealed_by: alice\n", "sealed_by: bob\n", 1); newM != want {
+			t.Errorf("%s manifest changed beyond sealed_by:\n--- before\n%s\n--- after\n%s", p, oldM, newM)
+		}
+		r.checkSealByHand(t, p)
+	}
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Fatalf("verify after re-signing: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+	sb := testkit.Verify(t, r.Dir, "--signed-by", r.opKey.Fingerprint(t))
+	for _, p := range ps {
+		if strings.Contains(string(sb.Stdout), p) {
+			t.Errorf("A still listed for %s:\n%s", p, sb.Stdout)
+		}
+	}
+
+	// A seal made by an untrusted key is never vouched for.
+	stranger := testkit.NewOperatorKey(t)
+	testkit.Seal(t, r.Repo, ps[0], stranger.Signer(), testkit.SealFields{SealedBy: "alice"})
+	keep := string(r.ReadFile(ps[1] + ".seal"))
+	res = mm(t, "sign", "--repo", r.Dir, "--key", r.opKey.Private, "--yes", "--all-seals")
+	wantCode(t, res, exitFailed, "sign --all-seals over an untrusted seal")
+	wantOut(t, res, "refused", ps[0])
+	if string(r.ReadFile(ps[1]+".seal")) != keep {
+		t.Error("a seal was re-signed although another was refused")
 	}
 }

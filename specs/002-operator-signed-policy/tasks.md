@@ -235,16 +235,16 @@ of US6's scenarios.
 
 ### Tests for User Story 6
 
-- [ ] T060 [P] [US6] Write `internal/verify/signedby_test.go`: scenario 1 and 2: exactly the policy, `.sops.yaml` and seals by a key; empty after re-signing with B; text and JSON
-- [ ] T061 [P] [US6] Write `internal/verify/validity_test.go`: scenario 3: `valid-before` on A accepts an earlier seal, refuses a later one, refuses the policy and `.sops.yaml` once past; cross-checked with `ssh-keygen -Y verify -Overify-time` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`)
-- [ ] T062 [P] [US6] Write `cmd/mintmark/trust_test.go` and extend `sign_test.go`: scenario 4 (add-operator confirms, adds once, entry restricted to operator namespaces); `sign --all-seals` keeps each seal's manifest byte-identical (scenario 2)
-- [ ] T063 [P] [US6] Write `internal/operator/lifecycle_test.go`: scenario 6: the documented replacement order against a data directory and a test repository, `policy check --data-dir` passing after every step; scenario 5 lives in T036
+- [X] T060 [P] [US6] Write `internal/verify/signedby_test.go`: scenario 1 and 2: exactly the policy, `.sops.yaml` and seals by a key; empty after re-signing with B; text and JSON
+- [X] T061 [P] [US6] Write `internal/verify/validity_test.go`: scenario 3: `valid-before` on A accepts an earlier seal, refuses a later one, refuses the policy and `.sops.yaml` once past; cross-checked with `ssh-keygen -Y verify -Overify-time` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`)
+- [X] T062 [P] [US6] Write `cmd/mintmark/trust_test.go` and extend `sign_test.go`: scenario 4 (add-operator confirms, adds once, entry restricted to operator namespaces); `sign --all-seals` keeps each seal's manifest byte-identical (scenario 2)
+- [X] T063 [P] [US6] Write `internal/operator/lifecycle_test.go`: scenario 6: the documented replacement order against a data directory and a test repository, `policy check --data-dir` passing after every step; scenario 5 lives in T036
 
 ### Implementation for User Story 6
 
-- [ ] T064 [US6] Implement `cmd/mintmark/trust.go` (`trust add-operator`) on `internal/signers` (FR-011)
-- [ ] T065 [US6] Extend `internal/operator/sign.go`: seals and `--all-seals`, replacing signatures, and `sealed_by` when the new key's name differs (FR-010, F85)
-- [ ] T066 [US6] Implement `--signed-by` in `internal/verify/signedby.go` and `cmd/mintmark/verify.go` (FR-029)
+- [X] T064 [US6] Implement `cmd/mintmark/trust.go` (`trust add-operator`) on `internal/signers` (FR-011)
+- [X] T065 [US6] Extend `internal/operator/sign.go`: seals and `--all-seals`, replacing signatures, and `sealed_by` when the new key's name differs (FR-010, F85)
+- [X] T066 [US6] Implement `--signed-by` in `internal/verify/signedby.go` and `cmd/mintmark/verify.go` (FR-029)
 
 **Checkpoint**: a key replacement in the documented order never breaks a signature.
 
