@@ -127,3 +127,19 @@ func TestError_ExitCodes(t *testing.T) {
 		t.Error("ExitCode")
 	}
 }
+
+// TestStdIO_DevNullIsNotATerminal: standard input from /dev/null, a character device, is not a
+// terminal a person can answer on, so a command must not prompt there.
+func TestStdIO_DevNullIsNotATerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = old }()
+	if StdIO().IsTerminal() {
+		t.Error("/dev/null was taken for a terminal")
+	}
+}

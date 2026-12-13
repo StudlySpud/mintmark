@@ -279,12 +279,12 @@ func (c *checker) checkRecipients() *Failure {
 			var lines []string
 			for _, r := range want {
 				if !slices.Contains(f.RecipientSet, r) {
-					lines = append(lines, "  missing: "+short(r))
+					lines = append(lines, "  missing: "+recipient.Short(r))
 				}
 			}
 			for _, r := range f.RecipientSet {
 				if !slices.Contains(want, r) {
-					lines = append(lines, "  extra:   "+short(r))
+					lines = append(lines, "  extra:   "+recipient.Short(r))
 				}
 			}
 			out := fail(CheckRecipients, p, "is encrypted to different recipients from those .sops.yaml assigns to its path:\n%s", strings.Join(lines, "\n"))
@@ -294,7 +294,7 @@ func (c *checker) checkRecipients() *Failure {
 		if !c.allowClassic {
 			for _, r := range f.Recipients {
 				if r.Kind == recipient.Classic {
-					return fail(CheckRecipients, p, "is encrypted to the classic X25519 recipient %s. Recipients must be\npost-quantum (age1pq1...) unless --allow-classic-recipients is given (F66).", short(r.Recipient))
+					return fail(CheckRecipients, p, "is encrypted to the classic X25519 recipient %s. Recipients must be\npost-quantum (age1pq1...) unless --allow-classic-recipients is given (F66).", recipient.Short(r.Recipient))
 				}
 			}
 		}
@@ -341,14 +341,6 @@ func (c *checker) checkDuplicates() *Failure {
 		}
 	}
 	return nil
-}
-
-// short abbreviates a long recipient for messages.
-func short(r string) string {
-	if len(r) <= 24 {
-		return r
-	}
-	return r[:16] + "..." + r[len(r)-6:]
 }
 
 func sortedKeys[V any](m map[string]V) []string {

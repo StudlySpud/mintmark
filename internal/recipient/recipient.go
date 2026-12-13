@@ -60,3 +60,12 @@ func Parse(s string) (Kind, error) {
 	}
 	return kind, nil
 }
+
+// Short abbreviates a long recipient for messages: its first 16 and last 6 characters. A
+// post-quantum recipient is about 1,960 characters.
+func Short(r string) string {
+	if len(r) <= 24 {
+		return r
+	}
+	return r[:16] + "..." + r[len(r)-6:]
+}

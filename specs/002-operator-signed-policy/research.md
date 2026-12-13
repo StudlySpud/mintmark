@@ -62,8 +62,10 @@ here add to it and say where they change it.
   ```
 
   The principal defaults to `operator` (`--name` to change it, same pattern as minter names), so
-  the hand check is `ssh-keygen -Y verify -I operator`. Seals and approvals carry no signer name,
-  so the principal is not checked against anything; keys are identified by fingerprint.
+  the principal is the operator's name. *Revised at the Phase 2 review (F85):* seals and approvals
+  carry it (`sealed_by`, `accepted_by`) and the verifier checks it against the entry, so their hand
+  check is `ssh-keygen -Y verify -I <name>`; the policy and `.sops.yaml` carry none, and their hand
+  check finds it with `ssh-keygen -Y find-principals`.
 - **Fingerprints** are OpenSSH's `SHA256:<unpadded base64>`, exactly as `ssh-keygen -l` prints
   them, so the operator can compare by eye.
 - **Separation of kinds** (invariant 7): verify refuses to run when one key appears in both the

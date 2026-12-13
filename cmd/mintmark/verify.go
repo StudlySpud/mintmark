@@ -18,6 +18,9 @@ func init() {
 const verifyUsage = `usage: mintmark verify [--base <ref>] [--allowed-signers <file>] [--allow-classic-recipients]
                        [--json] [--repo <dir>] [--] [<path> ...]`
 
+// errGivenTwice is the error a flag given more than once reports.
+var errGivenTwice = errors.New("given more than once")
+
 // onceString is a string flag that may be given at most once.
 type onceString struct {
 	value string
@@ -27,7 +30,7 @@ type onceString struct {
 func (s *onceString) String() string { return s.value }
 func (s *onceString) Set(v string) error {
 	if s.set {
-		return errors.New("given more than once")
+		return errGivenTwice
 	}
 	s.value, s.set = v, true
 	return nil
@@ -43,7 +46,7 @@ func (b *onceBool) String() string   { return strconv.FormatBool(b.value) }
 func (b *onceBool) IsBoolFlag() bool { return true }
 func (b *onceBool) Set(v string) error {
 	if b.set {
-		return errors.New("given more than once")
+		return errGivenTwice
 	}
 	val, err := strconv.ParseBool(v)
 	if err != nil {
@@ -73,7 +76,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, verifyUsage)
 			return exitCannotRun
 		}
-		return usageErr("%v", err)
+		return usageErr("%s", flagError(err))
 	}
 	paths := fs.Args()
 	terminated := len(args) > len(paths) && args[len(args)-len(paths)-1] == "--"

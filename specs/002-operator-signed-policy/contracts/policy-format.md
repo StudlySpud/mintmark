@@ -89,10 +89,11 @@ key ([operator-signers.md](operator-signers.md)). The policy carries no signed t
 validity (`valid-after`, `valid-before`) is checked at the current time. `.sops.yaml.sig` is the
 same over `.sops.yaml`, namespace **`mintmark-sops/v1`** (F42).
 
-Checked by hand:
+Checked by hand, the signer's name found from the signature since the file carries none (F85):
 
 ```bash
-ssh-keygen -Y verify -f .mintmark/operator_signers -I operator \
+ssh-keygen -Y verify -f .mintmark/operator_signers \
+  -I "$(ssh-keygen -Y find-principals -f .mintmark/operator_signers -s .mintmark/policy.yaml.sig)" \
   -n mintmark-policy/v1 -s .mintmark/policy.yaml.sig < .mintmark/policy.yaml
 ```
 

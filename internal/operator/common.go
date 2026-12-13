@@ -14,6 +14,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/verify"
+	"golang.org/x/term"
 )
 
 // Exit statuses (research R16): the same three as verify.
@@ -43,11 +44,8 @@ type IO struct {
 func StdIO() *IO {
 	return &IO{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
-		IsTerminal: func() bool {
-			fi, err := os.Stdin.Stat()
-			return err == nil && fi.Mode()&os.ModeCharDevice != 0
-		},
-		Getenv: os.Getenv,
+		IsTerminal: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+		Getenv:     os.Getenv,
 	}
 }
 
@@ -95,7 +93,11 @@ func Repo(dir string) (string, error) {
 	if err != nil {
 		return "", CannotRun("%s is not a Git checkout", dir)
 	}
-	a, err1 := filepath.EvalSymlinks(dir)
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", CannotRun("cannot resolve %s", dir)
+	}
+	a, err1 := filepath.EvalSymlinks(abs)
 	b, err2 := filepath.EvalSymlinks(top)
 	if err1 != nil || err2 != nil {
 		return "", CannotRun("cannot resolve %s", dir)

@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 
 	sopsage "github.com/getsops/sops/v3/age"
 	"github.com/getsops/sops/v3/config"
+	"go.yaml.in/yaml/v3"
 )
 
 // MaxSize bounds a .sops.yaml file (research R10).
@@ -18,8 +20,9 @@ const MaxSize = 1 << 20
 
 // Rules is a loaded .sops.yaml. Close removes its private copy.
 type Rules struct {
-	dir  string
-	path string
+	dir     string
+	path    string
+	regexes []string // each creation rule's path_regex, in order; "" matches every path
 }
 
 // Load writes the .sops.yaml bytes to a private temporary directory (mode 0700), since SOPS
@@ -32,7 +35,23 @@ func Load(data []byte) (*Rules, error) {
 	if err != nil {
 		return nil, err
 	}
+	var doc struct {
+		CreationRules []struct {
+			PathRegex string `yaml:"path_regex"`
+		} `yaml:"creation_rules"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		os.RemoveAll(dir)
+		return nil, fmt.Errorf(".sops.yaml: %v", err)
+	}
 	r := &Rules{dir: dir, path: filepath.Join(dir, ".sops.yaml")}
+	for _, cr := range doc.CreationRules {
+		if _, err := regexp.Compile(cr.PathRegex); err != nil {
+			r.Close()
+			return nil, fmt.Errorf(".sops.yaml: path_regex %q: %v", cr.PathRegex, err)
+		}
+		r.regexes = append(r.regexes, cr.PathRegex)
+	}
 	if err := os.WriteFile(r.path, data, 0o600); err != nil {
 		r.Close()
 		return nil, err
@@ -82,4 +101,20 @@ func (r *Rules) RecipientsFor(relPath string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// PathRegexes returns each creation rule's path_regex, in file order ("" for a rule without one).
+func (r *Rules) PathRegexes() []string {
+	return append([]string(nil), r.regexes...)
+}
+
+// RuleIndex returns the index of the creation rule SOPS uses for relPath, the first whose
+// path_regex matches it (a rule without one matches every path), or -1 when none does.
+func (r *Rules) RuleIndex(relPath string) int {
+	for i, re := range r.regexes {
+		if re == "" || regexp.MustCompile(re).MatchString(relPath) {
+			return i
+		}
+	}
+	return -1
 }

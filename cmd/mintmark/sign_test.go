@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/StudlySpud/mintmark/internal/testkit"
+)
+
+// sshVerify checks the signature in sigFile over file with ssh-keygen -Y verify, for pub under
+// principal and namespace.
+func sshVerify(t *testing.T, pub, principal, namespace, file, sigFile string) error {
+	t.Helper()
+	allowed := filepath.Join(t.TempDir(), "allowed")
+	if err := os.WriteFile(allowed, []byte(principal+" "+pub+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", principal, "-n", namespace, "-s", sigFile)
+	cmd.Stdin = bytes.NewReader(data)
+	return cmd.Run()
+}
+
+// aliceRepo is an opRepo whose operator signers name k as alice.
+func aliceRepo(t *testing.T, k testkit.OperatorKey) *opRepo {
+	t.Helper()
+	r := newOpRepo(t)
+	r.WriteOperatorSigners(strings.Replace(testkit.OperatorSigner(k.PublicKey), "operator ", "alice ", 1))
+	return r
+}
+
+// TestSign_F75_PolicyAndSops: US1 scenario 7. sign writes policy.yaml.sig under
+// mintmark-policy/v1 and .sops.yaml.sig under mintmark-sops/v1, which ssh-keygen accepts with
+// that namespace and no other, and names the signer.
+func TestSign_F75_PolicyAndSops(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	t.Setenv("MINTMARK_POLICY", "")
+	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes",
+		r.Path(".mintmark/policy.yaml"), r.Path(".sops.yaml"))
+	wantCode(t, res, exitOK, "sign")
+	wantOut(t, res, "sign", "signing as alice ("+k.Fingerprint(t)+")", "policy.yaml.sig", ".sops.yaml.sig")
+
+	for file, ns := range map[string]string{".mintmark/policy.yaml": testkit.NSPolicy, ".sops.yaml": testkit.NSSops} {
+		if err := sshVerify(t, k.PublicKey, "alice", ns, r.Path(file), r.Path(file+".sig")); err != nil {
+			t.Errorf("%s.sig does not verify under %s: %v", file, ns, err)
+		}
+		for _, other := range []string{testkit.NSPolicy, testkit.NSSops, testkit.NSSeal, testkit.NSAccept, "mintmark/v1"} {
+			if other != ns && sshVerify(t, k.PublicKey, "alice", other, r.Path(file), r.Path(file+".sig")) == nil {
+				t.Errorf("%s.sig verifies under %s too", file, other)
+			}
+		}
+	}
+
+	res = mm(t, "policy", "check", "--repo", r.Dir)
+	wantCode(t, res, exitOK, "policy check after sign")
+	wantOut(t, res, "policy check after sign", "policy.yaml.sig: valid, signed by alice")
+}
+
+// TestSign_F75_FailingPolicySignsNothing: US1 scenario 8. A policy that fails policy check is not
+// signed, nor is .sops.yaml given with it, and existing signatures are left as they were.
+func TestSign_F75_FailingPolicySignsNothing(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	r.WriteFile(".mintmark/policy.yaml.sig", []byte("old policy signature\n"))
+	r.WriteSopsYAML(
+		testkit.Rule{PathRegex: `^hosts/app-host-0[12]/`, Age: []string{r.a, r.op}},
+		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
+	)
+	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes",
+		r.Path(".mintmark/policy.yaml"), r.Path(".sops.yaml"))
+	wantCode(t, res, exitFailed, "identical hosts")
+	wantOut(t, res, "identical hosts", "error: check 6", "Nothing was signed")
+	if got := string(r.ReadFile(".mintmark/policy.yaml.sig")); got != "old policy signature\n" {
+		t.Errorf("old signature changed: %q", got)
+	}
+	if _, err := os.Stat(r.Path(".sops.yaml.sig")); !os.IsNotExist(err) {
+		t.Error(".sops.yaml.sig was written")
+	}
+
+	// .sops.yaml alone is checked against the policy too.
+	res = mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", r.Path(".sops.yaml"))
+	wantCode(t, res, exitFailed, ".sops.yaml alone")
+}
+
+// TestSign_Refusals: an unrecognised file, no key, a key with no operator signer entry, and no
+// terminal without --yes each sign nothing; --dry-run shows the plan and signs nothing.
+func TestSign_Refusals(t *testing.T) {
+	k, other := testkit.NewOperatorKey(t), testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	r.WriteFile("notes.txt", []byte("hello\n"))
+	t.Setenv("MINTMARK_OPERATOR_KEY", "")
+	policy := r.Path(".mintmark/policy.yaml")
+
+	cases := []struct {
+		name string
+		args []string
+		code int
+		say  string
+	}{
+		{"unrecognised file", []string{"--key", k.Private, "--yes", policy, r.Path("notes.txt")}, exitCannotRun, "notes.txt"},
+		{"no key", []string{"--yes", policy}, exitCannotRun, "MINTMARK_OPERATOR_KEY"},
+		{"key not trusted", []string{"--key", other.Private, "--yes", policy}, exitCannotRun, other.Fingerprint(t)},
+		{"no terminal", []string{"--key", k.Private, policy}, exitCannotRun, "--yes"},
+		{"dry run", []string{"--key", k.Private, "--dry-run", policy}, exitOK, "Dry run"},
+		{"no files", []string{"--key", k.Private, "--yes"}, exitCannotRun, "usage"},
+		{"yes and dry run", []string{"--key", k.Private, "--yes", "--dry-run", policy}, exitCannotRun, "usage"},
+	}
+	for _, c := range cases {
+		res := mm(t, append([]string{"sign", "--repo", r.Dir}, c.args...)...)
+		wantCode(t, res, c.code, c.name)
+		wantOut(t, res, c.name, c.say)
+		for _, f := range []string{".mintmark/policy.yaml.sig", ".sops.yaml.sig", "notes.txt.sig"} {
+			if _, err := os.Stat(r.Path(f)); !os.IsNotExist(err) {
+				t.Fatalf("%s: %s was written", c.name, f)
+			}
+		}
+	}
+
+	// MINTMARK_OPERATOR_KEY names the key when --key is not given.
+	t.Setenv("MINTMARK_OPERATOR_KEY", k.Private)
+	wantCode(t, mm(t, "sign", "--repo", r.Dir, "--yes", policy), exitOK, "key from MINTMARK_OPERATOR_KEY")
+}
+
+// TestSign_NoOperatorSignersYet: at first setup the repository has no operator signers; sign
+// still signs, saying the key's name cannot be shown, so the first trust files can be made.
+func TestSign_NoOperatorSignersYet(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := newOpRepo(t)
+	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", r.Path(".mintmark/policy.yaml"))
+	wantCode(t, res, exitOK, "first setup")
+	wantOut(t, res, "first setup", k.Fingerprint(t), "no operator signers")
+	if err := sshVerify(t, k.PublicKey, "operator", testkit.NSPolicy, r.Path(".mintmark/policy.yaml"), r.Path(".mintmark/policy.yaml.sig")); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestSign_F39_AgentKey: with the key in ssh-agent, --key may name the public key file.
+func TestSign_F39_AgentKey(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	agent := testkit.NewAgent(t, k)
+	t.Setenv("SSH_AUTH_SOCK", strings.TrimPrefix(agent[0], "SSH_AUTH_SOCK="))
+	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Public, "--yes", r.Path(".sops.yaml"))
+	wantCode(t, res, exitOK, "agent")
+	if err := sshVerify(t, k.PublicKey, "alice", testkit.NSSops, r.Path(".sops.yaml"), r.Path(".sops.yaml.sig")); err != nil {
+		t.Error(err)
+	}
+}

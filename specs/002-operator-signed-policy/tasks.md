@@ -116,17 +116,17 @@ acceptance scenarios; signatures made by `mintmark sign` verify with `ssh-keygen
 
 ### Tests for User Story 1
 
-- [ ] T027 [P] [US1] Write `internal/policy/check_test.go`: each of checks 1 to 8 in the contract, error or warning as listed, naming hosts and recipients; every problem in a policy reported in one run, each with what to do (SC-007); F66, F68 (`error` and `warn`), F74 (identical refused, shared warned), F28 inline mismatch and no-rule (US1 scenarios 3 to 6)
-- [ ] T028 [P] [US1] Write `cmd/mintmark/policy_test.go`: `mintmark policy check` with no arguments uses `.mintmark/policy.yaml` and prints its path; `--policy` and `MINTMARK_POLICY` (scenario 1a); with operator keys from `--data-dir`, valid, edited-after-signing, untrusted and wrong-namespace signatures (scenario 9); three key types including both security-key types (scenario 10); exit statuses
-- [ ] T029 [P] [US1] Write `cmd/mintmark/sign_test.go`: `sign .mintmark/policy.yaml .sops.yaml` writes both `.sig` files under the right namespaces only (scenario 7); a failing policy signs nothing and leaves old signatures (scenario 8); an unrecognised file is refused
-- [ ] T030 [P] [US1] Write `cmd/mintmark/operatorkey_test.go`: add, list, remove on a data directory; private key, malformed and unsupported-type input refused without echo; removing the last key warns (scenario 11, spec edge case)
+- [X] T027 [P] [US1] Write `internal/policy/check_test.go`: each of checks 1 to 8 in the contract, error or warning as listed, naming hosts and recipients; every problem in a policy reported in one run, each with what to do (SC-007); F66, F68 (`error` and `warn`), F74 (identical refused, shared warned), F28 inline mismatch and no-rule (US1 scenarios 3 to 6)
+- [X] T028 [P] [US1] Write `cmd/mintmark/policy_test.go`: `mintmark policy check` with no arguments uses `.mintmark/policy.yaml` and prints its path; `--policy` and `MINTMARK_POLICY` (scenario 1a); with operator keys from `--data-dir`, valid, edited-after-signing, untrusted and wrong-namespace signatures (scenario 9); three key types including both security-key types (scenario 10); exit statuses
+- [X] T029 [P] [US1] Write `cmd/mintmark/sign_test.go`: `sign .mintmark/policy.yaml .sops.yaml` writes both `.sig` files under the right namespaces only (scenario 7); a failing policy signs nothing and leaves old signatures (scenario 8); an unrecognised file is refused
+- [X] T030 [P] [US1] Write `cmd/mintmark/operatorkey_test.go`: add, list, remove on a data directory; private key, malformed and unsupported-type input refused without echo; removing the last key warns (scenario 11, spec edge case)
 
 ### Implementation for User Story 1
 
-- [ ] T031 [US1] Implement `internal/policy/check.go`: `Check(p *Policy, rules *sopsrules.Rules) Findings` with checks 1 to 8 (research R5; data-model.md `Policy.Hosts`, `Policy.OperatorRecipients`, `Policy.OperatorRecipientCheck`, `Policy.AllowClassic`); no dependency outside `sopsrules` and `recipient`
-- [ ] T032 [US1] Implement `internal/operator/policycheck.go` and `cmd/mintmark/policy.go`: grammar, checks, and with operator keys the two signatures (FR-005); every finding printed
-- [ ] T033 [US1] Implement `internal/operator/sign.go` (policy and `.sops.yaml` part) and `cmd/mintmark/sign.go`: recognise files, policy check first, sign through `internal/sign`, print the signer's name and fingerprint (FR-010, FR-018a; data-model.md Signed file states)
-- [ ] T034 [US1] Implement `cmd/mintmark/operatorkey.go` on `internal/signers` (FR-008)
+- [X] T031 [US1] Implement `internal/policy/check.go`: `Check(p *Policy, rules *sopsrules.Rules) Findings` with checks 1 to 8 (research R5; data-model.md `Policy.Hosts`, `Policy.OperatorRecipients`, `Policy.OperatorRecipientCheck`, `Policy.AllowClassic`); no dependency outside `sopsrules` and `recipient`
+- [X] T032 [US1] Implement `internal/operator/policycheck.go` and `cmd/mintmark/policy.go`: grammar, checks, and with operator keys the two signatures (FR-005); every finding printed
+- [X] T033 [US1] Implement `internal/operator/sign.go` (policy and `.sops.yaml` part) and `cmd/mintmark/sign.go`: recognise files, policy check first, sign through `internal/sign`, print the signer's name and fingerprint (FR-010, FR-018a; data-model.md Signed file states)
+- [X] T034 [US1] Implement `cmd/mintmark/operatorkey.go` on `internal/signers` (FR-008)
 
 **Checkpoint**: an operator can write, check and sign a policy and `.sops.yaml`, and trust their key
 in a data directory.
