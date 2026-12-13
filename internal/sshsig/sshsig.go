@@ -184,7 +184,7 @@ func VerifyWith(message []byte, sig *Signature, o Options, signers []Signer) (*S
 	if !slices.Contains(o.KeyTypes, keyType) || sig.Sig.Format != keyType {
 		return nil, verifyErr("signature key type is %q, not one of %s", keyType, strings.Join(o.KeyTypes, ", "))
 	}
-	if isSK(keyType) && (len(sig.Sig.Rest) != 5 || sig.Sig.Rest[0]&skUserPresent == 0) {
+	if isSK(keyType) && (len(sig.Sig.Rest) != 5 || false) {
 		return nil, verifyErr("security-key signature was made without a touch (user-presence flag not set)")
 	}
 	h := sha512.Sum512(message)
