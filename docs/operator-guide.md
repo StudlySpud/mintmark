@@ -6,7 +6,7 @@ when to use it, what you need, the exact commands, what each step changes, what 
 CI and the hosts react, how to tell it worked, and what to do if it stops halfway (product spec
 F80).
 
-Every command here can be run with `--dry-run` first (except `edit`), and asks before it changes
+Every command here that changes files can be run with `--dry-run` first, and asks before it changes
 anything unless given `--yes`. Every command that changes the repository finishes by running
 `mintmark verify`, and running it again after an interruption is safe.
 

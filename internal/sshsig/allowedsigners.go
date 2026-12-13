@@ -2,6 +2,7 @@ package sshsig
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -62,15 +63,20 @@ func (s *Signer) ValidAt(t time.Time) bool {
 
 // ParseError is a malformed or unsupported allowed_signers line.
 type ParseError struct {
+	File string // the kind of file, as an operator knows it: "allowed_signers" or "operator_signers"
 	Line int
 	Msg  string
 }
 
 func (e *ParseError) Error() string {
-	if e.Line == 0 {
-		return "allowed_signers: " + e.Msg
+	file := e.File
+	if file == "" {
+		file = "allowed_signers"
 	}
-	return fmt.Sprintf("allowed_signers line %d: %s", e.Line, e.Msg)
+	if e.Line == 0 {
+		return file + ": " + e.Msg
+	}
+	return fmt.Sprintf("%s line %d: %s", file, e.Line, e.Msg)
 }
 
 // ParseAllowedSigners parses the minter's allowed_signers file: the strict subset of OpenSSH's
@@ -82,7 +88,12 @@ func ParseAllowedSigners(data []byte) ([]Signer, error) {
 // ParseOperatorSigners parses an operator signers file: the same subset, with the three
 // operator key types (F39).
 func ParseOperatorSigners(data []byte) ([]Signer, error) {
-	return ParseSigners(data, OperatorKeyTypes)
+	ss, err := ParseSigners(data, OperatorKeyTypes)
+	var pe *ParseError
+	if errors.As(err, &pe) {
+		pe.File = "operator_signers"
+	}
+	return ss, err
 }
 
 // ParseSigners parses a strict subset of OpenSSH's allowed_signers format (research R5): blank

@@ -350,3 +350,13 @@ T020, T022    sign and sopsrun tests
 
 The plan's split point: Phases 7 and 9's operator commands (`edit`, `rekey`, `move`) can become
 their own feature spec, as long as US1 to US4 and US6 land first.
+
+---
+
+## Phase 11: Convergence
+
+- [X] T082 Add `--dry-run` to `mintmark edit` (show the file, its recipients and that it would run `sops edit` and seal; run nothing) in `cmd/mintmark/rekeymove.go` and `internal/operator/edit.go`, update `docs/reference/operator-commands.md`, and test `--dry-run` and `--yes` for `edit` and `move` in `cmd/mintmark/edit_test.go` and `cmd/mintmark/move_test.go` per US5/AC9 (partial)
+- [X] T083 Write `internal/operator/nogit_test.go`: with a logging `git` first on `PATH`, `seal`, `sign`, `accept`, `edit`, `rekey` and `move` run no Git command that writes (only reads such as `rev-parse`, `ls-files`, `cat-file`) per US5/AC11 (partial)
+- [X] T084 Automate the "Adding a host" and "Rebuilding a host" runbooks against the local test kit in `internal/testkit/kit_test.go`, with `verify --base main` passing after each per US7/AC3 and FR-035 (partial)
+- [X] T085 Name the file actually read in operator signers parse errors instead of "allowed_signers line N" in `internal/sshsig/allowedsigners.go`, with a test per SC-007 (partial)
+- [X] T086 Make `trust add-operator` and `operator-key add` refuse a private key with the same exit status (1, refused) in `cmd/mintmark/trust.go`, with a test, per the operator-commands shared rules (contradicts)

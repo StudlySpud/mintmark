@@ -18,6 +18,7 @@ import (
 type EditOptions struct {
 	Repo, Key, OperatorSigners string
 	File                       string
+	DryRun                     bool // show what would be edited and sealed, run nothing
 }
 
 // sopsEdit runs sops edit on the terminal; tests replace it only to inject failures.
@@ -27,7 +28,7 @@ var sopsEdit = sopsrun.Edit
 // terminal attached so sops, never Mintmark, shows the plaintext; then, if it changed, the seal
 // checks and a new seal. A minted file is refused: it changes only through the minter.
 func Edit(io *IO, o EditOptions) int {
-	if !io.IsTerminal() {
+	if !io.IsTerminal() && !o.DryRun {
 		return report(io, CannotRun("mintmark edit needs a terminal: it runs sops edit, which opens your editor. Nothing was changed."))
 	}
 	repo, err := Repo(o.Repo)
@@ -51,6 +52,16 @@ func Edit(io *IO, o EditOptions) int {
 	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
 	if err != nil {
 		return report(io, err)
+	}
+	if o.DryRun {
+		var plan Plan
+		if exists(repo, rel) {
+			plan.Add("edit", rel, "with sops edit, then seal it again if it changed")
+		} else {
+			plan.Add("create", rel, "with sops edit, encrypted to the recipients .sops.yaml gives it, then seal it")
+		}
+		_, code := Confirm(io, &plan, ConfirmOptions{DryRun: true})
+		return code
 	}
 
 	res, err := sopsEdit(context.Background(), repo, rel)

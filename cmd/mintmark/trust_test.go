@@ -94,6 +94,10 @@ func TestTrust_Usage(t *testing.T) {
 	if _, err := os.Stat(out); err == nil {
 		t.Error("a refused run wrote the file")
 	}
+
+	// A private key is refused (exit 1) by both commands that take a public key line.
+	wantCode(t, mm(t, "trust", "add-operator", "--out", out, "--yes", "--", string(priv)), exitFailed, "trust add-operator, private key")
+	wantCode(t, mm(t, "operator-key", "add", "--data-dir", t.TempDir(), "--", string(priv)), exitFailed, "operator-key add, private key")
 }
 
 // sshVerifyFile checks sigFile over file with ssh-keygen -Y verify against an allowed-signers file.

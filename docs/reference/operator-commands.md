@@ -117,15 +117,15 @@ and writes `<file>.accept` ([approval-format.md](approval-format.md)).
 ## `mintmark edit`
 
 ```text
-mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] <file>
+mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] [--dry-run] <file>
 ```
 
-F77, in order. Needs a terminal on standard input. Refuses a file with a `.mint`.
+F77, in order. Needs a terminal on standard input, except with `--dry-run`. Refuses a file with a `.mint`.
 Runs `sops edit` with the terminal attached; `sops`'s "unchanged" (exit 200) leaves the file and
 seal alone and exits 0. A new path is created through `sops edit` with the rule `.sops.yaml` gives
 it. After a change, runs the `seal` checks and seals; if they fail, the file is left as `sops`
-wrote it, unsealed, and the command exits 1 naming the problem. No `--dry-run`: there is nothing
-to plan before the edit.
+wrote it, unsealed, and the command exits 1 naming the problem. `--dry-run` shows whether it would edit or create the file and seal
+it, runs neither `sops` nor `ssh-keygen`, and exits 0.
 
 ## `mintmark rekey`
 

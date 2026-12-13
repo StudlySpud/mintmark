@@ -143,3 +143,89 @@ func TestKit_US7_2_Refusals(t *testing.T) {
 		t.Error("--fresh deleted a directory that was not a kit")
 	}
 }
+
+// TestKit_US7_3_Runbooks: US7 scenario 3, FR-035. The operator guide's "Adding a host" and
+// "Rebuilding a host" runbooks, followed against the kit as written: each change, committed alone
+// on a branch, passes verify --base main, and the rebuilt host decrypts with its new key.
+func TestKit_US7_3_Runbooks(t *testing.T) {
+	RequireAgeKeygen(t)
+	dir := filepath.Join(t.TempDir(), "kit")
+	if out, ok := runKit(t, t.TempDir(), dir); !ok {
+		t.Fatalf("setup.sh failed:\n%s", out)
+	}
+	repo, keys := filepath.Join(dir, "repo"), filepath.Join(dir, "keys")
+	env := []string{"SOPS_AGE_KEY_FILE=" + filepath.Join(keys, "operator.age"), "MINTMARK_OPERATOR_KEY=" + filepath.Join(keys, "operator")}
+	git := func(args ...string) string { return string(run(t, repo, nil, nil, "git", args...)) }
+	newHostKey := func(name string) string {
+		k := filepath.Join(keys, name+".age")
+		run(t, dir, nil, nil, "age-keygen", "-o", k)
+		return strings.TrimSpace(string(run(t, dir, nil, nil, "age-keygen", "-y", k)))
+	}
+	operatorRecipients := func() string { // the operator and master recipients, from app-host-01's rule
+		sops, _ := os.ReadFile(filepath.Join(repo, ".sops.yaml"))
+		_, line, _ := strings.Cut(string(sops), "'^hosts/app-host-01/.*'\n    age: '")
+		line, _, _ = strings.Cut(line, "'")
+		_, rest, _ := strings.Cut(line, ",")
+		return rest
+	}
+	edit := func(rel, old, new string) {
+		p := filepath.Join(repo, rel)
+		b, _ := os.ReadFile(p)
+		if !strings.Contains(string(b), old) {
+			t.Fatalf("%s lacks %q", rel, old)
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// change runs the runbook's rekey, then commits its changes alone on a branch, checks them as
+	// CI would, and merges them so the next runbook starts from them.
+	change := func(branch string, wantOut ...string) {
+		t.Helper()
+		git("checkout", "-q", "-b", branch)
+		res := RunEnv(t, repo, env, "rekey", "--dry-run")
+		if res.Code != 0 || !strings.Contains(string(res.Stdout), "Dry run: nothing was changed.") {
+			t.Fatalf("%s: rekey --dry-run: exit %d\n%s%s", branch, res.Code, res.Stdout, res.Stderr)
+		}
+		res = RunEnv(t, repo, env, "rekey", "--yes")
+		for _, w := range wantOut {
+			if !strings.Contains(string(res.Stdout), w) {
+				t.Errorf("%s: rekey output lacks %q", branch, w)
+			}
+		}
+		if res.Code != 0 {
+			t.Fatalf("%s: rekey: exit %d\n%s%s", branch, res.Code, res.Stdout, res.Stderr)
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", branch)
+		if v := Verify(t, repo, "--base", "main"); v.Code != 0 {
+			t.Fatalf("%s: verify --base main: exit %d\n%s", branch, v.Code, v.Stdout)
+		}
+		git("checkout", "-q", "main")
+		git("merge", "-q", "--ff-only", branch)
+	}
+
+	// Adding a host: a .sops.yaml rule and a policy entry, then rekey signs both.
+	host3 := newHostKey("app-host-03")
+	sops, _ := os.ReadFile(filepath.Join(repo, ".sops.yaml"))
+	rule := "  - path_regex: '^hosts/app-host-03/.*'\n    age: '" + host3 + "," + operatorRecipients() + "'\n"
+	if err := os.WriteFile(filepath.Join(repo, ".sops.yaml"), append(sops, rule...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	edit(".mintmark/policy.yaml", "  lab-host:\n", "  app-host-03:\n    recipients: sops_config\n  lab-host:\n")
+	change("add-host")
+	if res := Run(t, repo, "policy", "check"); res.Code != 0 || !strings.Contains(string(res.Stdout), "app-host-03") {
+		t.Errorf("policy check after adding a host: exit %d\n%s", res.Code, res.Stdout)
+	}
+
+	// Rebuilding a host: app-host-02's key replaced in its rule; rekey re-keys its file.
+	old := strings.TrimSpace(string(run(t, dir, nil, nil, "age-keygen", "-y", filepath.Join(keys, "app-host-02.age"))))
+	rebuilt := newHostKey("app-host-02-rebuilt")
+	edit(".sops.yaml", old+",", rebuilt+",")
+	change("rebuild-host", "hosts/app-host-02/.env.sops")
+	out := run(t, repo, []string{"SOPS_AGE_KEY_FILE=" + filepath.Join(keys, "app-host-02-rebuilt.age")}, nil,
+		"sops", "--disable-version-check", "decrypt", "--input-type", "dotenv", "--output-type", "dotenv", "hosts/app-host-02/.env.sops")
+	if len(out) == 0 {
+		t.Error("the rebuilt host's new key decrypts nothing")
+	}
+}

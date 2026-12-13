@@ -62,7 +62,7 @@ func runTrust(args []string, stdout, stderr io.Writer) int {
 	key, _, err := signers.ParsePublicKey(rest[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
-		return exitCannotRun
+		return exitFailed // refused, as operator-key add refuses it
 	}
 	fp := sshsig.Fingerprint(key)
 	if ss, err := signers.Load(out.value); err == nil {

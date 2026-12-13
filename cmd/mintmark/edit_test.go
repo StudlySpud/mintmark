@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -96,5 +97,31 @@ func TestEdit_US5_8_Refusals(t *testing.T) {
 	got := mm(t, "edit", "--repo", r.Dir, "--key", r.opKey.Private, r.Path(p))
 	if got.code != 2 || !strings.Contains(got.stderr, "needs a terminal") {
 		t.Errorf("no terminal: exit %d\n%s", got.code, got.stderr)
+	}
+}
+
+// TestEdit_US5_9_DryRun: scenario 9 for edit: --dry-run needs no terminal, shows whether it would
+// edit or create the file, runs nothing and changes nothing.
+func TestEdit_US5_9_DryRun(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	before := r.snapshot(t, p, p+".seal")
+	editor := []string{"EDITOR=/bin/false"}
+	for _, c := range []struct{ path, want string }{
+		{p, "edit  " + p},
+		{"hosts/app-host-02/hand/vendor.env.sops", "create  hosts/app-host-02/hand/vendor.env.sops"},
+	} {
+		res := testkit.RunEnv(t, r.Dir, editor, "edit", "--dry-run", "--key", r.opKey.Private, c.path)
+		if res.Code != 0 || !strings.Contains(string(res.Stdout), c.want) || !strings.Contains(string(res.Stdout), "Dry run: nothing was changed.") {
+			t.Errorf("%s: exit %d:\n%s%s", c.path, res.Code, res.Stdout, res.Stderr)
+		}
+	}
+	if after := r.snapshot(t, p, p+".seal"); !maps.Equal(after, before) {
+		t.Error("a dry run changed the file or its seal")
+	}
+	if r.exists("hosts/app-host-02/hand/vendor.env.sops") {
+		t.Error("a dry run created the file")
 	}
 }

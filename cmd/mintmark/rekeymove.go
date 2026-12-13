@@ -14,11 +14,12 @@ func init() {
 	subcommands["move"] = runMove
 }
 
-const editUsage = `usage: mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] <file>
+const editUsage = `usage: mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] [--dry-run] <file>
 
 Edits a hand-written SOPS file with sops edit, then seals it again with the operator key (--key
 or MINTMARK_OPERATOR_KEY). A new path is created with the recipients .sops.yaml gives it. Needs a
-terminal; sops finds your age key itself. Minted files are refused: use mintmark mint --replace.
+terminal, except with --dry-run, which shows what it would do and runs nothing; sops finds your
+age key itself. Minted files are refused: use mintmark mint --replace.
 Runbook: docs/operator-guide.md, "Editing a hand-written secret".`
 
 const rekeyUsage = `usage: mintmark rekey [--repo <dir>] [--policy <file>] [--key <file>] [--operator-signers <file>]
@@ -39,9 +40,11 @@ not dotenv are re-sealed. Safe to run again. Runbook: docs/operator-guide.md, "M
 func runEdit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark edit", flag.ContinueOnError)
 	var repo, key, opSigners onceString
+	var dryRun onceBool
 	fs.Var(&repo, "repo", "repository root")
 	fs.Var(&key, "key", "the operator key, passed to ssh-keygen")
 	fs.Var(&opSigners, "operator-signers", "operator keys, to name the signer")
+	fs.Var(&dryRun, "dry-run", "show what would be edited and sealed, run nothing")
 	files, code, ok := parseFlags(fs, args, editUsage, stdout, stderr)
 	if !ok {
 		return code
@@ -50,7 +53,7 @@ func runEdit(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, fs.Name(), editUsage, "name exactly one file to edit")
 	}
 	return operator.Edit(operatorIO(stdout, stderr), operator.EditOptions{
-		Repo: repo.value, Key: key.value, OperatorSigners: opSigners.value, File: files[0],
+		Repo: repo.value, Key: key.value, OperatorSigners: opSigners.value, File: files[0], DryRun: dryRun.value,
 	})
 }
 

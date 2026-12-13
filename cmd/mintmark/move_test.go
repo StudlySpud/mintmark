@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -117,5 +118,33 @@ func TestMove_US5_5_Refusals(t *testing.T) {
 				t.Error("a destination was created")
 			}
 		})
+	}
+}
+
+// TestMove_US5_9_DryRunAndYes: scenario 9 for move: --dry-run shows the plan and changes nothing;
+// without --yes and without a terminal it asks nobody and changes nothing; --yes moves.
+func TestMove_US5_9_DryRunAndYes(t *testing.T) {
+	r := moveRepo(t)
+	src := svc1 + "MYAPP_DATA_KEY.env.sops"
+	watched := []string{src, src + ".mint", "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops"}
+	before := r.snapshot(t, watched...)
+
+	res := r.move(t, "--dry-run", r.Path(src), "--to", "app-host-02")
+	if res.code != 0 || !strings.Contains(res.stdout, "-> hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops") ||
+		!strings.Contains(res.stdout, "Dry run: nothing was changed.") {
+		t.Errorf("dry run: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if !maps.Equal(r.snapshot(t, watched...), before) {
+		t.Fatal("a dry run changed files")
+	}
+
+	res = r.move(t, r.Path(src), "--to", "app-host-02")
+	if res.code == 0 || !maps.Equal(r.snapshot(t, watched...), before) {
+		t.Fatalf("without --yes or a terminal: exit %d, or files changed:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+
+	res = r.move(t, "--yes", r.Path(src), "--to", "app-host-02")
+	if res.code != 0 || r.exists(src) || !r.exists("hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops") {
+		t.Errorf("--yes: exit %d:\n%s%s", res.code, res.stdout, res.stderr)
 	}
 }
