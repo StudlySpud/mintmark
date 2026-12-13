@@ -51,7 +51,8 @@ allowed) and 9 (no name on two files of one host).
 
 `mintmark sign` re-signs a seal by replacing its signature. The manifest, `sealed_at` included,
 is unchanged, except `sealed_by`, which becomes the new key's name when that differs
-(F70, F85).
+(F70, F85). It refuses a seal whose current signature does not verify, and refuses to sign when
+the new key's entry would not accept the signature at `sealed_at` (its validity or namespaces).
 
 ## Example
 

@@ -90,8 +90,8 @@ mintmark sign --key /tmp/mm-kit/keys/operator2 --all-seals --all-approvals
 mintmark verify --signed-by "$(ssh-keygen -lf /tmp/mm-kit/keys/operator.pub | cut -d' ' -f2)"
 ```
 
-Expected: after re-signing, the old key's `--signed-by` list is empty; every seal's `sealed_at` is
-unchanged; `policy check --data-dir /tmp/mm-kit/data` passes at every step. Add
+Expected: after re-signing, the old key's `--signed-by` list is empty; every seal's `sealed_at` and every approval's
+`accepted_at` is unchanged; `policy check --data-dir /tmp/mm-kit/data` passes at every step. Add
 `valid-before="<now>Z"` to the old key's line: an older seal by it still verifies, a seal made
 after that time does not. Put the operator key in `.mintmark/allowed_signers` too: `verify` exits
 2 naming its fingerprint.

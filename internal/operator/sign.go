@@ -1,12 +1,15 @@
 package operator
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
@@ -14,6 +17,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/sign"
 	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"golang.org/x/crypto/ssh"
 )
 
 // SignOptions are mintmark sign's flags and files.
@@ -33,11 +37,12 @@ type signTarget struct {
 }
 
 // Sign runs mintmark sign (F75, FR-010, FR-018a): it recognises each file (the policy,
-// .sops.yaml or a seal), runs policy check first when the policy or .sops.yaml is among them and
-// signs nothing if it fails, names the signing key's operator, shows the plan, and writes each
-// <file>.sig, or for a seal replaces its signature, keeping its body and setting sealed_by to the
-// signer's name (F85). A seal is re-signed only if its current signature is valid, so re-signing
-// never vouches for a seal nobody trusted.
+// .sops.yaml, a seal or an approval), runs policy check first when the policy or .sops.yaml is
+// among them and signs nothing if it fails, names the signing key's operator, shows the plan, and
+// writes each <file>.sig, or for a seal or approval replaces its signature, keeping its body and
+// setting sealed_by or accepted_by to the signer's name (F83, F85). A seal or approval is
+// re-signed only if its current signature is valid, so re-signing never vouches for one nobody
+// trusted; and nothing is signed unless the signer's own entry would accept the new signature.
 func Sign(io *IO, o SignOptions) int {
 	repo, err := Repo(o.Repo)
 	if err != nil {
@@ -56,6 +61,11 @@ func Sign(io *IO, o SignOptions) int {
 			return report(io, CannotRun("cannot list the repository's files: %v", err))
 		}
 		for _, rel := range working {
+			// git still lists a tracked file deleted from the working tree; verify skips it, so
+			// sign does too.
+			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if (o.AllSeals && strings.HasSuffix(rel, ".seal")) || (o.AllApprovals && strings.HasSuffix(rel, ".accept")) {
 				files = append(files, filepath.Join(repo, filepath.FromSlash(rel)))
 			}
@@ -124,7 +134,25 @@ func Sign(io *IO, o SignOptions) int {
 	}
 
 	var refusals []string
+	now := time.Now().UTC()
 	for _, t := range targets {
+		// The new signature must itself verify as verify will check it: by this key's entry, under
+		// name, in the namespace, at the time the file keeps (a seal's sealed_at, an approval's
+		// accepted_at) or now. Otherwise signing would replace a valid signature with one that
+		// fails.
+		if trusted != nil {
+			at := now
+			switch {
+			case t.seal != nil:
+				at = t.seal.SealedAt
+			case t.approval != nil:
+				at = t.approval.AcceptedAt
+			}
+			if !entryAccepts(trusted, pk, name, t.ns, at) {
+				refusals = append(refusals, fmt.Sprintf("%s: the operator signers entry for %s (%s) does not allow signing it as %s in\n  namespace %s at %s, so the new signature would not verify. Check the entry's\n  valid-after, valid-before and namespaces", displayPath(repo, t.path), name, fp, name, t.ns, at.Format(time.RFC3339)))
+				continue
+			}
+		}
 		switch {
 		case t.seal != nil:
 			if _, err := verifySeal(t.seal, trusted); err != nil {
@@ -202,6 +230,19 @@ func Sign(io *IO, o SignOptions) int {
 	return ExitOK
 }
 
+// entryAccepts reports whether some entry in ss for key pk lists name, permits namespace ns and is
+// valid at at: whether a signature by pk would pass verify's check of the file signed.
+func entryAccepts(ss []sshsig.Signer, pk ssh.PublicKey, name, ns string, at time.Time) bool {
+	want := pk.Marshal()
+	for i := range ss {
+		e := &ss[i]
+		if bytes.Equal(e.PublicKey.Marshal(), want) && e.HasPrincipal(name) && e.PermitsNamespace(ns) && e.ValidAt(at) {
+			return true
+		}
+	}
+	return false
+}
+
 // verifySeal checks a seal's signature as verify does: by an operator key whose entry lists
 // sealed_by, valid at sealed_at.
 func verifySeal(s *seal.Seal, ss []sshsig.Signer) (*sshsig.Signer, error) {
@@ -230,7 +271,8 @@ func statErr(p string) error {
 }
 
 // recognise says how a file given to sign is signed (FR-010): the policy in use or any file
-// named policy.yaml, or .sops.yaml. Anything else is refused before anything is signed.
+// named policy.yaml, .sops.yaml, a *.seal or a *.accept. Anything else is refused before
+// anything is signed.
 func recognise(f, policyPath string) (signTarget, error) {
 	fi, err := os.Stat(f)
 	if err != nil || !fi.Mode().IsRegular() {

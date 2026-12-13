@@ -178,4 +178,11 @@ func TestVerify_Issue20_SignedTrustChangesListed(t *testing.T) {
 		strings.Join(got, ",") != ".sops.yaml" {
 		t.Errorf("trust_changes %v (%v)", got, err)
 	}
+
+	// Review finding: a run that fails before the trust-file check finishes cannot say which
+	// trust files were accepted, so trust_changes is null, never [].
+	f.r.WriteFile("apps/myapp/.env", []byte("DB_PASSWORD=hunter2\n"))
+	if obj := decodeOne(t, f.verify("--base", "main", "--json").Stdout); string(obj["trust_changes"]) != "null" {
+		t.Errorf("after an env-plaintext failure: trust_changes %s, want null", obj["trust_changes"])
+	}
 }

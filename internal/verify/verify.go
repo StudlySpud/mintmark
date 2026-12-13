@@ -270,7 +270,9 @@ func Run(opts Options) *Verdict {
 	v.Changes = c.changes
 	v.Signatures = c.signedBy
 	v.Warnings = c.warnings
-	if base != nil {
+	// Only a completed trust-file check can say which trust files were accepted; an earlier
+	// failure leaves it unknown (null), never "none".
+	if base != nil && c.trustChecked {
 		v.TrustChanges = append([]string{}, c.signedTrust...)
 	}
 	return v

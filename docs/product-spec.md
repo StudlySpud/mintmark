@@ -1171,7 +1171,8 @@ deploy host would decrypt it. A seal closes that gap the way a receipt does for 
   signer's word, and the hand check is `ssh-keygen -Y verify -I <name>`. The signing command
   takes the name from the entry for the key it signs with, and refuses a key with no entry.
   Several operators use different names; one operator's several keys share one. Re-signing a
-  seal with another operator's key (F70) updates `sealed_by` and keeps `sealed_at`. The policy
+  seal with another operator's key (F70) updates `sealed_by` and keeps `sealed_at`; re-signing an
+  approval updates `accepted_by` and keeps `accepted_at`. The policy
   and `.sops.yaml` are signed whole, in a `.sig` beside each, and carry no name: `verify`,
   `policy check` and `sign` print the name and fingerprint of the entry whose key signed them.
 

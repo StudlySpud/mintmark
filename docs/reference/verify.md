@@ -190,7 +190,8 @@ One JSON object on stdout, the same in all three outcomes:
 - `path` is the file's path in the change (`null` for a deletion); `from_path` its path at the
   base (`null` for an addition).
 - `trust_changes` lists the trust files the change alters that were accepted because an operator
-  key from the base signed them (F59): `null` without `--base`, `[]` when there are none.
+  key from the base signed them (F59): `[]` when there are none, and `null` without `--base` or
+  when the run failed before the trust-file check finished (the answer is then unknown).
 - `failure` is `null` on success. With `result: error` (exit 2), `failure.check` is `usage`.
 - New fields may be added within `mintmark-verify/v1`; none is removed or changes meaning.
 

@@ -38,6 +38,7 @@ then check the files out again.`
 type checker struct {
 	tree         *tree
 	signedTrust  []string // trust files accepted under F59's signed exception
+	trustChecked bool     // the trust-file check ran to the end and passed
 	scope        []string // empty: everything
 	rules        *sopsrules.Rules
 	signers      []sshsig.Signer
@@ -150,7 +151,11 @@ func (c *checker) run() *Failure {
 	}
 	for _, check := range []func() *Failure{
 		c.checkEnvPlaintext,
-		c.checkTrustFiles,
+		func() *Failure {
+			f := c.checkTrustFiles()
+			c.trustChecked = f == nil
+			return f
+		},
 		c.checkOperatorSignatures,
 		c.checkLineEndings,
 		c.checkPairing,

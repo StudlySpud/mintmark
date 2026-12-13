@@ -62,6 +62,15 @@ security keys.
 - Otherwise an approval is **inert**: it is not an error, and it lets nothing through in CI. A
   rollback or sealed-file approval matters only to the host ledger (F73, milestone 6).
 
+## Re-signing
+
+`mintmark sign` re-signs an approval (`--all-approvals`, or the `.accept` named) by replacing
+its signature. The manifest, `accepted_at` included, is unchanged, except `accepted_by`, which
+becomes the new key's name when that differs (F70, F83, F85). It refuses an approval whose
+current signature does not verify, and refuses to sign when the new key's entry would not accept
+the signature at `accepted_at` (its validity or namespaces), so a valid approval is never
+replaced by one `verify` rejects.
+
 ## Example
 
 ```text

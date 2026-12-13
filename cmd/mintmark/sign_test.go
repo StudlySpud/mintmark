@@ -263,8 +263,12 @@ func TestSign_Issue21_AllApprovals(t *testing.T) {
 			t.Fatal(err)
 		}
 		m, s := filepath.Join(t.TempDir(), "m"), filepath.Join(t.TempDir(), "s")
-		os.WriteFile(m, []byte(newM+"\n"), 0o600)
-		os.WriteFile(s, []byte(sig), 0o600)
+		if err := os.WriteFile(m, []byte(newM+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s, []byte(sig), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := sshVerifyAllowed(t, allowed, "bob", "mintmark-accept/v1", m, s); err != nil {
 			t.Errorf("%s: ssh-keygen -Y verify: %v", p, err)
 		}
@@ -294,4 +298,73 @@ func TestSign_Issue21_AllApprovals(t *testing.T) {
 	}
 	res = mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", r.Path(sealed+".accept"))
 	wantCode(t, res, exitOK, "sign one .accept")
+}
+
+// Review finding: re-signing must not replace a valid signature with one verify rejects. A new
+// signer whose entry starts after the kept accepted_at, or leaves out the namespace, is refused
+// before anything is written.
+func TestSign_Review_NewSignatureMustVerify(t *testing.T) {
+	r := newSealRepo(t)
+	b := testkit.NewOperatorKey(t)
+	alice := strings.Replace(testkit.OperatorSigner(r.opKey.PublicKey), "operator ", "alice ", 1)
+	r.WriteOperatorSigners(alice)
+	r.signTrust(t)
+	sealed := sealHost + "config.yaml"
+	testkit.EncryptAs(t, r.Repo, sealed, "yaml", []byte("smtp_password: "+testkit.Canary("smtp")+"\n"))
+	testkit.Seal(t, r.Repo, sealed, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	h := func(c string) string { return strings.Repeat(c, 64) }
+	testkit.Approve(t, r.Repo, sealed, r.opKey.Signer(), testkit.ApprovalFields{Path: sealed,
+		AcceptedBy: "alice", FromSHA256: h("c"), ToSHA256: h("d")}) // accepted_at 2026-12-07
+	keep := map[string]string{sealed + ".seal": "", sealed + ".accept": ""}
+	for p := range keep {
+		keep[p] = string(r.ReadFile(p))
+	}
+	bobLine := strings.Replace(testkit.OperatorSigner(b.PublicKey), "operator ", "bob ", 1)
+	for _, tc := range []struct{ name, entry, flag, file string }{
+		{"valid-after past accepted_at", strings.Replace(bobLine, "namespaces=", `valid-after="20261210Z",namespaces=`, 1), "--all-approvals", sealed + ".accept"},
+		{"valid-after past sealed_at", strings.Replace(bobLine, "namespaces=", `valid-after="20261210Z",namespaces=`, 1), "--all-seals", sealed + ".seal"},
+		{"namespace left out", strings.Replace(bobLine, ",mintmark-accept/v1", "", 1), "--all-approvals", sealed + ".accept"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.entry == bobLine {
+				t.Fatalf("test entry unchanged: %s", bobLine)
+			}
+			r.WriteOperatorSigners(alice, tc.entry)
+			res := mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", tc.flag)
+			wantCode(t, res, exitFailed, "sign "+tc.flag)
+			wantOut(t, res, tc.name, "refused", tc.file, "would not verify", "Nothing was signed.")
+			for p, was := range keep {
+				if string(r.ReadFile(p)) != was {
+					t.Errorf("%s was rewritten", p)
+				}
+			}
+		})
+	}
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Fatalf("verify after the refusals: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+}
+
+// Review finding: --all-seals and --all-approvals skip a tracked file deleted from the working
+// tree, as verify does, instead of refusing to sign anything.
+func TestSign_Review_SkipsDeletedFiles(t *testing.T) {
+	r := newSealRepo(t)
+	b := testkit.NewOperatorKey(t)
+	alice := strings.Replace(testkit.OperatorSigner(r.opKey.PublicKey), "operator ", "alice ", 1)
+	bob := strings.Replace(testkit.OperatorSigner(b.PublicKey), "operator ", "bob ", 1)
+	r.WriteOperatorSigners(alice, bob)
+	r.signTrust(t)
+	sealed := sealHost + "config.yaml"
+	testkit.EncryptAs(t, r.Repo, sealed, "yaml", []byte("smtp_password: "+testkit.Canary("smtp")+"\n"))
+	testkit.Seal(t, r.Repo, sealed, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	h := func(c string) string { return strings.Repeat(c, 64) }
+	testkit.Approve(t, r.Repo, sealed, r.opKey.Signer(), testkit.ApprovalFields{Path: sealed,
+		AcceptedBy: "alice", FromSHA256: h("c"), ToSHA256: h("d")})
+	r.Commit("seal and approve")
+	if err := os.Remove(r.Path(sealed + ".accept")); err != nil {
+		t.Fatal(err)
+	}
+	res := mm(t, "sign", "--repo", r.Dir, "--key", b.Private, "--yes", "--all-seals", "--all-approvals")
+	wantCode(t, res, exitOK, "sign with a deleted approval")
+	wantOut(t, res, "deleted approval", "sealed_by alice -> bob")
 }
