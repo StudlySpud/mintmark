@@ -29,7 +29,7 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		v.writeSummary(stdout)
 		switch v.OperatorCheck {
 		case OperatorCheckSkipped:
-			fmt.Fprintln(stdout, "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted (FR-013)")
+			fmt.Fprintln(stdout, "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted")
 		case OperatorCheckDone:
 			fmt.Fprintln(stdout, "operator check done: seals checked against the operator signers")
 			for _, sb := range v.Signatures {

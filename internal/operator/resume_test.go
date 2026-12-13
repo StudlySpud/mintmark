@@ -18,6 +18,7 @@ type resumeRepo struct {
 	opAge, opR   string
 	a, b, a2     string
 	minted, yaml string
+	mintKey      string // the minter's throwaway signing key, for tests that mint
 }
 
 func newResumeRepo(t *testing.T) *resumeRepo {
@@ -29,7 +30,8 @@ func newResumeRepo(t *testing.T) *resumeRepo {
 	_, r.a2 = testkit.NewAgeKey(t, true)
 	t.Setenv("SOPS_AGE_KEY_FILE", r.opAge)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	mintKey, mintPub := testkit.NewSigningKey(t)
+	var mintPub string
+	r.mintKey, mintPub = testkit.NewSigningKey(t)
 	r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", mintPub))
 	r.WriteOperatorSigners(strings.Replace(testkit.OperatorSigner(r.op.PublicKey), "operator ", "alice ", 1))
 	r.WritePolicy(`output:
@@ -46,7 +48,7 @@ hosts:
 	r.rules(r.a)
 	r.minted = "hosts/app-host-01/secrets/myapp/MYAPP_DB_KEY.env.sops"
 	testkit.Encrypt(t, r.Repo, r.minted, "MYAPP_DB_KEY", testkit.Canary("db"))
-	testkit.Mint(t, r.Repo, r.minted, mintKey, testkit.Fields{})
+	testkit.Mint(t, r.Repo, r.minted, r.mintKey, testkit.Fields{})
 	r.yaml = "hosts/app-host-01/secrets/myapp/config.yaml"
 	testkit.EncryptAs(t, r.Repo, r.yaml, "yaml", []byte("password: "+testkit.Canary("yaml")+"\n"))
 	testkit.Seal(t, r.Repo, r.yaml, r.op.Signer(), testkit.SealFields{SealedBy: "alice"})

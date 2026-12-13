@@ -128,6 +128,12 @@ func Verify(t testing.TB, dir string, args ...string) Result {
 	return res
 }
 
+// RunEnv is Run with env added to the tool environment (for SSH_AUTH_SOCK, SOPS_AGE_KEY_FILE).
+func RunEnv(t testing.TB, dir string, env []string, args ...string) Result {
+	t.Helper()
+	return runMintmark(t, dir, env, args...)
+}
+
 // Run runs the mintmark command in dir with args, checking its output for leaks.
 func Run(t testing.TB, dir string, args ...string) Result {
 	t.Helper()

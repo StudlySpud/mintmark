@@ -36,7 +36,7 @@ func expectFail(t *testing.T, res testkit.Result, check, path string, mentions .
 // expectOK asserts a successful run without --base.
 // operatorSkippedLine is what verify prints when the repository has no operator signers, as
 // milestone 2's fixtures do not (FR-013).
-const operatorSkippedLine = "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted (FR-013)\n"
+const operatorSkippedLine = "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted\n"
 
 func expectOK(t *testing.T, res testkit.Result, secretFiles int) {
 	t.Helper()

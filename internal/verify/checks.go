@@ -318,7 +318,7 @@ func (c *checker) checkSignatures() *Failure {
 	for _, p := range sortedKeys(c.seals) {
 		s := c.seals[p]
 		if c.opSigners == nil {
-			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a seal. Add the operator's key (FR-013).")
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a seal. Add the operator's key (F43).")
 		}
 		sig, err := sshsig.ParseSignature(s.Signature)
 		if err != nil {
@@ -332,7 +332,7 @@ func (c *checker) checkSignatures() *Failure {
 	for _, p := range sortedKeys(c.approvals) {
 		a := c.approvals[p]
 		if c.opSigners == nil {
-			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for an approval. Add the operator's key (FR-013).")
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for an approval. Add the operator's key (F43).")
 		}
 		sig, err := sshsig.ParseSignature(a.Signature)
 		if err != nil {

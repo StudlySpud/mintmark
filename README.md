@@ -68,18 +68,28 @@ The constraints are not negotiable:
 ## Status
 
 **Under construction.** The design is in [docs/product-spec.md](docs/product-spec.md), and its
-milestones (section 14) are the build order. Built so far (milestone 2): the `mintmark/v1`
-receipt format and **`mintmark verify`**, which checks a repository's minted files in CI. The
-minter itself, operator signatures, seals and `mintmark render` come in later milestones. The
-exact formats and commands as built are in [docs/reference/](docs/reference/README.md).
+milestones (section 14) are the build order. Built so far:
+
+- **Milestone 2:** the `mintmark/v1` receipt format and **`mintmark verify`**, which checks a
+  repository's secret files in CI.
+- **Milestone 3:** the operator's side: a signed **policy**, signed `.sops.yaml`, **seals** for
+  hand-written secret files, signed **approvals** for deliberate changes, and the commands that
+  make them (`policy check`, `sign`, `seal`, `accept`, `edit`, `rekey`, `move`). See
+  [the operator's side](#the-operators-side) and the
+  [operator guide](docs/operator-guide.md).
+
+The minter itself (`mintmark serve`) and `mintmark render` on deploy hosts come in later
+milestones. The exact formats and commands as built are in
+[docs/reference/](docs/reference/README.md).
 
 ## Checking a repository with `mintmark verify`
 
-`mintmark verify` checks every SOPS-encrypted file in a repository against its signed receipt. It
+`mintmark verify` checks every SOPS-encrypted file in a repository against its signed receipt,
+or, for a hand-written file, its operator seal. It
 never decrypts, needs no private key and makes no network connection. There are no releases
 yet; build it with Go from a checkout: `go build -o mintmark ./cmd/mintmark`.
 
-The repository needs two trust files, both reviewed by the operator (`CODEOWNERS`):
+The repository's trust files are all reviewed by the operator (`CODEOWNERS`):
 
 - `.sops.yaml`, as SOPS already uses it: which age recipients each path is encrypted to.
 - `.mintmark/allowed_signers`: the minter's public signing key, under the minter's name. One
@@ -94,6 +104,10 @@ The repository needs two trust files, both reviewed by the operator (`CODEOWNERS
   minted before then keep verifying. If a key may be **stolen**, remove its line instead: a thief
   can sign any date. The full rules are in
   [docs/reference/allowed-signers.md](docs/reference/allowed-signers.md).
+- `.mintmark/operator_signers`: the operator's public keys, which sign the policy, `.sops.yaml`,
+  seals and approvals ([the operator's side](#the-operators-side)). Without it, `verify` says the
+  operator check was skipped, and any seal or approval fails.
+- `.mintmark/policy.yaml` and its signature, when the policy is kept in the repository.
 
 ### In CI
 
@@ -110,8 +124,11 @@ cannot be given a new value. It needs the base branch's history:
 
 It prints which secrets the change adds, rotates, re-keys, moves or deletes, and exits 0
 (verified), 1 (a check failed, with the reason) or 2 (could not run, such as a shallow clone).
-A change to `.sops.yaml` or anything under `.mintmark/` always fails, for the operator to review
-and merge deliberately: make such changes in a pull request of their own. `--json` gives the
+A change to a trust file fails, for the operator to review and merge deliberately: make such
+changes in a pull request of their own. The exception is `.sops.yaml` and the policy: a change to
+either passes when it is signed by an operator key already on the base branch, so a re-key or a
+new host goes through CI like any other change. Changes to `allowed_signers` or
+`operator_signers` always need the operator. `--json` gives the
 same as one JSON object. Details: [docs/reference/verify.md](docs/reference/verify.md).
 
 ### By hand
@@ -132,6 +149,72 @@ Minted files are SOPS dotenv files named `*.env.sops`. SOPS guesses a file's for
 extension, so tell it: `sops decrypt --input-type dotenv FILE`, and the same for
 `sops updatekeys`. Re-keying with `sops updatekeys` keeps every receipt valid, because a
 receipt covers a file's values, not its recipients.
+
+## The operator's side
+
+The operator is the person who decides which hosts exist and who can decrypt their secrets. They
+sign those decisions with an **operator key**: an SSH key, best kept on a security key so every
+signature needs a touch. Mintmark never opens it: it runs `ssh-keygen`, which finds the key in
+`ssh-agent`, on the security key or in its file. An operator key is never the minter's signing
+key, and `verify` refuses a key listed as both.
+
+- **The policy** (`.mintmark/policy.yaml`) lists the hosts and where their recipients come from.
+  `mintmark policy check` checks it against `.sops.yaml`; `mintmark sign` checks it again and
+  signs both files. The minter (milestone 4) will refuse an unsigned policy.
+- **Seals** let hand-written secret files (an SMTP password, a vendor token), of any SOPS format,
+  pass `verify`: `mintmark seal` signs a file's content hash, and its variable names for a dotenv
+  file, after checking it as `verify` would. To adopt Mintmark in a repository that already has
+  such files, seal them all once with `mintmark seal --all`. Edit one later with
+  `mintmark edit`, which runs `sops edit` and seals it again.
+- **Approvals** let a secret marked `rotation: forbidden` change on purpose, or a rotation be
+  rolled back: `mintmark accept` signs exactly that change, from one content hash to another.
+- **Re-keying and moving:** after editing `.sops.yaml`, `mintmark rekey` signs it and re-keys
+  exactly the files whose recipients changed; `mintmark move` moves a service's secrets to
+  another host. Both can be run again safely after an interruption.
+
+### Where the policy lives
+
+Either **in the repository** at `.mintmark/policy.yaml`, where every command finds it and CI
+checks its signature on every change (recommended), or **elsewhere**, beside a minter installed
+by hand: then set `MINTMARK_POLICY=<file>` on your workstation, or pass `--policy`, and give
+`verify` in CI `--policy <file>` if it can reach it. `verify` never reads `MINTMARK_POLICY`, so
+CI's answer never depends on a workstation setting.
+
+### Checking signatures by hand
+
+A seal, like a receipt, can be checked with standard tools:
+
+```bash
+s=hosts/app-host-02/.env.sops.seal
+sed '/^$/,$d' "$s" > manifest
+sed '1,/^$/d' "$s" > signature
+ssh-keygen -Y verify -f .mintmark/operator_signers -I "$(sed -n 's/^sealed_by: //p' manifest)" \
+  -n mintmark-seal/v1 -s signature < manifest
+grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' "${s%.seal}" | sha256sum   # dotenv
+sha256sum "${s%.seal}"                                                           # other formats
+# compare with content_sha256 in the manifest
+```
+
+An approval the same way, with `accepted_by` and `-n mintmark-accept/v1`. The policy and
+`.sops.yaml` carry no name, so find the signer from the signature:
+
+```bash
+ssh-keygen -Y verify -f .mintmark/operator_signers \
+  -I "$(ssh-keygen -Y find-principals -f .mintmark/operator_signers -s .mintmark/policy.yaml.sig)" \
+  -n mintmark-policy/v1 -s .mintmark/policy.yaml.sig < .mintmark/policy.yaml
+```
+
+(`-n mintmark-sops/v1` for `.sops.yaml.sig`.) One difference: `ssh-keygen -Y verify` accepts a
+security-key signature made without a touch, and Mintmark refuses one. So `verify` is stricter
+than the hand check, never looser.
+
+### Trying it locally
+
+`examples/local/setup.sh <dir>` makes a throwaway setup in one directory: keys, a signed policy
+and `.sops.yaml`, and a test repository with a sealed file per host. It needs the tools
+`scripts/install-tools.sh` installs and the built `mintmark` on `PATH`. The
+[operator guide](docs/operator-guide.md) has a runbook for every operator task, most of which
+can be followed against it.
 
 ## Please read before relying on it
 
