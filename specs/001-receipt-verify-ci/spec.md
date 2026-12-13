@@ -202,7 +202,9 @@ passing change; check that the first is marked failed and the second passed.
 - A receipt whose `rotation` is neither `allowed` nor `forbidden`: fails (F44).
 - A post-quantum recipient line about 1,960 characters long: accepted; no length limit shorter
   than that applies anywhere (F29).
-- A recipient of a type other than native age (PGP, KMS, plugin): fails check 4 (F29).
+- A recipient of a type other than native age (PGP, KMS, plugin): fails (F29). In a secret file,
+  strict parsing refuses it (check 5, which runs before check 4); in the `.sops.yaml` rule for the
+  path, check 4 does.
 - A SOPS file whose path matches no `.sops.yaml` rule: fails check 4, naming the path.
 - A file without a final newline, or with an empty or comment line: fails strict parsing; it is
   never repaired (N3).

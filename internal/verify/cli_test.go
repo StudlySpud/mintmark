@@ -1,0 +1,109 @@
+package verify
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/StudlySpud/mintmark/internal/testkit"
+)
+
+func TestVerify_FR016_CannotRun(t *testing.T) {
+	f := newFixture(t)
+	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	dir := t.TempDir()
+	for name, c := range map[string]struct {
+		args []string
+		msg  string
+	}{
+		"unknown flag":               {[]string{"--frobnicate"}, "frobnicate"},
+		"flag of a later milestone":  {[]string{"--signed-by", "x"}, "signed-by"},
+		"repeated flag":              {[]string{"--json", "--json"}, "more than once"},
+		"repeated value flag":        {[]string{"--repo", ".", "--repo", "."}, "more than once"},
+		"flag after a path":          {[]string{"hosts", "--json"}, "flags must come first"},
+		"missing path":               {[]string{"nowhere"}, "does not exist"},
+		"path outside":               {[]string{"../x"}, "outside the repository"},
+		"absolute path":              {[]string{"/etc"}, "relative"},
+		"unreadable allowed_signers": {[]string{"--allowed-signers", dir}, "--allowed-signers"},
+		"missing allowed_signers":    {[]string{"--allowed-signers", filepath.Join(dir, "none")}, "--allowed-signers"},
+		"repo without .sops.yaml":    {[]string{"--repo", dir}, "no .sops.yaml"},
+		"repo not a directory":       {[]string{"--repo", filepath.Join(dir, "none")}, "not a directory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			expectCannotRun(t, f.verify(c.args...), c.msg)
+		})
+	}
+}
+
+func TestVerify_FR016_BadTrustFiles(t *testing.T) {
+	t.Run("no allowed_signers", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		f.remove(DefaultAllowedSigners)
+		expectCannotRun(t, f.verify(), "no .mintmark/allowed_signers")
+	})
+	t.Run("malformed allowed_signers", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		f.r.WriteAllowedSigners("# ok", "mint-01 cert-authority "+f.pub)
+		expectCannotRun(t, f.verify(), "allowed_signers line 2")
+	})
+	t.Run("symlinked .sops.yaml", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		if err := os.Rename(f.r.Path(".sops.yaml"), f.r.Path("rules.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("rules.yaml", f.r.Path(".sops.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		expectCannotRun(t, f.verify(), "symbolic link")
+	})
+}
+
+func TestVerify_FR010a_AllowedSignersFlag(t *testing.T) {
+	f := newFixture(t)
+	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	pinned := filepath.Join(t.TempDir(), "allowed_signers")
+	if err := os.WriteFile(pinned, f.r.ReadFile(DefaultAllowedSigners), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The repository's copy now trusts someone else; the pinned file decides.
+	_, other := testkit.NewSigningKey(t)
+	f.r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", other))
+	expectFail(t, f.verify(), CheckSignature, host1+"MYAPP_JWT_SECRET.env.sops.mint")
+	expectOK(t, f.verify("--allowed-signers", pinned), 1)
+	f.remove(DefaultAllowedSigners)
+	expectOK(t, f.verify("--allowed-signers", pinned), 1)
+}
+
+func TestVerify_RepoFlag(t *testing.T) {
+	f := newFixture(t)
+	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	expectOK(t, testkit.Verify(t, t.TempDir(), "--repo", f.r.Dir), 1)
+}
+
+func TestVerify_R9_PathArguments(t *testing.T) {
+	f := newFixture(t)
+	f.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/`, Age: f.rcpts})
+	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+	bad := "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops"
+	testkit.Encrypt(t, f.r, bad, "OTHER_KEY", testkit.Canary("bad")) // no receipt
+	expectFail(t, f.verify(), CheckPairing, bad)
+
+	// Checks 1 to 6 and 10 are narrowed to the paths given.
+	expectOK(t, f.verify("hosts/app-host-01"), 1)
+	expectOK(t, f.verify("--", "hosts/app-host-01/"), 1)
+	expectFail(t, f.verify("hosts/app-host-02"), CheckPairing, bad)
+
+	// Duplicates (check 9) always considers the whole repository.
+	dup := "hosts/app-host-02/secrets/other/MYAPP_JWT_SECRET.env.sops"
+	f.remove(bad)
+	testkit.Encrypt(t, f.r, dup, "MYAPP_JWT_SECRET", testkit.Canary("dup"))
+	f.receipt(dup, testkit.Fields{})
+	res := f.verify("hosts/app-host-01")
+	if res.Code != 1 || !strings.HasPrefix(string(res.Stdout), "FAILED duplicates: ") {
+		t.Errorf("duplicates outside the path arguments were not found:\n%s", res.Stdout)
+	}
+}

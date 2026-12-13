@@ -16,7 +16,7 @@ const (
 )
 
 // subcommands maps a subcommand name to its entry point. Each receives the arguments after its
-// name and returns an exit status. Milestone 2 adds "verify".
+// name and returns an exit status. Each registers itself in an init function.
 var subcommands = map[string]func(args []string, stdout, stderr io.Writer) int{}
 
 func main() {

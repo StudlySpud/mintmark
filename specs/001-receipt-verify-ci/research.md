@@ -102,7 +102,9 @@ and the SOPS 3.13.3 source from the Go module proxy.
 
 - **Decision**: Parse each recipient with SOPS's own age package (F29), then classify by its
   Bech32 human-readable part: `age1pq` is post-quantum hybrid, `age` is classic X25519, and
-  anything else (a plugin recipient such as `age1yubikey…`) fails check 4 (F29). A string that
+  anything else (a plugin recipient such as `age1yubikey…`) is refused (F29). Since every
+  recipient in a secret file is checked while it is parsed, such a file fails `parse` (check 5),
+  which runs before `recipients` (check 4). A string that
   does not parse fails. No length limit below 4 KiB on a recipient (F29: about 1,960
   characters).
 

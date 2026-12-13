@@ -6,4 +6,6 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
-Nothing built yet. The design is in [docs/product-spec.md](docs/product-spec.md).
+### Added
+
+- `mintmark verify`: checks every secret file in a repository against its signed receipt.
