@@ -38,6 +38,7 @@ const (
 const common = "from_sha256: " + from + "\n" +
 	"to_sha256: " + to + "\n" +
 	"reason: suspected leak; data re-encrypted with the new key first\n" +
+	"accepted_by: alice\n" +
 	"accepted_at: 2026-12-06T09:10:11Z\n"
 
 const minted = "mintmark-accept/v1\nminted_for: app-host-02\nname: MYAPP_DATA_KEY\n" + common
@@ -53,6 +54,7 @@ func TestParse_F83_BothIdentityForms(t *testing.T) {
 	want := Fields{
 		MintedFor: "app-host-02", Name: "MYAPP_DATA_KEY", FromSHA256: from, ToSHA256: to,
 		Reason:     "suspected leak; data re-encrypted with the new key first",
+		AcceptedBy: "alice",
 		AcceptedAt: time.Date(2026, 12, 6, 9, 10, 11, 0, time.UTC),
 	}
 	if a.Fields != want {
@@ -103,6 +105,9 @@ func TestParse_F83_FieldRules(t *testing.T) {
 		"repeat":                {r(minted, "reason:", "reason: x\nreason:"), "repeats"},
 		"unknown key":           {r(minted, "reason:", "rotation: allowed\nreason:"), "unknown field"},
 		"missing accepted_at":   {r(minted, "accepted_at: 2026-12-06T09:10:11Z\n", ""), "accepted_at is missing"},
+		"missing accepted_by":   {r(minted, "accepted_by: alice\n", ""), "accepted_by is missing"},
+		"accepted_by pattern":   {r(minted, "accepted_by: alice", "accepted_by: Alice"), "accepted_by is not"},
+		"accepted_by after at":  {r(minted, "accepted_by: alice\naccepted_at: 2026-12-06T09:10:11Z\n", "accepted_at: 2026-12-06T09:10:11Z\naccepted_by: alice\n"), "out of order"},
 		"seal version line":     {r(minted, "mintmark-accept/v1", "mintmark-seal/v1"), "first line"},
 		"version 2":             {r(minted, "mintmark-accept/v1", "mintmark-accept/v2"), "unsupported approval version"},
 		"tab":                   {r(minted, "reason: ", "reason:\t"), "control character"},

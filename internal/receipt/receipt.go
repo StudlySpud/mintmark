@@ -194,6 +194,9 @@ var (
 	CheckSHA256 = pattern(hex64, "64 lowercase hex characters")
 	// CheckHost accepts a host or minter name.
 	CheckHost = pattern(hostName, "a valid host name")
+	// CheckOperator accepts an operator's name: the principal of an operator signer entry
+	// (F85), under the same rule as a host name.
+	CheckOperator = pattern(hostName, "a valid operator name")
 	// CheckName accepts a minted secret's variable name.
 	CheckName = checkName
 	// CheckTime accepts a UTC time YYYY-MM-DDTHH:MM:SSZ that exists.

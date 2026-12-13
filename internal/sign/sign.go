@@ -12,6 +12,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // KeyEnv names the environment variable that names the operator key when --key is not given.
@@ -45,4 +48,48 @@ func Sign(ctx context.Context, key, namespace string, message []byte) ([]byte, e
 		return nil, fmt.Errorf("ssh-keygen -Y sign with %s failed (%v); its message is above", key, err)
 	}
 	return out, nil
+}
+
+// PublicKey returns the public half of the operator key named key, to find its operator name
+// (FR-018a, F85). It reads key itself when key is a .pub file, else the .pub beside it, else
+// asks ssh-keygen -y -f key, which reads the private key (and asks for its passphrase on the
+// terminal) so Mintmark never does (invariant 2). Only a single public key line is accepted;
+// anything else is refused without echoing it.
+func PublicKey(ctx context.Context, key string) (ssh.PublicKey, error) {
+	var line []byte
+	switch {
+	case strings.HasSuffix(key, ".pub"):
+		b, err := os.ReadFile(key)
+		if err != nil {
+			return nil, fmt.Errorf("reading the public key %s: %w", key, err)
+		}
+		line = b
+	default:
+		if b, err := os.ReadFile(key + ".pub"); err == nil {
+			key, line = key+".pub", b
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("reading the public key %s.pub: %w", key, err)
+		}
+		if _, err := os.Stat(key); err != nil {
+			return nil, fmt.Errorf("operator key %s: %w", key, err)
+		}
+		cmd := exec.CommandContext(ctx, "ssh-keygen", "-y", "-f", key)
+		cmd.Stdin = os.Stdin
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("ssh-keygen -y -f %s could not give the public key (%v); its message is above", key, err)
+		}
+		line = out
+	}
+	text := strings.TrimSpace(string(line))
+	if strings.Contains(text, "PRIVATE KEY") || strings.Contains(text, "\n") {
+		return nil, fmt.Errorf("%s is not a single public key line: give the key's .pub file", key)
+	}
+	pk, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(text))
+	if err != nil || len(rest) != 0 {
+		return nil, fmt.Errorf("%s is not a public key line: give the key's .pub file", key)
+	}
+	return pk, nil
 }

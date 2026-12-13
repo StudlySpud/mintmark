@@ -36,10 +36,12 @@ const hash = "41d0b3f5c9a2e8d17f6b4c0a9e3d2f1b8c7a6e5d4c3b2a1f0e9d8c7b6a5f47be"
 const dotenvManifest = "mintmark-seal/v1\n" +
 	"content_sha256: " + hash + "\n" +
 	"names: SMTP_PASSWORD,VENDOR_API_TOKEN\n" +
+	"sealed_by: alice\n" +
 	"sealed_at: 2026-12-06T09:10:11Z\n"
 
 const otherManifest = "mintmark-seal/v1\n" +
 	"content_sha256: " + hash + "\n" +
+	"sealed_by: alice\n" +
 	"sealed_at: 2026-12-06T09:10:11Z\n"
 
 // TestParse_F72_ContractExample: the contract's example parses into its fields, dotenv and not.
@@ -48,8 +50,8 @@ func TestParse_F72_ContractExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Fields{ContentSHA256: hash, Names: []string{"SMTP_PASSWORD", "VENDOR_API_TOKEN"}, SealedAt: time.Date(2026, 12, 6, 9, 10, 11, 0, time.UTC)}
-	if s.ContentSHA256 != want.ContentSHA256 || strings.Join(s.Names, ",") != strings.Join(want.Names, ",") || !s.SealedAt.Equal(want.SealedAt) {
+	want := Fields{ContentSHA256: hash, Names: []string{"SMTP_PASSWORD", "VENDOR_API_TOKEN"}, SealedBy: "alice", SealedAt: time.Date(2026, 12, 6, 9, 10, 11, 0, time.UTC)}
+	if s.ContentSHA256 != want.ContentSHA256 || strings.Join(s.Names, ",") != strings.Join(want.Names, ",") || s.SealedBy != want.SealedBy || !s.SealedAt.Equal(want.SealedAt) {
 		t.Errorf("Fields = %+v, want %+v", s.Fields, want)
 	}
 	if string(s.Manifest) != dotenvManifest || len(s.Signature) == 0 {
@@ -101,12 +103,17 @@ func TestParse_F72_FieldRules(t *testing.T) {
 		"names too many":          {names(strings.Join(many, ",")), "1 to 1024"},
 		"sealed_at offset":        {replace("2026-12-06T09:10:11Z", "2026-12-06T09:10:11+00:00"), "sealed_at is not"},
 		"sealed_at impossible":    {replace("2026-12-06T09:10:11Z", "2026-02-30T09:10:11Z"), "sealed_at is not"},
-		"order":                   {"mintmark-seal/v1\nsealed_at: 2026-12-06T09:10:11Z\ncontent_sha256: " + hash + "\n", "out of order"},
-		"names after sealed_at":   {"mintmark-seal/v1\ncontent_sha256: " + hash + "\nsealed_at: 2026-12-06T09:10:11Z\nnames: A\n", "out of order"},
+		"order":                   {"mintmark-seal/v1\nsealed_by: alice\nsealed_at: 2026-12-06T09:10:11Z\ncontent_sha256: " + hash + "\n", "out of order"},
+		"names after sealed_at":   {"mintmark-seal/v1\ncontent_sha256: " + hash + "\nsealed_by: alice\nsealed_at: 2026-12-06T09:10:11Z\nnames: A\n", "out of order"},
+		"sealed_by after at":      {replace("sealed_by: alice\nsealed_at: 2026-12-06T09:10:11Z\n", "sealed_at: 2026-12-06T09:10:11Z\nsealed_by: alice\n"), "out of order"},
+		"missing sealed_by":       {replace("sealed_by: alice\n", ""), "sealed_by is missing"},
+		"sealed_by upper case":    {replace("sealed_by: alice", "sealed_by: Alice"), "sealed_by is not"},
+		"sealed_by space":         {replace("sealed_by: alice", "sealed_by: alice smith"), "sealed_by is not"},
+		"sealed_by empty":         {replace("sealed_by: alice", "sealed_by: "), "sealed_by is not"},
 		"repeat":                  {replace("sealed_at:", "names: A\nsealed_at:"), "repeats"},
 		"unknown key":             {replace("sealed_at:", "comment: hi\nsealed_at:"), `unknown field "comment"`},
-		"missing hash":            {"mintmark-seal/v1\nsealed_at: 2026-12-06T09:10:11Z\n", "content_sha256 is missing"},
-		"missing sealed_at":       {"mintmark-seal/v1\ncontent_sha256: " + hash + "\n", "sealed_at is missing"},
+		"missing hash":            {"mintmark-seal/v1\nsealed_by: alice\nsealed_at: 2026-12-06T09:10:11Z\n", "content_sha256 is missing"},
+		"missing sealed_at":       {"mintmark-seal/v1\ncontent_sha256: " + hash + "\nsealed_by: alice\n", "sealed_at is missing"},
 		"receipt version line":    {replace("mintmark-seal/v1", "mintmark/v1"), "first line"},
 		"version 2":               {replace("mintmark-seal/v1", "mintmark-seal/v2"), "unsupported seal version"},
 		"tab":                     {replace("names: ", "names:\t"), "control character"},
@@ -169,10 +176,10 @@ func TestParse_F72_Structure(t *testing.T) {
 	}
 }
 
-// TestEmit_RoundTrip: Emit writes exactly the manifest Parse accepts, and WithSignature replaces
-// only the signature (FR-010).
+// TestEmit_RoundTrip: Emit writes exactly the manifest Parse accepts, and ForSigner changes only
+// sealed_by (FR-010, F85).
 func TestEmit_RoundTrip(t *testing.T) {
-	f := Fields{ContentSHA256: hash, Names: []string{"SMTP_PASSWORD", "VENDOR_API_TOKEN"}, SealedAt: time.Date(2026, 12, 6, 9, 10, 11, 0, time.UTC)}
+	f := Fields{ContentSHA256: hash, Names: []string{"SMTP_PASSWORD", "VENDOR_API_TOKEN"}, SealedBy: "alice", SealedAt: time.Date(2026, 12, 6, 9, 10, 11, 0, time.UTC)}
 	if got := string(Emit(f)); got != dotenvManifest {
 		t.Errorf("Emit = %q, want %q", got, dotenvManifest)
 	}
@@ -184,14 +191,21 @@ func TestEmit_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := testkit.NewOperatorKey(t)
-	newSig := testkit.Sign(t, k.Private, s.Manifest, Namespace, "")
-	resigned := WithSignature(s, newSig)
-	if !bytes.HasPrefix(resigned, []byte(dotenvManifest+"\n")) || !bytes.HasSuffix(resigned, newSig) {
-		t.Errorf("WithSignature changed the manifest:\n%s", resigned)
+	if got := string(ForSigner(s, "alice")); got != dotenvManifest {
+		t.Errorf("ForSigner with the same name changed the manifest:\n%s", got)
 	}
-	if _, err := Parse(resigned); err != nil {
-		t.Errorf("re-signed seal does not parse: %v", err)
+	m := ForSigner(s, "bob")
+	if want := strings.Replace(dotenvManifest, "sealed_by: alice\n", "sealed_by: bob\n", 1); string(m) != want {
+		t.Errorf("ForSigner = %q, want %q", m, want)
+	}
+	k := testkit.NewOperatorKey(t)
+	newSig := testkit.Sign(t, k.Private, m, Namespace, "")
+	resigned, err := Parse(Assemble(m, newSig))
+	if err != nil {
+		t.Fatalf("re-signed seal does not parse: %v", err)
+	}
+	if resigned.SealedBy != "bob" || !resigned.SealedAt.Equal(s.SealedAt) || resigned.ContentSHA256 != s.ContentSHA256 {
+		t.Errorf("re-signed seal fields = %+v", resigned.Fields)
 	}
 }
 

@@ -89,6 +89,24 @@ func ParsePublicKey(keyLine string) (ssh.PublicKey, string, error) {
 	return key, comment, nil
 }
 
+// NameFor returns the name Mintmark writes as sealed_by or accepted_by when signing with key
+// (F85): the first principal of key's entry in signers. A key with no entry is refused, since
+// its signature would not verify; so is an entry whose first principal is not a valid name.
+func NameFor(signers []sshsig.Signer, key ssh.PublicKey) (string, error) {
+	want := key.Marshal()
+	for _, s := range signers {
+		if !bytes.Equal(s.PublicKey.Marshal(), want) {
+			continue
+		}
+		name := s.Principals[0]
+		if !principalRule.MatchString(name) {
+			return "", fmt.Errorf("the operator signers entry on line %d for key %s is named %q, which is not 1 to 63 lowercase letters, digits, '.' and '-': rename it there before signing", s.Line, sshsig.Fingerprint(key), name)
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("the operator signers have no entry for key %s: add it with mintmark trust add-operator, or sign with a key that has one", sshsig.Fingerprint(key))
+}
+
 // Entry returns the line Mintmark writes for key: principal, the four namespaces, the key and
 // its comment.
 func Entry(principal string, key ssh.PublicKey, comment string) string {

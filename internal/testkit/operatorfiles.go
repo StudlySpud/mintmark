@@ -68,6 +68,7 @@ type SealFields struct {
 	ContentSHA256 string   // default: the dotenv content hash (F65), or the whole file's
 	Names         []string // default: a dotenv file's variable names, sorted; none otherwise
 	NoNames       bool     // leave names out even for a dotenv file
+	SealedBy      string   // default "operator", the default principal (F85)
 	SealedAt      string   // default "2026-12-06T09:10:11Z"
 	Namespace     string   // default NSSeal
 	Rewrite       func([]byte) []byte
@@ -106,6 +107,9 @@ func SealManifest(f SealFields, rel string, file []byte) []byte {
 	if f.Names == nil && dotenv && !f.NoNames {
 		f.Names = DotenvNames(file)
 	}
+	if f.SealedBy == "" {
+		f.SealedBy = "operator"
+	}
 	if f.SealedAt == "" {
 		f.SealedAt = "2026-12-06T09:10:11Z"
 	}
@@ -114,7 +118,7 @@ func SealManifest(f SealFields, rel string, file []byte) []byte {
 	if f.Names != nil {
 		b.WriteString("names: " + strings.Join(f.Names, ",") + "\n")
 	}
-	b.WriteString("sealed_at: " + f.SealedAt + "\n")
+	b.WriteString("sealed_by: " + f.SealedBy + "\nsealed_at: " + f.SealedAt + "\n")
 	m := []byte(b.String())
 	if f.Rewrite != nil {
 		m = f.Rewrite(m)
@@ -141,6 +145,7 @@ type ApprovalFields struct {
 	MintedFor, Name, Path string
 	FromSHA256, ToSHA256  string
 	Reason                string // default "approved in a test"
+	AcceptedBy            string // default "operator", the default principal (F85)
 	AcceptedAt            string // default "2026-12-07T10:00:00Z"
 	Namespace             string // default NSAccept
 	Rewrite               func([]byte) []byte
@@ -150,6 +155,9 @@ type ApprovalFields struct {
 func ApprovalManifest(f ApprovalFields) []byte {
 	if f.Reason == "" {
 		f.Reason = "approved in a test"
+	}
+	if f.AcceptedBy == "" {
+		f.AcceptedBy = "operator"
 	}
 	if f.AcceptedAt == "" {
 		f.AcceptedAt = "2026-12-07T10:00:00Z"
@@ -162,7 +170,7 @@ func ApprovalManifest(f ApprovalFields) []byte {
 		b.WriteString("minted_for: " + f.MintedFor + "\nname: " + f.Name + "\n")
 	}
 	b.WriteString("from_sha256: " + f.FromSHA256 + "\nto_sha256: " + f.ToSHA256 + "\n")
-	b.WriteString("reason: " + f.Reason + "\naccepted_at: " + f.AcceptedAt + "\n")
+	b.WriteString("reason: " + f.Reason + "\naccepted_by: " + f.AcceptedBy + "\naccepted_at: " + f.AcceptedAt + "\n")
 	m := []byte(b.String())
 	if f.Rewrite != nil {
 		m = f.Rewrite(m)

@@ -150,8 +150,8 @@ func Verify(message []byte, sig *Signature, namespace, principal string, at time
 // Options says what VerifyWith accepts.
 type Options struct {
 	Namespace string
-	// Principal the entry must name; empty accepts any (seals and approvals carry no signer
-	// name: their keys are identified by fingerprint).
+	// Principal the entry must name: a receipt's minted_by (F84), a seal's sealed_by or an
+	// approval's accepted_by (F85). Empty accepts any: the policy and .sops.yaml carry no name.
 	Principal string
 	// KeyTypes the signing key may have.
 	KeyTypes []string
@@ -202,7 +202,7 @@ func VerifyWith(message []byte, sig *Signature, o Options, signers []Signer) (*S
 	for _, e := range entries {
 		switch {
 		case principal != "" && !e.HasPrincipal(principal):
-			reasons = append(reasons, fmt.Sprintf("line %d lists %s, not %s (F84)",
+			reasons = append(reasons, fmt.Sprintf("line %d lists %s, not %s (the signed name must be one of the entry's principals)",
 				e.Line, strings.Join(e.Principals, ","), principal))
 		case !e.PermitsNamespace(namespace):
 			reasons = append(reasons, fmt.Sprintf("line %d does not permit namespace %s", e.Line, namespace))

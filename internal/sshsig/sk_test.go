@@ -201,3 +201,37 @@ func TestFingerprint_MatchesSSHKeygen(t *testing.T) {
 		}
 	}
 }
+
+// TestVerify_F85_OperatorNameMustBeAPrincipal: a seal's sealed_by (or an approval's accepted_by)
+// must be a principal of the entry whose key verified, for every operator key type, as
+// ssh-keygen -Y verify -I <name> also requires. The refusal names both names.
+func TestVerify_F85_OperatorNameMustBeAPrincipal(t *testing.T) {
+	msg := []byte("mintmark-seal/v1\nsealed_by: alice\n")
+	for _, k := range operatorKeys(t) {
+		t.Run(k.typ, func(t *testing.T) {
+			sigs, err := ParseOperatorSigners([]byte("bob,carol " + k.pub + "\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			blob, err := Unarmor(k.sign(t, msg, "mintmark-seal/v1", testkit.SKFlagUserPresent))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, err := ParseSignature(blob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := Options{Namespace: "mintmark-seal/v1", KeyTypes: OperatorKeyTypes, At: time.Now()}
+			for name, ok := range map[string]bool{"bob": true, "carol": true, "alice": false} {
+				o.Principal = name
+				_, err := VerifyWith(msg, sig, o, sigs)
+				if (err == nil) != ok {
+					t.Errorf("principal %s: err %v, want ok=%v", name, err, ok)
+				}
+				if !ok && (err == nil || !strings.Contains(err.Error(), "alice") || !strings.Contains(err.Error(), "bob,carol")) {
+					t.Errorf("refusal should name alice and bob,carol: %v", err)
+				}
+			}
+		})
+	}
+}

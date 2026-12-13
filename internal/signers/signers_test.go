@@ -226,3 +226,30 @@ func TestOverlap(t *testing.T) {
 		t.Errorf("Overlap = %v, want none", got)
 	}
 }
+
+// TestNameFor_F85: the name written as sealed_by or accepted_by is the first principal of the
+// signing key's entry; a key with no entry, or whose entry has no usable name, is refused.
+func TestNameFor_F85(t *testing.T) {
+	a, b, c := testkit.NewOperatorKey(t), testkit.NewOperatorKey(t), testkit.NewOperatorKey(t)
+	ka, _, err := ParsePublicKey(a.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb, _, _ := ParsePublicKey(b.PublicKey)
+	kc, _, _ := ParsePublicKey(c.PublicKey)
+	sigs, err := sshsig.ParseOperatorSigners([]byte(
+		"# operators\nalice,alice-old " + nsList + " " + a.PublicKey + "\n" +
+			"Bob_Smith " + b.PublicKey + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NameFor(sigs, ka); err != nil || got != "alice" {
+		t.Errorf("NameFor(a) = %q, %v; want alice", got, err)
+	}
+	if _, err := NameFor(sigs, kb); err == nil || !strings.Contains(err.Error(), "Bob_Smith") {
+		t.Errorf("NameFor(b) should refuse a principal that is not a valid name, naming it: %v", err)
+	}
+	if _, err := NameFor(sigs, kc); err == nil || !strings.Contains(err.Error(), "no entry") {
+		t.Errorf("NameFor(c) should refuse a key with no entry: %v", err)
+	}
+}

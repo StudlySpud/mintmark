@@ -31,6 +31,7 @@ const MaxNames = 1024
 type Fields struct {
 	ContentSHA256 string
 	Names         []string // dotenv files only, sorted by byte value; nil otherwise
+	SealedBy      string   // the principal of the signing key's operator signer entry (F85)
 	SealedAt      time.Time
 }
 
@@ -76,6 +77,7 @@ var spec = manifest.Spec{
 	Fields: []manifest.Field{
 		{Key: "content_sha256", Required: true, Check: receipt.CheckSHA256},
 		{Key: "names", Required: false, Check: checkNames},
+		{Key: "sealed_by", Required: true, Check: receipt.CheckOperator},
 		{Key: "sealed_at", Required: true, Check: receipt.CheckTime},
 	},
 }
@@ -92,6 +94,7 @@ func Parse(data []byte) (*Seal, error) {
 	if v, ok := doc.Values["names"]; ok {
 		s.Names = strings.Split(v, ",")
 	}
+	s.SealedBy = doc.Values["sealed_by"]
 	s.SealedAt, _ = time.Parse(receipt.TimeLayout, doc.Values["sealed_at"])
 	return s, nil
 }
@@ -114,6 +117,7 @@ func Emit(f Fields) []byte {
 	if f.Names != nil {
 		kv = append(kv, manifest.KV{Key: "names", Value: strings.Join(f.Names, ",")})
 	}
+	kv = append(kv, manifest.KV{Key: "sealed_by", Value: f.SealedBy})
 	kv = append(kv, manifest.KV{Key: "sealed_at", Value: f.SealedAt.UTC().Format(receipt.TimeLayout)})
 	return manifest.Emit(Version, kv...)
 }
@@ -123,8 +127,11 @@ func Assemble(manifestBytes, armoredSig []byte) []byte {
 	return manifest.Assemble(manifestBytes, armoredSig)
 }
 
-// WithSignature returns s with its signature replaced by armoredSig and everything else,
-// sealed_at included, unchanged (FR-010): how a seal is re-signed with another operator key.
-func WithSignature(s *Seal, armoredSig []byte) []byte {
-	return manifest.Assemble(s.Manifest, armoredSig)
+// ForSigner returns the manifest to sign when s is re-signed by the operator named by (FR-010,
+// F85): s's own manifest with sealed_by set to by and every other field, sealed_at included,
+// unchanged. Signing it and passing both to Assemble gives the re-signed seal.
+func ForSigner(s *Seal, by string) []byte {
+	f := s.Fields
+	f.SealedBy = by
+	return Emit(f)
 }

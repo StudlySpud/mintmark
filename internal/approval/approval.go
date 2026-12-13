@@ -35,6 +35,7 @@ type Fields struct {
 	FromSHA256 string
 	ToSHA256   string
 	Reason     string
+	AcceptedBy string // the principal of the signing key's operator signer entry (F85)
 	AcceptedAt time.Time
 }
 
@@ -79,6 +80,7 @@ var spec = manifest.Spec{
 		{Key: "from_sha256", Required: true, Check: receipt.CheckSHA256},
 		{Key: "to_sha256", Required: true, Check: receipt.CheckSHA256},
 		{Key: "reason", Required: true, Check: receipt.CheckComment},
+		{Key: "accepted_by", Required: true, Check: receipt.CheckOperator},
 		{Key: "accepted_at", Required: true, Check: receipt.CheckTime},
 	},
 }
@@ -114,6 +116,7 @@ func Parse(data []byte) (*Approval, error) {
 	a := &Approval{Manifest: doc.Manifest, Signature: doc.Signature}
 	a.MintedFor, a.Name, a.Path = v["minted_for"], v["name"], v["path"]
 	a.FromSHA256, a.ToSHA256, a.Reason = v["from_sha256"], v["to_sha256"], v["reason"]
+	a.AcceptedBy = v["accepted_by"]
 	a.AcceptedAt, _ = time.Parse(receipt.TimeLayout, v["accepted_at"])
 	return a, nil
 }
@@ -142,6 +145,7 @@ func Emit(f Fields) []byte {
 		manifest.KV{Key: "from_sha256", Value: f.FromSHA256},
 		manifest.KV{Key: "to_sha256", Value: f.ToSHA256},
 		manifest.KV{Key: "reason", Value: f.Reason},
+		manifest.KV{Key: "accepted_by", Value: f.AcceptedBy},
 		manifest.KV{Key: "accepted_at", Value: f.AcceptedAt.UTC().Format(receipt.TimeLayout)},
 	)
 	return manifest.Emit(Version, kv...)
