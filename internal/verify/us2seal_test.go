@@ -20,6 +20,7 @@ func newSealFixture(t testing.TB) *sealFixture {
 	t.Helper()
 	f := &sealFixture{fixture: newFixture(t), op: testkit.NewOperatorKey(t)}
 	f.r.WriteOperatorSigners(aliceEntry(f.op.PublicKey))
+	f.signSops(f.op.Signer())
 	return f
 }
 
@@ -102,7 +103,7 @@ func TestVerify_US2_RekeyedDotenvStillPasses(t *testing.T) {
 	f.handDotenv(p)
 	f.seal(p, testkit.SealFields{})
 	_, r3 := testkit.NewAgeKey(t, true)
-	f.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: append(append([]string{}, f.rcpts...), r3)})
+	f.writeSops(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: append(append([]string{}, f.rcpts...), r3)})
 	testkit.Rekey(t, f.r, p, f.ageKey)
 	wantPass(t, f.verify())
 }
@@ -122,7 +123,7 @@ func TestVerify_US2_OtherFormats(t *testing.T) {
 			wantPass(t, f.verify())
 
 			_, r3 := testkit.NewAgeKey(t, true)
-			f.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: append(append([]string{}, f.rcpts...), r3)})
+			f.writeSops(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: append(append([]string{}, f.rcpts...), r3)})
 			testkit.Rekey(t, f.r, p, f.ageKey)
 			wantFail(t, f.verify(), CheckContentHash, p, "seal", "mintmark seal")
 
@@ -247,7 +248,7 @@ func TestVerify_US2_SealedRecipients(t *testing.T) {
 	testkit.EncryptAs(t, f.r, y, "yaml", []byte("k: "+testkit.Canary("k")+"\n"))
 	f.seal(y, testkit.SealFields{})
 	_, r3 := testkit.NewAgeKey(t, true)
-	f.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{f.rcpts[0], r3}})
+	f.writeSops(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{f.rcpts[0], r3}})
 	wantFail(t, f.verify(), CheckRecipients, y, "missing", "extra")
 }
 

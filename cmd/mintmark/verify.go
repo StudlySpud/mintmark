@@ -16,7 +16,7 @@ func init() {
 }
 
 const verifyUsage = `usage: mintmark verify [--base <ref>] [--allowed-signers <file>] [--operator-signers <file>]
-                       [--allow-classic-recipients]
+                       [--policy <file>] [--allow-classic-recipients]
                        [--json] [--repo <dir>] [--] [<path> ...]`
 
 // errGivenTwice is the error a flag given more than once reports.
@@ -60,12 +60,13 @@ func (b *onceBool) Set(v string) error {
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var repo, base, allowedSigners, operatorSigners onceString
+	var repo, base, allowedSigners, operatorSigners, policyFile onceString
 	var allowClassic, jsonOut onceBool
 	fs.Var(&repo, "repo", "repository root")
 	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it (F59)")
 	fs.Var(&allowedSigners, "allowed-signers", "the minter's public keys")
 	fs.Var(&operatorSigners, "operator-signers", "the operator's public keys")
+	fs.Var(&policyFile, "policy", "the policy to check; default .mintmark/policy.yaml (MINTMARK_POLICY is not read)")
 	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients (F66)")
 	fs.Var(&jsonOut, "json", "machine-readable output")
 
@@ -101,6 +102,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		AllowedSigners:  allowedSigners.value,
 		OperatorSigners: operatorSigners.value,
 		AllowClassic:    allowClassic.value,
+		Policy:          policyFile.value,
 	})
 	if jsonOut.value {
 		if err := v.WriteJSON(stdout); err != nil {

@@ -54,6 +54,9 @@ func (c *checker) checkTrustFiles() *Failure {
 	slices.Sort(paths)
 	for _, p := range paths {
 		was, now := c.base.files[p], c.tree.files[p]
+		if now != nil && (was == nil || !was.same(now)) && len(now.data) <= sopsfile.MaxFileSize && c.signedChange(p) {
+			continue // signed by an operator key from the base (F59)
+		}
 		var how string
 		switch {
 		case was == nil:

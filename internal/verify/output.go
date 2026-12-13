@@ -32,6 +32,12 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 			fmt.Fprintln(stdout, "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted (FR-013)")
 		case OperatorCheckDone:
 			fmt.Fprintln(stdout, "operator check done: seals checked against the operator signers")
+			for _, sb := range v.Signatures {
+				fmt.Fprintf(stdout, "  %s signed by %s (%s)\n", sb.File, sb.Name, sb.Fingerprint)
+			}
+		}
+		for _, w := range v.Warnings {
+			fmt.Fprintln(stdout, w)
 		}
 		seals := ""
 		if v.Counts.Seals > 0 {

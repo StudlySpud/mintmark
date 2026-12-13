@@ -53,6 +53,11 @@ type checker struct {
 	counts      Counts
 	changes     []Change // with --base, once rotation has compared
 	rotationRan bool     // the rotation check ran: --base was given and every earlier check passed
+
+	policy    *policyFile      // the policy check 8 checks; nil when there is none
+	baseRules *sopsrules.Rules // the base's .sops.yaml when a signed change replaced it, for F82's hint
+	signedBy  []SignedBy
+	warnings  []string
 }
 
 func fail(check, p, format string, a ...any) *Failure {
@@ -141,6 +146,7 @@ func (c *checker) run() *Failure {
 	for _, check := range []func() *Failure{
 		c.checkEnvPlaintext,
 		c.checkTrustFiles,
+		c.checkOperatorSignatures,
 		c.checkLineEndings,
 		c.checkPairing,
 		c.checkReceipts,
@@ -439,7 +445,9 @@ func (c *checker) checkRecipients() *Failure {
 				}
 			}
 			out := fail(CheckRecipients, p, "is encrypted to different recipients from those .sops.yaml assigns to its path:\n%s", strings.Join(lines, "\n"))
-			out.Hint = c.previousRulesHint(p, got)
+			if out.Hint = c.baseRulesHint(p, got); out.Hint == "" {
+				out.Hint = c.previousRulesHint(p, got)
+			}
 			return out
 		}
 		if !c.allowClassic {

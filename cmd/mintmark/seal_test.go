@@ -28,7 +28,15 @@ func newSealRepo(t *testing.T) *sealRepo {
 	r.mintKey, r.mintPubK = testkit.NewSigningKey(t)
 	r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", r.mintPubK))
 	r.WriteOperatorSigners(strings.Replace(testkit.OperatorSigner(r.opKey.PublicKey), "operator ", "alice ", 1))
+	r.signTrust(t)
 	return r
+}
+
+// signTrust signs .sops.yaml and the policy with the operator key, as check 8 needs.
+func (r *sealRepo) signTrust(t *testing.T) {
+	t.Helper()
+	testkit.SignFile(t, r.Repo, ".sops.yaml", r.opKey.Signer(), testkit.NSSops)
+	testkit.SignFile(t, r.Repo, ".mintmark/policy.yaml", r.opKey.Signer(), testkit.NSPolicy)
 }
 
 // seal runs mintmark seal with the operator key and --yes.
@@ -177,6 +185,7 @@ func TestSeal_FR022_Refusals(t *testing.T) {
 		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{r.b, r.op}},
 		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
 	)
+	r.signTrust(t)
 	plain := sealHost + "plain.env.sops"
 	r.handDotenv(t, plain, "PLAIN_TOKEN")
 	r.WriteFile(plain, append(r.ReadFile(plain), []byte("EXTRA_TOKEN="+testkit.Canary("extra")+"\n")...))

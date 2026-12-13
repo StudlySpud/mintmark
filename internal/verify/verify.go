@@ -4,6 +4,7 @@
 package verify
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,17 +22,20 @@ const (
 	CheckUsage        = "usage" // could not run (exit 2)
 	CheckEnvPlaintext = "env-plaintext"
 	CheckTrustFiles   = "trust-files"
-	CheckLineEndings  = "line-endings"
-	CheckPairing      = "pairing"
-	CheckReceipt      = "receipt"
-	CheckSeal         = "seal"
-	CheckSignature    = "signature"
-	CheckParse        = "parse"
-	CheckContentHash  = "content-hash"
-	CheckRecipients   = "recipients"
-	CheckNames        = "names"
-	CheckDuplicates   = "duplicates"
-	CheckRotation     = "rotation"
+	// CheckOperatorSignatures is check 8: .sops.yaml and the policy are signed by an operator
+	// key in use, and the policy passes policy check (F14, F42, F43).
+	CheckOperatorSignatures = "operator-signatures"
+	CheckLineEndings        = "line-endings"
+	CheckPairing            = "pairing"
+	CheckReceipt            = "receipt"
+	CheckSeal               = "seal"
+	CheckSignature          = "signature"
+	CheckParse              = "parse"
+	CheckContentHash        = "content-hash"
+	CheckRecipients         = "recipients"
+	CheckNames              = "names"
+	CheckDuplicates         = "duplicates"
+	CheckRotation           = "rotation"
 )
 
 // Results.
@@ -63,6 +67,19 @@ type Options struct {
 	// without that file the operator check is skipped (FR-012, FR-013).
 	OperatorSigners string
 	AllowClassic    bool // --allow-classic-recipients (F66)
+	// Policy is --policy: the policy check 8 checks, with its signature at Policy+".sig". Empty
+	// means DefaultPolicy when present. MINTMARK_POLICY is never read here (FR-006).
+	Policy string
+}
+
+// DefaultPolicy is where the policy lives in an integrating repository (F38).
+const DefaultPolicy = ".mintmark/policy.yaml"
+
+// SignedBy names who signed .sops.yaml or the policy, for the output (F85).
+type SignedBy struct {
+	File        string `json:"file"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 // Failure is the first check that failed.
@@ -93,8 +110,10 @@ type Verdict struct {
 	RotationCheck string
 	OperatorCheck string // OperatorCheckDone, or OperatorCheckSkipped with no operator signers
 	Counts        Counts
-	Base          *Base    // nil without --base
-	Changes       []Change // nil without --base, or when a check before rotation failed
+	Base          *Base      // nil without --base
+	Changes       []Change   // nil without --base, or when a check before rotation failed
+	Signatures    []SignedBy // check 8's signers, in the order checked
+	Warnings      []string   // policy check warnings: printed, never failing (F68, F74)
 }
 
 // ExitCode is the process exit status for the verdict (FR-016).
@@ -153,11 +172,6 @@ func Run(opts Options) *Verdict {
 	if err != nil {
 		return usageError("%v", err)
 	}
-	rules, err := sopsrules.Load(sopsYAML)
-	if err != nil {
-		return usageError("%v", err)
-	}
-	defer rules.Close()
 
 	var signersData []byte
 	if opts.AllowedSigners == "" {
@@ -195,6 +209,31 @@ func Run(opts Options) *Verdict {
 		}
 	}
 
+	// A change to .sops.yaml signed by a base operator key is the operator's own: check 4 then
+	// uses it, and the base's is kept for F82's hint (FR-014).
+	var baseSops []byte
+	if baseTree != nil && opSigners != nil {
+		if now, ok := signedWorking(root, ".sops.yaml", NSSops, sopsrules.MaxSize, opSigners); ok && !bytes.Equal(now, sopsYAML) {
+			baseSops, sopsYAML = sopsYAML, now
+		}
+	}
+	rules, err := sopsrules.Load(sopsYAML)
+	if err != nil {
+		return usageError("%v", err)
+	}
+	defer rules.Close()
+	var baseRules *sopsrules.Rules
+	if baseSops != nil {
+		if baseRules, err = sopsrules.Load(baseSops); err == nil {
+			defer baseRules.Close()
+		}
+	}
+
+	pol, err := loadPolicy(root, opts.Policy)
+	if err != nil {
+		return usageError("%v", err)
+	}
+
 	var scope []string
 	for _, arg := range opts.Paths {
 		p, err := cleanPath(root, arg)
@@ -210,7 +249,8 @@ func Run(opts Options) *Verdict {
 	}
 
 	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, opSigners: opSigners, opCheck: opCheck,
-		allowClassic: opts.AllowClassic, base: baseTree, baseCommit: base, baseRef: opts.Base}
+		allowClassic: opts.AllowClassic, base: baseTree, baseCommit: base, baseRef: opts.Base,
+		policy: pol, baseRules: baseRules}
 	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped", OperatorCheck: opCheck}
 	if base != nil {
 		v.Base = &Base{Ref: base.Ref(), Commit: base.ID()}
@@ -223,6 +263,8 @@ func Run(opts Options) *Verdict {
 	}
 	v.Counts = c.counts
 	v.Changes = c.changes
+	v.Signatures = c.signedBy
+	v.Warnings = c.warnings
 	return v
 }
 

@@ -165,14 +165,14 @@ verdicts.
 
 ### Tests for User Story 3
 
-- [ ] T041 [P] [US3] Write `internal/verify/us3op_test.go`: scenario 1 (check 8 pass and each failure); scenario 2 (signed re-key passes, changed `.sops.yaml` used for check 4, files listed as re-keyed); scenario 3 (unsigned, or signed by a key the change adds); scenario 4 (signer files always fail); scenario 5 (re-signed only); scenario 6 (seal by a key the change adds); every failure names the file, the check and what to do (SC-007)
-- [ ] T042 [P] [US3] Write `internal/verify/us3policy_test.go`: scenario 5a: a signed policy change passes; unsigned, signed by an added key, or failing `policy check` fails naming the policy; the policy present but unchanged is still checked in check 8; `verify --policy` checks the named file and `MINTMARK_POLICY` is ignored by `verify` (FR-006); policy warnings are printed and do not fail; F82's hint after an exception compares against the base's `.sops.yaml`
+- [X] T041 [P] [US3] Write `internal/verify/us3op_test.go`: scenario 1 (check 8 pass and each failure); scenario 2 (signed re-key passes, changed `.sops.yaml` used for check 4, files listed as re-keyed); scenario 3 (unsigned, or signed by a key the change adds); scenario 4 (signer files always fail); scenario 5 (re-signed only); scenario 6 (seal by a key the change adds); every failure names the file, the check and what to do (SC-007)
+- [X] T042 [P] [US3] Write `internal/verify/us3policy_test.go`: scenario 5a: a signed policy change passes; unsigned, signed by an added key, or failing `policy check` fails naming the policy; the policy present but unchanged is still checked in check 8; `verify --policy` checks the named file and `MINTMARK_POLICY` is ignored by `verify` (FR-006); policy warnings are printed and do not fail; F82's hint after an exception compares against the base's `.sops.yaml`
 
 ### Implementation for User Story 3
 
-- [ ] T043 [US3] Implement check 8 in `internal/verify/checks.go`: `.sops.yaml.sig` and the policy's signature against the operator keys in use, at the current time (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`), the policy's checks through `internal/policy`, warnings printed and not failing, each signer's name and fingerprint printed (FR-018a); `--policy` handled, `MINTMARK_POLICY` never read (FR-006, FR-013)
-- [ ] T044 [US3] Extend `checkTrustFiles` in `internal/verify/compare.go`: the exception for `.sops.yaml`, `.mintmark/policy.yaml` and their `.sig` when signed by a base operator key; the changed `.sops.yaml` used for check 4; signer files always fail (FR-014)
-- [ ] T045 [US3] Update `internal/verify/output.go` and `json.go`: `operator_check` in text and JSON
+- [X] T043 [US3] Implement check 8 in `internal/verify/checks.go`: `.sops.yaml.sig` and the policy's signature against the operator keys in use, at the current time (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`), the policy's checks through `internal/policy`, warnings printed and not failing, each signer's name and fingerprint printed (FR-018a); `--policy` handled, `MINTMARK_POLICY` never read (FR-006, FR-013)
+- [X] T044 [US3] Extend `checkTrustFiles` in `internal/verify/compare.go`: the exception for `.sops.yaml`, `.mintmark/policy.yaml` and their `.sig` when signed by a base operator key; the changed `.sops.yaml` used for check 4; signer files always fail (FR-014)
+- [X] T045 [US3] Update `internal/verify/output.go` and `json.go`: `operator_check` in text and JSON
 
 **Checkpoint**: the documented re-key flow (section 8, item 11) passes CI.
 

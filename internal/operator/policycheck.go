@@ -10,12 +10,13 @@ import (
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"github.com/StudlySpud/mintmark/internal/verify"
 )
 
 // Namespaces of the policy's and .sops.yaml's signatures (F39, F42).
 const (
-	NSPolicy = "mintmark-policy/v1"
-	NSSops   = "mintmark-sops/v1"
+	NSPolicy = verify.NSPolicy
+	NSSops   = verify.NSSops
 )
 
 // OperatorSignersFile is the repository's operator signers (F70).
