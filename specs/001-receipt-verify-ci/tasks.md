@@ -196,7 +196,10 @@ section 5).
 
 - [X] T047 [P] [US5] Write `internal/archtest/workflows_test.go`: every `uses:` in `.github/workflows/*.yml` is pinned by a 40-character commit hash; every download in `scripts/install-tools.sh` has a pinned SHA-256 check; the workflow runs build, vet, test and `govulncheck` (FR-021, FR-022)
 - [X] T048 [P] [US5] Write `internal/archtest/renovate_test.go`: `renovate.json` parses, sets `automerge` false, and groups the SOPS module with the `sops` command line (FR-023)
-- [ ] T049 [US5] **Ask the operator first**: with their go-ahead, open a draft pull request against the branch with one deliberately failing test in `internal/archtest/ci_canary_test.go`, confirm CI marks it failed, then close it and delete its branch; record the run link in the milestone's pull request description (SC-006). Without the go-ahead, skip it and say so in that description
+- [X] T049 [US5] **Ask the operator first**: with their go-ahead, open a draft pull request against the branch with one deliberately failing test in `internal/archtest/ci_canary_test.go`, confirm CI marks it failed, then close it and delete its branch; record the run link in the milestone's pull request description (SC-006). Without the go-ahead, skip it and say so in that description
+  - Done 2026-12-13 with the operator's go-ahead: draft pull request #13 from `claude/ci-canary-1797127739`,
+    failed at the Test step as intended (https://github.com/StudlySpud/mintmark/actions/runs/49054821318),
+    then closed. Deleting its branch was refused from the agent session; the operator deletes it by hand.
 
 ---
 
