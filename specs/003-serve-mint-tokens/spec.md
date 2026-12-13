@@ -38,6 +38,11 @@ otherwise.
   it decrypts no secret and signs nothing verification trusts. It is built with configuration
   reload in milestone 5, so a renewed certificate needs no restart. Product spec N22, sections
   3.4, 6.3, 9 and 14, the constitution (3.0.0) and AGENTS.md changed first.
+- Q: How should the local test kit start the minter? → A: Both. The quickstart and the tests run
+  `mintmark serve` as a local process, so the kit needs no Docker; a compose file with a locally
+  built image shows the hardened container of N8 and section 7.4 (non-root, read-only root, no
+  capabilities, `no-new-privileges`, no shell), with `ssh-keygen` in the image for the signing
+  key. The published, signed image is still milestone 7's.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -255,8 +260,8 @@ quickstart, and walk both runbooks as written.
 1. **Given** the pinned tools, **When** the kit's script runs, **Then** besides milestone 3's
    output it gives the minter a data directory trusting the operator key, the kit's signing key
    supplied in its configuration, a `mintmark.yaml`, a token for a test requester, and a way to
-   start and stop the minter, [NEEDS CLARIFICATION: as a local `mintmark serve` process, as a
-   container from a compose file, or both?]; the script still makes no minted file itself
+   start and stop the minter both as a local `mintmark serve` process and as a container from
+   a compose file with a locally built image; the script still makes no minted file itself
    (section 14, "No shortcuts").
 2. **Given** the kit's minter running, **When** the quickstart's `curl` mints a secret and its
    files are written into the kit's repository and committed, **Then** `mintmark verify` passes.
@@ -366,9 +371,12 @@ quickstart, and walk both runbooks as written.
 
 - **FR-017**: At startup the minter MUST make itself non-dumpable and set its core-dump limit to
   zero, before any request is read (N8).
-- **FR-018**: The minter MUST run as a non-root user with a read-only root filesystem and no
-  capabilities in the kit's container setup, and MUST need nothing outside its configuration,
-  policy, `.sops.yaml` and data directory (N7, N8). The plan fixes the container's contents.
+- **FR-018**: The minter MUST run in the kit's compose setup as section 7.4's reference entry
+  does: non-root, read-only root filesystem, all capabilities dropped, `no-new-privileges`, core
+  limit 0, from a locally built minimal image with no shell that holds the binary and
+  `ssh-keygen` (for FR-005). It MUST need nothing outside its configuration, policy,
+  `.sops.yaml` and data directory (N7, N8). The same minter MUST also run as a plain local
+  process, which the quickstart and tests use.
 
 **Signed trust files are ordered (F86)**
 
@@ -460,8 +468,8 @@ quickstart, and walk both runbooks as written.
 - **Milestone 6 brings** `mintmark mint`, `render`, `trust add` and the secrets index. Until then
   a requester writes the response's files by hand (or with `curl` and `jq`), and the secrets
   index is not updated by minting.
-- **Milestone 7 brings** the published, signed image. This milestone's container setup, if any,
-  is for the local test kit.
+- **Milestone 7 brings** the published, signed image. This milestone's image is built locally,
+  for the kit's compose file only.
 - **The signing key is used through `ssh-keygen`**, which must therefore be present wherever the
   minter runs, the container image included (FR-005, invariant 2).
 - **Policy files made by milestone 3** carry no `serial` or `sops_config_sha256`. Since Mintmark is
