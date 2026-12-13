@@ -93,9 +93,9 @@ story uses. Seal and approval grammars are fixed here, before anything writes th
 
 ### Operator command scaffolding
 
-- [ ] T024 [P] Write tests in `internal/operator/common_test.go`: policy path resolution (`--policy`, `MINTMARK_POLICY`, default) and its printed line for the workstation commands; `--dry-run` changes nothing; no terminal and no `--yes` refuses before any change; declining exits 1; exit statuses as in research R16
-- [ ] T025 Implement `internal/operator/common.go` and `internal/operator/plan.go`: repository and policy resolution, the plan type and its printing (data-model.md Plan), confirmation (research R15), the closing `verify` run, exit statuses
-- [ ] T026 Extend `internal/testkit` with `receipt.go`-style helpers: `WritePolicy`, `SignFile` (policy/`.sops.yaml`), `Seal(file)`, `Approve(...)`, `WriteOperatorSigners`, all signing through `ssh-keygen` (or `skkey` for security-key cases)
+- [X] T024 [P] Write tests in `internal/operator/common_test.go`: policy path resolution (`--policy`, `MINTMARK_POLICY`, default) and its printed line for the workstation commands; `--dry-run` changes nothing; no terminal and no `--yes` refuses before any change; declining exits 1; exit statuses as in research R16
+- [X] T025 Implement `internal/operator/common.go` and `internal/operator/plan.go`: repository and policy resolution, the plan type and its printing (data-model.md Plan), confirmation (research R15), the closing `verify` run, exit statuses
+- [X] T026 Extend `internal/testkit` with `receipt.go`-style helpers: `WritePolicy`, `SignFile` (policy/`.sops.yaml`), `Seal(file)`, `Approve(...)`, `WriteOperatorSigners`, all signing through `ssh-keygen` (or `skkey` for security-key cases)
 
 **Checkpoint**: every new format parses and emits as its contract says; signing and `sops` runs
 work in tests; nothing in a story has started.
