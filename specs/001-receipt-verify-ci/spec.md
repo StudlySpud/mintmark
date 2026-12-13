@@ -271,7 +271,9 @@ passing change; check that the first is marked failed and the second passed.
 - **FR-011**: With `--base <ref>`, verify MUST read its trust files (`.sops.yaml` and everything
   under `.mintmark/`) from that ref, never from the change, and fail on any change to them,
   including a file added under `.mintmark/`, with "trust file changed: needs operator review",
-  naming the file (F59). In this milestone there is no exception: a
+  naming the file (F59). When the change also touches any other file, the failure lists those
+  files and says to change trust files in a change of their own (F59, "a trust file changes
+  alone"). In this milestone there is no exception: a
   `.sops.yaml` change made for a re-key fails too, until milestone 3 adds F59's signed-re-key
   exception.
 - **FR-012**: With `--base`, verify MUST apply rotation protection keyed by each receipt's

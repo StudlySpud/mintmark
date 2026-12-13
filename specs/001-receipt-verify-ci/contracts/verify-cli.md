@@ -35,7 +35,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 | Id | What | Product spec |
 |---|---|---|
 | `env-plaintext` | No file named `.env` that is not a SOPS file | section 8, item 4 |
-| `trust-files` | With `--base`: `.sops.yaml` and everything under `.mintmark/` unchanged from the base | F59 |
+| `trust-files` | With `--base`: `.sops.yaml` and everything under `.mintmark/` unchanged from the base. The failure lists every other file the change touches, if any (a trust file changes alone) | F59 |
 | `line-endings` | No CR in a secret file or receipt | F14 check 10, F60 |
 | `pairing` | Every SOPS file has exactly one `.mint`; every `.mint` has its file; no `.seal` or `.accept` (not accepted until milestone 3) | F14 check 1 |
 | `receipt` | Receipt parses strictly ([receipt-format.md](receipt-format.md)) | F11, F13, N3 |
@@ -92,6 +92,22 @@ FAILED rotation: hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
   new content. Changing it makes data encrypted with it unreadable. If this is deliberate, it
   needs the operator's signed approval (F83, not yet available).
 ```
+
+A trust-file change bundled with other files:
+
+```text
+FAILED trust-files: .mintmark/allowed_signers
+  trust file changed: needs operator review. .mintmark/allowed_signers is changed by this
+  change, compared with origin/main.
+  Trust files are read from the base, never from the change being checked, so a change to one
+  cannot pass verify. The operator reviews it and merges it deliberately (F59).
+  This change also touches 2 other files, which verify has not checked against the trust file
+  being changed. Change trust files in a change of their own, then the rest:
+    hosts/app-host-01/secrets/myapp/MYAPP_NEW.env.sops
+    hosts/app-host-01/secrets/myapp/MYAPP_NEW.env.sops.mint
+```
+
+At most 20 files are listed, then "and N more".
 
 The first line is always `FAILED <check id>: <path>`; the lines after it explain, and give a
 hint where one exists (CRLF, F82's previous `.sops.yaml`, shallow clone). The summary is printed

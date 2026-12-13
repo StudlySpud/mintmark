@@ -555,6 +555,15 @@ Git host's settings, so those are where the roots of trust sit.
   but a change to one passes only with a valid seal by an operator key from the base ref (check
   2), so a requester cannot change one either.
 
+  **A trust file changes alone.** A change to a trust file is merged only by the operator
+  overriding the failed check, and the verifier stops at that check, so nothing else in the same
+  change would be checked against the trust files being approved: a change could add a minter
+  key and receipts signed by it together. So when a trust-file failure comes with changes to any
+  other file, the failure lists those files and says to change trust files in a change of their
+  own. The legitimate flow is two changes: the trust file alone, merged deliberately; then the
+  files that rely on it, checked against it as the base. A re-key accepted under the exception
+  below is not a failure, so its `.sops.yaml` and the re-keyed files travel together.
+
   **One exception, for re-keying (F67):** with `--operator-signers`, a change to `.sops.yaml` is
   accepted when the new `.sops.yaml` carries a valid operator signature by a key in the
   operator signers file **read from the base ref**. The changed `.sops.yaml` is then used for
@@ -1829,7 +1838,8 @@ repository. The README must list these obligations, and v1 ships an example of e
    CI) and the operator signers file. A `CODEOWNERS` rule naming the operator for those files and
    for the CI workflow files, plus a branch rule requiring code-owner review, is strongly
    recommended. GitHub reads `CODEOWNERS` from the **base** branch, so a change cannot remove
-   itself from the rule. The operator signatures on the policy, `.sops.yaml` and seals are a
+   itself from the rule. Change a trust file in a change of its own, never bundled with other
+   files: `verify` stops at the trust file, so it does not check the rest (F59). The operator signatures on the policy, `.sops.yaml` and seals are a
    further line behind that review (section 4.8): a bad change that is merged anyway is refused
    by the minter or the host unless the operator signed it.
 6. **Compose files reference minted secrets the strict way:** `${MYAPP_JWT_SECRET:?minted}`, so a
@@ -2444,7 +2454,8 @@ own changes are in `CHANGELOG.md`.
   rendered `.env` are not checked; `.gitignore` excludes `.env` at any depth (F14, section 8).
   CI also runs weekly, for new vulnerabilities (section 14, milestone 2). Documentation is
   written milestone by milestone, and the reference (`docs/reference/`) is a named deliverable
-  (sections 13 and 14). Found while building milestone 2.
+  (sections 13 and 14). A trust file changes in a change of its own: a trust-file failure lists
+  any other files the change touches (F59, section 8). Found while building milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

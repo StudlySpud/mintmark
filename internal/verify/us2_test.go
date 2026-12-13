@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -199,6 +200,27 @@ func TestVerify_US2_4_F59_TrustFileChanged(t *testing.T) {
 			expectFail(t, res, CheckTrustFiles, path, "trust file changed: needs operator review")
 		})
 	}
+	t.Run("alone: no other files listed", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		f.commitBase()
+		f.withHost2()
+		res := f.verify("--base", "main")
+		expectFail(t, res, CheckTrustFiles, ".sops.yaml")
+		if strings.Contains(string(res.Stdout), "also touches") {
+			t.Errorf("a trust file changed alone lists other files:\n%s", res.Stdout)
+		}
+	})
+	t.Run("many other files are capped", func(t *testing.T) {
+		f := newFixture(t)
+		f.commitBase()
+		f.withHost2()
+		for i := range maxListed + 5 {
+			f.r.WriteFile(fmt.Sprintf("docs/note%02d.md", i), []byte("note\n"))
+		}
+		expectFail(t, f.verify("--base", "main"), CheckTrustFiles, ".sops.yaml",
+			fmt.Sprintf("touches %d other files", maxListed+5), "  docs/note19.md\n", "  and 5 more")
+	})
 	t.Run("unchanged trust files pass", func(t *testing.T) {
 		f := newFixture(t)
 		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
@@ -218,7 +240,9 @@ func TestVerify_US2_5_F59_ChangeCannotVouchForItself(t *testing.T) {
 	p := host1 + "MYAPP_EVIL.env.sops"
 	testkit.Encrypt(t, f.r, p, "MYAPP_EVIL", testkit.Canary("evil"))
 	testkit.Mint(t, f.r, p, key, testkit.Fields{})
-	expectFail(t, f.verify("--base", "main"), CheckTrustFiles, ".mintmark/allowed_signers")
+	// The failure lists the bundled files: the operator must not merge them with the key.
+	expectFail(t, f.verify("--base", "main"), CheckTrustFiles, ".mintmark/allowed_signers",
+		"This change also touches 2 other files", "  "+p+"\n", "  "+p+".mint\n", "a change of their own")
 	// Without --base the change's own file is all there is, which is why CI must use --base.
 	expectOK(t, f.verify(), 2)
 	// And the signer list really is the base's: with the trust file restored, the receipt fails.

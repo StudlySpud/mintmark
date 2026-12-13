@@ -67,11 +67,47 @@ func (c *checker) checkTrustFiles() *Failure {
 		default:
 			continue
 		}
-		return fail(CheckTrustFiles, p, "trust file changed: needs operator review. %s is %s, compared with %s.\n"+
+		f := fail(CheckTrustFiles, p, "trust file changed: needs operator review. %s is %s, compared with %s.\n"+
 			"Trust files are read from the base, never from the change being checked, so a change to one\n"+
 			"cannot pass verify. The operator reviews it and merges it deliberately (F59).", p, how, c.baseRef)
+		if others := c.otherChanges(); len(others) > 0 {
+			f.Message += fmt.Sprintf("\nThis change also touches %s, which verify has not checked against the trust file\n"+
+				"being changed. Change trust files in a change of their own, then the rest:", plural(len(others), "other file"))
+			for i, o := range others {
+				if i == maxListed {
+					f.Message += fmt.Sprintf("\n  and %d more", len(others)-maxListed)
+					break
+				}
+				f.Message += "\n  " + o
+			}
+		}
+		return f
 	}
 	return nil
+}
+
+// maxListed is how many other files a trust-file failure lists.
+const maxListed = 20
+
+// otherChanges lists the files, other than trust files, that differ between the base and the
+// change: added, deleted, or changed in content or kind (F59, a trust file changes alone).
+func (c *checker) otherChanges() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range []*tree{c.base, c.tree} {
+		for _, p := range t.paths {
+			if seen[p] || isTrustFile(p) {
+				continue
+			}
+			seen[p] = true
+			was, now := c.base.files[p], c.tree.files[p]
+			if was == nil || now == nil || was.symlink != now.symlink || !bytes.Equal(was.data, now.data) {
+				out = append(out, p)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // side is one minted secret on one side of the comparison.
