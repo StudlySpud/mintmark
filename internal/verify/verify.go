@@ -162,11 +162,13 @@ func Run(opts Options) *Verdict {
 		base: baseTree, baseCommit: base, baseRef: opts.Base}
 	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped"}
 	if base != nil {
-		v.RotationCheck = "done"
 		v.Base = &Base{Ref: base.Ref(), Commit: base.ID()}
 	}
 	if f := c.run(); f != nil {
 		v.Result, v.Failure = ResultFailed, f
+	}
+	if c.rotationRan {
+		v.RotationCheck = "done"
 	}
 	v.Counts = c.counts
 	v.Changes = c.changes

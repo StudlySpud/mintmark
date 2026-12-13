@@ -1,4 +1,4 @@
-# receipt format `mintmark/v1`
+# Receipt format `mintmark/v1`
 
 The exact grammar of a `.mint` receipt (F11, F12, F13, F45, F61, F84). Once a receipt in this
 format exists, this grammar never changes; a new format gets a new version line (F61). The minter
@@ -49,7 +49,7 @@ An SSH signature as `ssh-keygen -Y sign` writes it (OpenSSH `PROTOCOL.sshsig`):
   may be added later, never removed).
 
 The signature is over the manifest bytes. It is valid if it verifies with a key in the
-`allowed_signers` in use (see [verify-cli.md](verify.md)) such that, on that same entry:
+`allowed_signers` in use (see [verify.md](verify.md)) such that, on that same entry:
 
 - one of the principals is exactly `minted_by` (F84);
 - the options permit namespace `mintmark/v1`;

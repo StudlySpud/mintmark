@@ -57,19 +57,19 @@ func (c *checker) checkTrustFiles() *Failure {
 		var how string
 		switch {
 		case was == nil:
-			how = "added by this change"
+			how = "This change adds it; it is not"
 		case now == nil:
-			how = "deleted by this change"
+			how = "This change deletes it; it is"
 		case was.symlink != now.symlink || !bytes.Equal(was.data, now.data):
-			how = "changed by this change"
+			how = "This change modifies it; it differs from what is"
 		case len(now.data) > sopsfile.MaxFileSize:
-			how = "larger than 1 MiB, so it cannot be compared"
+			how = "This change makes it larger than 1 MiB, too large to compare with what is"
 		default:
 			continue
 		}
-		f := fail(CheckTrustFiles, p, "trust file changed: needs operator review. %s is %s, compared with %s.\n"+
+		f := fail(CheckTrustFiles, p, "trust file changed: needs operator review. %s\nat %s.\n"+
 			"Trust files are read from the base, never from the change being checked, so a change to one\n"+
-			"cannot pass verify. The operator reviews it and merges it deliberately (F59).", p, how, c.baseRef)
+			"cannot pass verify. The operator reviews it and merges it deliberately (F59).", how, c.baseRef)
 		if others := c.otherChanges(); len(others) > 0 {
 			f.Message += fmt.Sprintf("\nThis change also touches %s, which verify has not checked against the trust file\n"+
 				"being changed. Change trust files in a change of their own, then the rest:", plural(len(others), "other file"))
@@ -153,6 +153,7 @@ func (c *checker) checkRotation() *Failure {
 	if c.base == nil {
 		return nil
 	}
+	c.rotationRan = true
 	was, now := minted(c.base), minted(c.tree)
 
 	ids := make([][2]string, 0, len(now))

@@ -54,7 +54,7 @@ them is the quickest way to see them.
 | Add a classic key (`age-keygen -pq=false`) to `.sops.yaml` and re-key | exit 1, `FAILED recipients`; exit 0 with `--allow-classic-recipients` |
 | `sops updatekeys --input-type dotenv` after changing recipients | content hash unchanged; exit 0 |
 | `unix2dos` the receipt | exit 1, `FAILED line-endings` with the `.gitattributes` hint |
-| Commit; mint again with `rotation: forbidden` at the base; replace it in a branch; `mintmark verify --base main` | exit 1, `FAILED rotation`, with the summary above it |
+| Commit; mint again with `rotation: forbidden` at the base; replace it in a branch; `mintmark verify --base main` | exit 1, `FAILED rotation`, followed by the summary |
 | Same, but delete the file instead | exit 0, summary lists `DELETED (rotation: forbidden)` first |
 | `git mv` the file to another host's path and re-key for it | exit 0 with `--base`, "moved from … ; minted for app-host-01" |
 | Edit `.mintmark/allowed_signers` in the branch | exit 1, `FAILED trust-files` |

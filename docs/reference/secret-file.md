@@ -1,4 +1,4 @@
-# dotenv secret file, strict parsing and content hash
+# Dotenv secret file: strict parsing and content hash
 
 How `mintmark verify` reads a minted dotenv secret file, and what its content hash covers (F65).
 Fixed for good once receipts exist: changing it would break every receipt already issued.

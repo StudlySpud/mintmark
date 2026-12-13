@@ -103,8 +103,8 @@ A trust-file change bundled with other files:
 
 ```text
 FAILED trust-files: .mintmark/allowed_signers
-  trust file changed: needs operator review. .mintmark/allowed_signers is changed by this
-  change, compared with origin/main.
+  trust file changed: needs operator review. This change modifies it; it differs from what is
+  at origin/main.
   Trust files are read from the base, never from the change being checked, so a change to one
   cannot pass verify. The operator reviews it and merges it deliberately (F59).
   This change also touches 2 other files, which verify has not checked against the trust file
@@ -142,8 +142,9 @@ One JSON object on stdout, the same in all three outcomes:
 ```
 
 - `base` is `null` without `--base`; `changes` is then `null` and `rotation_check` is `skipped`.
-  With `--base`, `changes` is also `null` when a check before `rotation` failed, and `[]` when
-  there are no changes to secret files.
+  With `--base`, `changes` is also `null` and `rotation_check` `skipped` when a check before
+  `rotation` failed, since history was not compared; `changes` is `[]` when there are no changes
+  to secret files.
 - A `rotated` entry's `rotation` is `forbidden` when the base's receipt says so, whatever the new
   receipt says: the base's setting is the one that protects it.
 - `kind` is one of `added`, `rotated`, `rekeyed`, `moved`, `deleted`, ordered as in the text

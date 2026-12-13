@@ -212,7 +212,7 @@ section 5).
 - [X] T053 [P] Update `README.md`: how to run `mintmark verify` in an integrating repository's CI (`--base`, `fetch-depth: 0`); the hand check from [contracts/receipt-format.md](contracts/receipt-format.md) (FR-017, F16); `sops --input-type dotenv` for `.env.sops` files (research R2); retiring a minter key with `valid-before` versus removing a stolen one (research R5); the `allowed_signers` line with the minter's name as principal (F84)
 - [X] T054 [P] Update `CHANGELOG.md` under *Unreleased*, one line each: `mintmark verify`; the `mintmark/v1` receipt format
 - [X] T054a [P] Create `docs/reference/` from this milestone's contracts as built: `receipt-format.md`, `secret-file.md`, `allowed-signers.md` and `verify.md` (from [contracts/verify-cli.md](contracts/verify-cli.md)), with feature-spec references (FR-, R-) replaced by product spec requirement numbers or removed, and a `docs/reference/README.md` index (product spec sections 13 and 14)
-- [ ] T055 Run every step of [quickstart.md](quickstart.md) by hand against the built binary and fix any difference between it and the contracts
+- [X] T055 Run every step of [quickstart.md](quickstart.md) by hand against the built binary and fix any difference between it and the contracts
 - [ ] T056 Run `/speckit-converge` and `/code-review` and `/security-review` on the branch; resolve findings before opening the milestone's pull request
 
 ---

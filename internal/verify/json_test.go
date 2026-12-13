@@ -142,8 +142,9 @@ func TestVerify_US3_2_JSON_Failed(t *testing.T) {
 		js := f.verify("--json", "--base", "main")
 		sameVerdict(t, f.verify("--base", "main"), js)
 		obj := decodeOne(t, js.Stdout)
-		if string(obj["changes"]) != "null" || field[Failure](t, obj["failure"]).Check != CheckPairing {
-			t.Errorf("changes %s, failure %s", obj["changes"], obj["failure"])
+		if string(obj["changes"]) != "null" || string(obj["rotation_check"]) != `"skipped"` ||
+			field[Failure](t, obj["failure"]).Check != CheckPairing {
+			t.Errorf("changes %s, rotation_check %s, failure %s", obj["changes"], obj["rotation_check"], obj["failure"])
 		}
 	})
 }

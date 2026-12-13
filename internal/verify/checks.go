@@ -43,10 +43,11 @@ type checker struct {
 	baseCommit   *gitread.Commit // the base commit, with --base
 	baseRef      string          // --base as given
 
-	receipts map[string]*receipt.Receipt // by receipt path
-	files    map[string]*sopsfile.File   // dotenv secret files, by path
-	counts   Counts
-	changes  []Change // with --base, once rotation has compared
+	receipts    map[string]*receipt.Receipt // by receipt path
+	files       map[string]*sopsfile.File   // dotenv secret files, by path
+	counts      Counts
+	changes     []Change // with --base, once rotation has compared
+	rotationRan bool     // the rotation check ran: --base was given and every earlier check passed
 }
 
 func fail(check, p, format string, a ...any) *Failure {
