@@ -31,7 +31,7 @@ New and changed rows. The rest keep milestone 2's order.
 | Id | What | Product spec |
 |---|---|---|
 | `trust-files` | With `--base`: everything under `.mintmark/` and `.sops.yaml` unchanged from the base, **except** that `.sops.yaml` and the policy (with their `.sig`) may change when each changed file carries a valid signature by an operator key **from the base** (FR-014). Changes to `allowed_signers` or `operator_signers` always fail. | F59 |
-| `operator-signatures` | **New** (check 8): `.sops.yaml.sig` and, when the policy is present, `policy.yaml.sig` verify against the operator keys in use (the base's with `--base`), and the policy passes every check in [policy-format.md](policy-format.md) against the `.sops.yaml` in use. Skipped, and said so, when no operator signers file exists. | F14 check 8, F42, F43, F62 |
+| `operator-signatures` | **New** (check 8): `.sops.yaml.sig` and, when the policy is present, `policy.yaml.sig` verify against the operator keys in use (the base's with `--base`), and the policy passes every check in [policy-format.md](policy-format.md) against the `.sops.yaml` in use. Policy **warnings** (F68 `warn`, F74's shared recipient, an unused rule) are printed with the verdict and never fail it. Skipped, and said so, when no operator signers file exists. | F14 check 8, F42, F43, F62 |
 | `line-endings` | Also seals, approvals, `policy.yaml`, and `.sig` files | F14 check 10 |
 | `pairing` | Every SOPS file has exactly one of `.mint` or `.seal`; every `.mint`, `.seal` and `.accept` has its file | F14 check 1 |
 | `seal` | **New**: every seal parses strictly ([seal-format.md](seal-format.md)) | F72, N3 |

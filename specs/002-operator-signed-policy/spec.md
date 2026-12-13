@@ -48,6 +48,11 @@ otherwise.
   `.sops.yaml`, sealed hand-written files). The runbooks for moving a service and approving a
   forbidden change are written now, covered by automated tests with the Go test helpers, and
   walked by hand in milestone 4, when the kit gains the minter.
+- Q: Does `verify` read `MINTMARK_POLICY`? → A: No. `verify` reads `--policy` or the default
+  `.mintmark/policy.yaml` only, so its verdict never depends on a CI runner's or host's
+  environment; the workstation commands (`policy check`, `sign`, `rekey`, `move`) read it. The
+  README and runbooks explain both arrangements (policy in the repository, or kept elsewhere).
+  Product spec F38 changed first.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -448,12 +453,15 @@ follow each runbook that needs no minted file in order against what it produced.
   policy's `sops_config_file`, which names the path inside the minter's container. Warnings (F68
   `warn`, F74's shared recipient, a `.sops.yaml` rule no host uses) MUST be printed but not fail the
   check.
-- **FR-005**: Given operator keys (an operator signers file, or a data directory), `policy check`
+- **FR-005**: Given operator keys (`--operator-signers`, `--data-dir`, or the repository's
+  `.mintmark/operator_signers` when present), `policy check`
   MUST also check `policy.yaml.sig` and `.sops.yaml.sig` and fail as F41 and F42 describe;
   without them, it MUST say that the signatures were not checked.
 - **FR-006**: `policy check`, `sign`, `rekey`, `move` and `verify` MUST read the policy from
-  `.mintmark/policy.yaml` at the repository root by default, or from `--policy <file>` or
-  `MINTMARK_POLICY` when given, and MUST print the path they used (F38). `policy check` and
+  `.mintmark/policy.yaml` at the repository root by default, or from `--policy <file>` when
+  given, and MUST print the path they used (F38). The four workstation commands MUST also read
+  `MINTMARK_POLICY` when `--policy` is absent; `verify` MUST NOT read it, so its verdict depends
+  only on the repository and its command line. `policy check` and
   `sign` take `.sops.yaml` from the repository root likewise, overridable with `--sops-config`.
 
 **Operator keys and signatures**
@@ -508,8 +516,8 @@ follow each runbook that needs no minted file in order against what it produced.
   `content_sha256`, `names` (dotenv files only), `sealed_at`, then the signature block, parsed as
   strictly as milestone 2's receipts (F61, N3). The plan fixes the grammar.
 - **FR-017**: `verify` MUST accept a sealed secret file in place of a minted one, performing F14
-  checks 1 to 4, 6 (names) and 10 for every SOPS format the milestone 2 verifier recognises, and
-  checks 5 and 9 for dotenv ones; the content hash is F65's for dotenv and the whole file's
+  checks 1 to 4 and 10 for every SOPS format the milestone 2 verifier recognises, and checks 5,
+  6 (names) and 9 for dotenv ones; the content hash is F65's for dotenv and the whole file's
   SHA-256 otherwise (F72). Check 4 for a non-dotenv file reads its recipients from the format's
   SOPS metadata, as strictly as for dotenv.
 - **FR-018**: A seal's signature MUST be checked against operator keys only, at its signed
@@ -535,7 +543,7 @@ follow each runbook that needs no minted file in order against what it produced.
 **Seal and approval commands**
 
 - **FR-022**: `mintmark seal FILE` MUST refuse a file with a receipt, and a file that would fail
-  F14 checks 3 to 5 or 9, then write and sign its seal (F72). On an already-sealed file whose seal
+  F14 checks 4, 5 or 9, then write and sign its seal (F72). On an already-sealed file whose seal
   still matches, it MUST change nothing. It MUST NOT decrypt (F72).
 - **FR-023**: `mintmark seal --all` MUST seal exactly the SOPS files in the repository that have
   neither a receipt nor a seal, list them first and ask once for confirmation (or take `--yes`),
@@ -550,7 +558,7 @@ follow each runbook that needs no minted file in order against what it produced.
   order, and follow section 4.15's shared rules: recipients only from `.sops.yaml`; never run Git;
   finish with `verify` and report its result; `--dry-run` and `--yes`; safe to run again; never
   read, accept or handle a private key, decrypting and re-keying only by running `sops`, which
-  finds the operator's age key itself.
+  finds the operator's age key itself; and no plaintext outside `sops`, as FR-028 states.
 - **FR-026**: `rekey` and `move` MUST re-seal each sealed non-dotenv file they re-key, in the same
   run (F72, F78). `move` MUST move a file's receipt, seal or approval with it unchanged.
 - **FR-026a**: `rekey` MUST sign `.sops.yaml` and, when the policy's content no longer matches its
@@ -582,7 +590,10 @@ follow each runbook that needs no minted file in order against what it produced.
   repository, since nothing on the base branch can vouch for the first operator key: (1) the
   trust files alone (operator signers, the signed policy and `.sops.yaml`), merged deliberately
   by the operator; (2) the seals from `seal --all`, checked by CI against the keys now on the
-  base; (3) `verify --base` made a required check.
+  base; (3) `verify --base` made a required check. The runbooks, and the README, MUST make
+  clear the two ways to keep the policy: in the repository at `.mintmark/policy.yaml` (no
+  setting needed), or elsewhere, with `MINTMARK_POLICY` on the workstation and `--policy` for
+  `verify` in CI.
 
 **Tests (N12, the parts that concern this milestone)**
 

@@ -59,25 +59,25 @@ story uses. Seal and approval grammars are fixed here, before anything writes th
 ### `internal/sshsig` (contract: [operator-signers.md](contracts/operator-signers.md))
 
 - [ ] T007 [P] Write tests in `internal/sshsig/sk_test.go`: signatures by the three operator key types verify and agree with `ssh-keygen -Y verify`; a security-key signature without user presence is refused on both sides; a receipt-format check still accepts `ssh-ed25519` only; fingerprints equal `ssh-keygen -l` output for each type (data-model.md `Operator key.KeyType`, `Operator key.Fingerprint`)
-- [ ] T008 Extend `internal/sshsig/sshsig.go` and `allowedsigners.go`: per-format accepted key types (receipts `ssh-ed25519`; operator formats the three F39 types), user presence enforced (research R2), `Fingerprint(ssh.PublicKey) string`; `allowed_signers` entries of the security-key types parse
+- [ ] T008 Extend `internal/sshsig/sshsig.go` and `allowedsigners.go`: per-format accepted key types (receipts `ssh-ed25519`; operator formats the three F39 types; data-model.md `Operator key.KeyType`), user presence enforced (research R2), `Fingerprint(ssh.PublicKey) string` (data-model.md `Operator key.Fingerprint`); `allowed_signers` entries of the security-key types parse, keeping `valid-after`/`valid-before` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`) and the comment as written (data-model.md `Operator key.Comment`)
 
 ### `internal/manifest`, `internal/seal`, `internal/approval` (contracts: [seal-format.md](contracts/seal-format.md), [approval-format.md](contracts/approval-format.md))
 
 - [ ] T009 Create `internal/manifest/manifest.go` with the receipt's layout (manifest, empty line, armored signature, nothing after, LF only, size bound) moved out of `internal/receipt/receipt.go`, which now uses it; every existing receipt test passes unchanged (research R6)
 - [ ] T010 [P] Write tests in `internal/seal/seal_test.go`: the contract's example parses; every rule of the field table fails its counterexamples (order, repeats, unknown keys, `names` present for non-dotenv and absent for dotenv, unsorted or duplicate names, the name pattern, time format, size bound); emit then parse round-trips; plus `FuzzParse` (data-model.md `Seal.ContentSHA256`, `Seal.Names`, `Seal.SealedAt`)
-- [ ] T011 Implement `internal/seal/seal.go`: `Parse`, `Emit(fields) []byte` (manifest only, for signing), `WithSignature` (replace only the signature, for re-signing, FR-010)
+- [ ] T011 Implement `internal/seal/seal.go`: `Parse`, `Emit(fields) []byte` (manifest only, for signing), `WithSignature` (replace only the signature, for re-signing, FR-010), with the field rules of data-model.md `Seal.ContentSHA256`, `Seal.Names`, `Seal.SealedAt`
 - [ ] T012 [P] Write tests in `internal/approval/approval_test.go`: both identity forms parse; mixing them, any order or repeat error, `from_sha256 == to_sha256`, the `path` rule and the `reason` rule fail; round-trip; `FuzzParse` (data-model.md `Approval.MintedFor`, `Approval.Name`, `Approval.Path`, `Approval.FromSHA256`, `Approval.ToSHA256`, `Approval.Reason`, `Approval.AcceptedAt`)
-- [ ] T013 Implement `internal/approval/approval.go`: `Parse`, `Emit`
+- [ ] T013 Implement `internal/approval/approval.go`: `Parse`, `Emit`, with the field rules of data-model.md `Approval.MintedFor`, `Approval.Name`, `Approval.Path`, `Approval.FromSHA256`, `Approval.ToSHA256`, `Approval.Reason`, `Approval.AcceptedAt`
 
 ### `internal/signers` (contract: [operator-signers.md](contracts/operator-signers.md))
 
 - [ ] T014 [P] Write tests in `internal/signers/signers_test.go`: add appends the contract's entry form and keeps every other line byte for byte; adding a present key changes nothing; remove by fingerprint; unknown fingerprint fails; a file the parser rejects is never rewritten; private-key input, two keys, options, an unknown type are refused and the input never appears in the error; writes are atomic and keep an existing file's mode (data-model.md `Operator key.Principal`, `Operator key.Namespaces`, `Operator key.KeyType`)
-- [ ] T015 Implement `internal/signers/signers.go`: `Load(path)`, `Add(path, keyLine, principal)`, `Remove(path, fingerprint)`, `Overlap(minter, operator []sshsig.Signer) []string` (fingerprints in both, invariant 7), atomic write (research R3)
+- [ ] T015 Implement `internal/signers/signers.go`: `Load(path)`, `Add(path, keyLine, principal)`, `Remove(path, fingerprint)`, `Overlap(minter, operator []sshsig.Signer) []string` (fingerprints in both, invariant 7), atomic write (research R3); entries as data-model.md `Operator key.Principal`, `Operator key.Namespaces`, `Operator key.KeyType`, `Operator key.Comment`
 
 ### `internal/policy` grammar (contract: [policy-format.md](contracts/policy-format.md))
 
 - [ ] T016 [P] Write tests in `internal/policy/parse_test.go`: section 6.2's example parses with its defaults; anchors, aliases, merge keys, explicit tags, duplicate keys, a second document, CR, unknown keys at every level, wrong types, the `path_template` rules, host-name pattern, list bounds and duplicate recipients each fail naming the line; a 1,960-character recipient is accepted; `FuzzParse` (data-model.md `Policy.PathTemplate`, `Policy.UnencryptedSuffixes`, `Policy.RequireServicePrefix`, `Policy.SopsConfigFile`, `Policy.AllowClassic`, `Policy.OperatorRecipients`, `Policy.OperatorRecipientCheck`, `Policy.Hosts`)
-- [ ] T017 Implement `internal/policy/parse.go`: `Parse([]byte) (*Policy, error)` by walking the `yaml.Node` tree (research R4); `SamplePath(host)` (research R5)
+- [ ] T017 Implement `internal/policy/parse.go`: `Parse([]byte) (*Policy, error)` by walking the `yaml.Node` tree (research R4), with the rules and defaults of data-model.md `Policy.PathTemplate`, `Policy.UnencryptedSuffixes`, `Policy.RequireServicePrefix`, `Policy.SopsConfigFile`, `Policy.AllowClassic`, `Policy.OperatorRecipients`, `Policy.OperatorRecipientCheck`, `Policy.Hosts`; `SamplePath(host)` (research R5)
 
 ### `internal/sopsfile` (research R7, R8)
 
@@ -93,7 +93,7 @@ story uses. Seal and approval grammars are fixed here, before anything writes th
 
 ### Operator command scaffolding
 
-- [ ] T024 [P] Write tests in `internal/operator/common_test.go`: policy path resolution (`--policy`, `MINTMARK_POLICY`, default) and its printed line; `--dry-run` changes nothing; no terminal and no `--yes` refuses before any change; declining exits 1; exit statuses as in research R16
+- [ ] T024 [P] Write tests in `internal/operator/common_test.go`: policy path resolution (`--policy`, `MINTMARK_POLICY`, default) and its printed line for the workstation commands; `--dry-run` changes nothing; no terminal and no `--yes` refuses before any change; declining exits 1; exit statuses as in research R16
 - [ ] T025 Implement `internal/operator/common.go` and `internal/operator/plan.go`: repository and policy resolution, the plan type and its printing (data-model.md Plan), confirmation (research R15), the closing `verify` run, exit statuses
 - [ ] T026 Extend `internal/testkit` with `receipt.go`-style helpers: `WritePolicy`, `SignFile` (policy/`.sops.yaml`), `Seal(file)`, `Approve(...)`, `WriteOperatorSigners`, all signing through `ssh-keygen` (or `skkey` for security-key cases)
 
@@ -111,7 +111,7 @@ acceptance scenarios; signatures made by `mintmark sign` verify with `ssh-keygen
 
 ### Tests for User Story 1
 
-- [ ] T027 [P] [US1] Write `internal/policy/check_test.go`: each of checks 1 to 8 in the contract, error or warning as listed, naming hosts and recipients; every problem in a policy reported in one run; F66, F68 (`error` and `warn`), F74 (identical refused, shared warned), F28 inline mismatch and no-rule (US1 scenarios 3 to 6)
+- [ ] T027 [P] [US1] Write `internal/policy/check_test.go`: each of checks 1 to 8 in the contract, error or warning as listed, naming hosts and recipients; every problem in a policy reported in one run, each with what to do (SC-007); F66, F68 (`error` and `warn`), F74 (identical refused, shared warned), F28 inline mismatch and no-rule (US1 scenarios 3 to 6)
 - [ ] T028 [P] [US1] Write `cmd/mintmark/policy_test.go`: `mintmark policy check` with no arguments uses `.mintmark/policy.yaml` and prints its path; `--policy` and `MINTMARK_POLICY` (scenario 1a); with operator keys from `--data-dir`, valid, edited-after-signing, untrusted and wrong-namespace signatures (scenario 9); three key types including both security-key types (scenario 10); exit statuses
 - [ ] T029 [P] [US1] Write `cmd/mintmark/sign_test.go`: `sign .mintmark/policy.yaml .sops.yaml` writes both `.sig` files under the right namespaces only (scenario 7); a failing policy signs nothing and leaves old signatures (scenario 8); an unrecognised file is refused
 - [ ] T030 [P] [US1] Write `cmd/mintmark/operatorkey_test.go`: add, list, remove on a data directory; private key, malformed and unsupported-type input refused without echo; removing the last key warns (scenario 11, spec edge case)
@@ -137,14 +137,14 @@ each tampering in US2's scenarios fails with its own message.
 
 ### Tests for User Story 2
 
-- [ ] T035 [P] [US2] Write `internal/verify/us2seal_test.go`: scenarios 1 to 6: a sealed dotenv file passes; re-keyed dotenv still passes; re-keyed YAML fails until resealed; no receipt or seal fails whatever the format; changed value or names fail; seals by the minter's key, an unknown key or the wrong namespace fail; encrypted comments accepted
+- [ ] T035 [P] [US2] Write `internal/verify/us2seal_test.go`: scenarios 1 to 6: a sealed dotenv file passes; re-keyed dotenv still passes; re-keyed YAML fails until resealed; no receipt or seal fails whatever the format; changed value or names fail; seals by the minter's key, an unknown key or the wrong namespace fail; encrypted comments accepted; every failure names the file, the check and what to do (SC-007)
 - [ ] T036 [P] [US2] Write `internal/verify/operatorsigners_test.go`: default `.mintmark/operator_signers`, `--operator-signers`, from the base with `--base`; absent default reports check 8 skipped and fails every seal and approval; a missing file named by the flag is exit 2; a key in both signer files is exit 2 naming it (FR-012, FR-013, FR-015)
-- [ ] T037 [P] [US2] Write `cmd/mintmark/seal_test.go`: scenarios 7 to 10: `seal --all` seals exactly the unsealed, unminted SOPS files; a minted file is refused; wrong recipients, a plaintext value or a name shared on the host are refused; an already-matching seal is left alone; no value in any output
+- [ ] T037 [P] [US2] Write `cmd/mintmark/seal_test.go`: scenarios 7 to 10: `seal --all` seals exactly the unsealed, unminted SOPS files; a minted file is refused; wrong recipients, a plaintext value or a name shared on the host are refused; an already-matching seal is left alone; no value in any output; every seal written verifies by hand with `ssh-keygen -Y verify` and, for dotenv, the F16 hash command (SC-002)
 
 ### Implementation for User Story 2
 
 - [ ] T038 [US2] Extend `internal/verify/verify.go` and `tree.go`: load operator signers (default, flag, base), the skipped state, the invariant-7 overlap error (data-model.md `Verdict.OperatorCheck`, `Verdict.Counts`)
-- [ ] T039 [US2] Extend `internal/verify/checks.go`: pairing with `.seal` and `.accept`; seal parsing; seal signatures against operator keys at `sealed_at`; content hash, recipients, names and duplicates for sealed files of every format (FR-016 to FR-018)
+- [ ] T039 [US2] Extend `internal/verify/checks.go`: pairing with `.seal` and `.accept`; seal parsing; seal signatures against operator keys at `sealed_at` (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`, `Seal.SealedAt`); content hash, recipients, names and duplicates for sealed files of every format (FR-016 to FR-018)
 - [ ] T040 [US2] Implement `internal/operator/seal.go` and `cmd/mintmark/seal.go`: the FR-022 checks, seal emit and sign, `--all` with one confirmation (FR-023)
 
 **Checkpoint**: a real repository with hand-written files can adopt `verify`.
@@ -160,12 +160,12 @@ verdicts.
 
 ### Tests for User Story 3
 
-- [ ] T041 [P] [US3] Write `internal/verify/us3op_test.go`: scenario 1 (check 8 pass and each failure); scenario 2 (signed re-key passes, changed `.sops.yaml` used for check 4, files listed as re-keyed); scenario 3 (unsigned, or signed by a key the change adds); scenario 4 (signer files always fail); scenario 5 (re-signed only); scenario 6 (seal by a key the change adds)
-- [ ] T042 [P] [US3] Write `internal/verify/us3policy_test.go`: scenario 5a: a signed policy change passes; unsigned, signed by an added key, or failing `policy check` fails naming the policy; the policy present but unchanged is still checked in check 8; F82's hint after an exception compares against the base's `.sops.yaml`
+- [ ] T041 [P] [US3] Write `internal/verify/us3op_test.go`: scenario 1 (check 8 pass and each failure); scenario 2 (signed re-key passes, changed `.sops.yaml` used for check 4, files listed as re-keyed); scenario 3 (unsigned, or signed by a key the change adds); scenario 4 (signer files always fail); scenario 5 (re-signed only); scenario 6 (seal by a key the change adds); every failure names the file, the check and what to do (SC-007)
+- [ ] T042 [P] [US3] Write `internal/verify/us3policy_test.go`: scenario 5a: a signed policy change passes; unsigned, signed by an added key, or failing `policy check` fails naming the policy; the policy present but unchanged is still checked in check 8; `verify --policy` checks the named file and `MINTMARK_POLICY` is ignored by `verify` (FR-006); policy warnings are printed and do not fail; F82's hint after an exception compares against the base's `.sops.yaml`
 
 ### Implementation for User Story 3
 
-- [ ] T043 [US3] Implement check 8 in `internal/verify/checks.go`: `.sops.yaml.sig` and the policy's signature against the operator keys in use, the policy's checks through `internal/policy` (FR-013)
+- [ ] T043 [US3] Implement check 8 in `internal/verify/checks.go`: `.sops.yaml.sig` and the policy's signature against the operator keys in use, at the current time (data-model.md `Operator key.ValidAfter`, `Operator key.ValidBefore`), the policy's checks through `internal/policy`, warnings printed and not failing; `--policy` handled, `MINTMARK_POLICY` never read (FR-006, FR-013)
 - [ ] T044 [US3] Extend `checkTrustFiles` in `internal/verify/compare.go`: the exception for `.sops.yaml`, `.mintmark/policy.yaml` and their `.sig` when signed by a base operator key; the changed `.sops.yaml` used for check 4; signer files always fail (FR-014)
 - [ ] T045 [US3] Update `internal/verify/output.go` and `json.go`: `operator_check` in text and JSON
 
@@ -182,13 +182,13 @@ approval in US4's scenarios.
 
 ### Tests for User Story 4
 
-- [ ] T046 [P] [US4] Write `internal/verify/us4approval_test.go`: scenarios 2 to 5 and 7: a matching approval passes and is listed first with its reason; missing, or each mismatched field, fails naming it; untrusted or change-added key fails; a stale approval lets nothing through; a sealed-file approval parses and is inert; JSON fields (data-model.md `Change.Approval`, `Change.Sealed`, `Change.Kind`)
+- [ ] T046 [P] [US4] Write `internal/verify/us4approval_test.go`: scenarios 2 to 5 and 7: a matching approval passes and is listed first with its reason; missing, or each mismatched field, fails naming it; untrusted or change-added key fails; a stale approval lets nothing through; a sealed-file approval parses and is inert; every failure names the file, the check and what to do (SC-007); JSON fields (data-model.md `Change.Approval`, `Change.Sealed`, `Change.Kind`)
 - [ ] T047 [P] [US4] Write `cmd/mintmark/accept_test.go`: scenario 1 and 6: the shown identity, hashes and times; reason prompt and `--reason`; refusal when no approval is needed; rollback approval with `from` current and `to` older; the written approval verifies with `ssh-keygen -Y verify`
 
 ### Implementation for User Story 4
 
-- [ ] T048 [US4] Extend `internal/verify/checks.go`: approval parsing and signatures at `accepted_at`, pairing (FR-019, FR-021)
-- [ ] T049 [US4] Extend `checkRotation` in `internal/verify/compare.go`: a forbidden change passes with a matching approval (research R12); sealed-file changes in the summary by path with kind `changed`; ordering (data-model.md Change)
+- [ ] T048 [US4] Extend `internal/verify/checks.go`: approval parsing and signatures at `accepted_at` (data-model.md `Approval.AcceptedAt`, `Operator key.ValidAfter`, `Operator key.ValidBefore`), pairing (FR-019, FR-021)
+- [ ] T049 [US4] Extend `checkRotation` in `internal/verify/compare.go`: a forbidden change passes with a matching approval (research R12); sealed-file changes in the summary by path with kind `changed`; ordering (data-model.md `Change.Kind`, `Change.Sealed`, `Change.Approval`)
 - [ ] T050 [US4] Update `internal/verify/output.go` and `json.go` for approvals and sealed-file changes (contract verify-cli.md, Summary and JSON)
 - [ ] T051 [US4] Implement `internal/operator/accept.go` and `cmd/mintmark/accept.go` (FR-024)
 
@@ -212,7 +212,7 @@ with and without `--base`; each interrupted after its first file and run again.
 
 ### Implementation for User Story 5
 
-- [ ] T056 [US5] Implement `internal/operator/pending.go`: pending copies and the "same except recipients" comparison through SOPS's stores (research R10; data-model.md Pending re-key copy)
+- [ ] T056 [US5] Implement `internal/operator/pending.go`: pending copies and the "same except recipients" comparison through SOPS's stores (research R10), placed, filled and removed as data-model.md `Pending re-key copy.Location`, `Pending re-key copy.Content`, `Pending re-key copy.Lifetime`
 - [ ] T057 [US5] Implement `internal/operator/edit.go` and `cmd/mintmark/edit.go` (F77, FR-025, FR-028)
 - [ ] T058 [US5] Implement `internal/operator/rekey.go` and `cmd/mintmark/rekey.go` (F78, FR-025 to FR-027, FR-026a)
 - [ ] T059 [US5] Implement `internal/operator/move.go` and `cmd/mintmark/move.go` (F79, FR-025, FR-026; research R10's copy, re-key, re-seal, remove order)
@@ -253,8 +253,8 @@ of US6's scenarios.
 `policy check`; each runbook that needs no minted file followed against it.
 
 - [ ] T067 [US7] Write `examples/local/setup.sh` per [contracts/test-kit.md](contracts/test-kit.md): tool checks, marker file, `--fresh`, keys, signer files, `.sops.yaml` and policy signed with `mintmark sign`, one hand-written file per host encrypted with `sops` and sealed with `mintmark seal`, one commit; nothing written outside `<dir>`
-- [ ] T068 [P] [US7] Write `examples/local/setup_test.go` (or `internal/testkit/kit_test.go`): runs the script in a temporary directory with the built binary; `verify` and `policy check --data-dir` pass; a second run refuses; `--fresh` restarts; nothing outside the directory changed (scenarios 1 and 2)
-- [ ] T069 [US7] Write `docs/operator-guide.md` with a runbook per FR-031, each in F80's structure (when, needs, commands, what each step does and changes, what to commit, how CI and hosts react, how to tell it worked, what to do if it fails halfway), including the first-setup bootstrap order; move and forbidden-rotation runbooks marked as walked in milestone 4 (issue #19)
+- [ ] T068 [P] [US7] Write `internal/testkit/kit_test.go`: runs the script in a temporary directory with the built binary; `verify` and `policy check --data-dir` pass; a second run refuses; `--fresh` restarts; nothing outside the directory changed (scenarios 1 and 2)
+- [ ] T069 [US7] Write `docs/operator-guide.md` with a runbook per FR-031, each in F80's structure (when, needs, commands, what each step does and changes, what to commit, how CI and hosts react, how to tell it worked, what to do if it fails halfway), including the first-setup bootstrap order and both ways to keep the policy (in the repository, or elsewhere with `MINTMARK_POLICY` on the workstation and `--policy` for `verify` in CI); move and forbidden-rotation runbooks marked as walked in milestone 4 (issue #19)
 - [ ] T070 [US7] Add a runbook line to each new command's `--help` in `cmd/mintmark/` and a test in `cmd/mintmark/help_test.go` that each names an existing heading in `docs/operator-guide.md` (scenario 4, F80)
 - [ ] T071 [US7] Follow each runbook that needs no minted file against the kit by hand and fix the guide where it is wrong (scenario 3)
 
@@ -270,7 +270,7 @@ of US6's scenarios.
 - [ ] T075 [P] Extend `internal/verify/scale_test.go`: 1,000 files, half sealed, with `--base`, under 10 s; and `internal/policy/scale_test.go`: 50 hosts under 2 s (SC-006); both skipped under `-short`
 - [ ] T076 [P] Extend `internal/verify/offline_test.go` to the seal, approval and check-8 scenarios (F15)
 - [ ] T077 [P] Copy the contracts into `docs/reference/` as built: `policy-format.md`, `seal-format.md`, `approval-format.md`, `operator-signers.md`, `operator-commands.md`, `test-kit.md`; update `verify.md` and the index; feature-spec references (FR-, R-) replaced by product spec numbers or removed
-- [ ] T078 [P] Update `README.md`: operator keys and signing, seals and the adoption step, the hand checks for seals, approvals and policy signatures (F16), the local test kit, a link to the operator guide; update `AGENTS.md`'s Building and testing for `age-keygen`, `ssh-agent` and `script`
+- [ ] T078 [P] Update `README.md`: operator keys and signing, seals and the adoption step, the hand checks for seals, approvals and policy signatures (F16), the local test kit, the two ways to keep the policy (FR-031), a link to the operator guide; update `AGENTS.md`'s Building and testing for `age-keygen`, `ssh-agent` and `script`
 - [ ] T079 [P] Update `CHANGELOG.md` under *Unreleased*, one line each: the policy format and `policy check`; `sign`; `operator-key`; `trust add-operator`; seals and `seal`; approvals and `accept`; `edit`, `rekey`, `move`; `verify`'s seals, approvals, check 8, signed-file exception and `--signed-by`; the local test kit
 - [ ] T080 Prove the new tests bite (AGENTS.md step 3): for each guard (user presence, operator-key-only seals, the F59 exception's base-key requirement, approval matching, the resume rule, the no-private-key watch), break the code, see the test fail, restore it; record each in the pull request; with the operator's go-ahead only, show CI failing once on a deliberately failing draft pull request, then close it and delete its branch
 - [ ] T081 Finish (AGENTS.md step 4): run `/speckit-converge` and implement any tasks it appends; run `/code-review` and `/security-review` on the branch and fix every confirmed finding with a regression test shown to fail without its fix; walk through [quickstart.md](quickstart.md) by hand against the built binary; complete the as-built documentation (T077 to T079) and open GitHub issues for follow-ups that belong to later milestones

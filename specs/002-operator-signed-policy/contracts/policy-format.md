@@ -8,7 +8,8 @@ the checks every reader applies (F62). `mintmark policy check`, `mintmark sign`,
 ## Where it lives
 
 `.mintmark/policy.yaml` at the repository root, with `.mintmark/policy.yaml.sig` beside it (F38).
-Commands read it there unless given `--policy <file>` or `MINTMARK_POLICY`; the signature is
+Commands read it there unless given `--policy <file>`; the workstation commands (`policy check`,
+`sign`, `rekey`, `move`) also read `MINTMARK_POLICY`, and `verify` never does. The signature is
 always `<policy file>.sig`. Every command prints the policy path it used.
 
 ## File

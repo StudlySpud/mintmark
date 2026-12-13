@@ -14,7 +14,8 @@ F83). Each is a subcommand of the one binary (N23).
   directory), which must be the top of a Git checkout, as for `verify`. They never run a Git
   command that writes, and never commit (section 4.15).
 - **Policy**: `--policy <file>`, else `MINTMARK_POLICY`, else `.mintmark/policy.yaml`. The path
-  used is printed first (F38).
+  used is printed first (F38). `verify` is the exception: it never reads `MINTMARK_POLICY`
+  ([verify-cli.md](verify-cli.md)).
 - **Signing key**: `--key <file>`, else `MINTMARK_OPERATOR_KEY`; passed to `ssh-keygen -f` and
   never opened (research R1). It may name a private key file or, with the key in `ssh-agent` or
   on a security key, its `.pub`. Commands that sign fail with exit 2 when neither is set.
@@ -84,7 +85,7 @@ the repository's `.mintmark/operator_signers`.
 mintmark seal [--repo <dir>] [--key <file>] [--yes | --dry-run] (--all | <file> ...)
 ```
 
-For each file: refuses one with a `.mint` receipt, and one that would fail F14 checks 3 to 5 or 9
+For each file: refuses one with a `.mint` receipt, and one that would fail F14 checks 4, 5 or 9
 (FR-022); leaves a file whose seal already matches unchanged; otherwise writes and signs
 `<file>.seal` ([seal-format.md](seal-format.md)). `--all` lists every SOPS file in the repository
 with neither a receipt nor a seal and seals them after one confirmation (F76). Decrypts nothing.

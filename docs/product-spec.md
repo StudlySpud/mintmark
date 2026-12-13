@@ -787,9 +787,13 @@ or a recipient unless the operator signed it.
   which it names, so it is reviewed, versioned and checked in CI with it (F14 check 8, F59),
   and a minter deployed from the repository mounts it from there (section 7.4). Every command
   that needs the policy (`policy check`, `sign`, `rekey`, `move`, `verify`) reads it there by
-  default; `--policy <file>` or `MINTMARK_POLICY` names another, for a minter whose
-  configuration is kept outside the repository. Each prints the policy path it used, so a stale
-  copy is never used unnoticed.
+  default, and `--policy <file>` names another, for a minter whose configuration is kept outside
+  the repository. The operator's workstation commands (`policy check`, `sign`, `rekey`, `move`)
+  also read `MINTMARK_POLICY`, so an operator who keeps the policy elsewhere sets it once;
+  `verify` does not, so its verdict depends only on the repository and its own command line,
+  never on the environment of a CI runner or a host. Each prints the policy path it used, so a
+  stale copy is never used unnoticed. The README and the operator guide describe both
+  arrangements: the policy in the repository, and the policy kept elsewhere.
 - **F39 (must).** The policy's signature is an SSH signature in a sidecar `policy.yaml.sig`,
   namespace `mintmark-policy/v1`, made with the **operator's own key** on their workstation. It is
   a different key from Mintmark's signing key, which never leaves the minter:
@@ -2475,7 +2479,8 @@ own changes are in `CHANGELOG.md`.
   (sections 13 and 14). A trust file changes in a change of its own: a trust-file failure lists
   any other files the change touches (F59, section 8). Found while building milestone 2.
   The policy lives in the integrating repository at `.mintmark/policy.yaml` by default
-  (`--policy` or `MINTMARK_POLICY` for one kept elsewhere), so the operator commands find it and
+  (`--policy`, or `MINTMARK_POLICY` for the workstation commands but never `verify`, for one kept
+  elsewhere), so the operator commands find it and
   CI checks it: check 8 covers its signature and F62's checks, and F59's re-key exception now
   accepts any change to `.sops.yaml` or the policy that an operator key from the base signed
   (F38, F14, F59, section 8). `mintmark rekey` signs the policy as well when it changed (F78).
