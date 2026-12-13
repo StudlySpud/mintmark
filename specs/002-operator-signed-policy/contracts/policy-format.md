@@ -1,0 +1,100 @@
+# Policy format (`policy.yaml`, `policy.yaml.sig`)
+
+The exact grammar of the operator-signed policy (F38, F39, F64, F66, F68, F74, section 6.2), and
+the checks every reader applies (F62). `mintmark policy check`, `mintmark sign`, `rekey`, `move`,
+`verify` (check 8) and, from milestone 4, the minter all parse it with the same code
+(`internal/policy`) and apply the same checks.
+
+## Where it lives
+
+`.mintmark/policy.yaml` at the repository root, with `.mintmark/policy.yaml.sig` beside it (F38).
+Commands read it there unless given `--policy <file>` or `MINTMARK_POLICY`; the signature is
+always `<policy file>.sig`. Every command prints the policy path it used.
+
+## File
+
+- UTF-8, LF line endings (a CR anywhere fails), at most 1 MiB, one YAML document.
+- **Refused** wherever they appear, with the line named: anchors (`&`), aliases (`*`), merge keys
+  (`<<`), explicit tags (`!!str`, `!custom`), flow or block scalars where a mapping or sequence is
+  expected and the reverse, a second document, and duplicate keys.
+- Comments (`#`) and blank lines are allowed: the file is written by a person.
+- Booleans are exactly `true` or `false`. Strings may be plain, single- or double-quoted.
+
+## Top-level keys
+
+Exactly these keys, in any order. Any other key fails, naming it.
+
+| Key | Required | Type | Default | Rule |
+|---|---|---|---|---|
+| `output` | yes | mapping | | see below |
+| `require_service_prefix` | no | bool | `true` | F64 |
+| `sops_config_file` | if any host uses `sops_config` | string | | absolute path, at most 4096 bytes, no NUL; the path **inside the minter's container**; only the minter reads it |
+| `allow_classic_recipients` | no | bool | `false` | F66 |
+| `operator_recipients` | no | sequence of strings | `[]` | 0 to 16 age recipients, no duplicates (F68) |
+| `operator_recipient_check` | no | string | `error` | `error` or `warn` (F68) |
+| `hosts` | yes | mapping | | 1 to 256 hosts |
+
+### `output`
+
+| Key | Required | Type | Default | Rule |
+|---|---|---|---|---|
+| `path_template` | yes | string | | see below |
+| `unencrypted_suffixes` | no | sequence of strings | `["_unencrypted"]` | 0 to 8 entries, each `^[A-Za-z0-9_]{1,64}$`, no duplicates |
+
+**`path_template`**: a relative path, at most 512 bytes, of segments separated by `/`. It
+contains `{host}`, `{service}` and `{name}` exactly once each, ends with `{name}.env.sops`, and is
+otherwise made of `[a-z0-9._-]` and `/`. No empty segment, no `.` or `..` segment, no leading or
+trailing `/`. `{host}` and `{service}` each fill a whole segment.
+
+### `hosts`
+
+Each key is a host name, `^[a-z0-9][a-z0-9.-]{0,62}$` (section 5.2). Each value is a mapping with
+exactly one key, `recipients`, whose value is either:
+
+- the string `sops_config`: recipients come from `.sops.yaml` (F28); or
+- a sequence of 1 to 64 age recipients, no duplicates (inline, F28).
+
+### Age recipients
+
+A recipient is a string, at most 4 KiB (a post-quantum one is about 1,960 characters, F29),
+parsed with SOPS's age package and classified as in milestone 2 (R7 there): `age1pq1…`
+post-quantum, `age1…` classic, anything else refused.
+
+## Checks (F62)
+
+Applied after the grammar, in this order, against the repository's `.sops.yaml` (or
+`--sops-config`), never against `sops_config_file`. Errors fail the policy; warnings are printed
+and do not.
+
+| # | Check | Outcome | Product spec |
+|---|---|---|---|
+| 1 | Every recipient, inline or in a matched `.sops.yaml` rule, is a native age recipient | error, naming host and recipient | F29 |
+| 2 | Each host's recipients: inline, or the rule `.sops.yaml` gives the host's **sample path** (the template with `{host}`, `{service}` = `sample`, `{name}` = `SAMPLE_NAME`); a `sops_config` host whose sample path matches no rule fails | error, naming the host and the sample path | F28 |
+| 3 | An inline host's list equals what `.sops.yaml` gives its sample path | error, naming the host and the differing recipients | F28 |
+| 4 | With `allow_classic_recipients: false`, no host has a classic recipient, including in a mix | error, naming host and recipient | F66 |
+| 5 | Each host has at least one of `operator_recipients` | `error` under `operator_recipient_check: error`, a warning under `warn`, naming the host | F68 |
+| 6 | No two hosts have identical recipient sets | error, naming both hosts | F74 |
+| 7 | No recipient outside `operator_recipients` belongs to two hosts | warning, naming the hosts and the recipient | F74 |
+| 8 | Every `.sops.yaml` rule matches at least one host's sample path | warning, naming the rule's `path_regex` | spec edge case |
+
+`policy check` reports **every** error and warning it finds, not only the first, so an operator
+fixes a policy in one pass.
+
+## Signature
+
+`policy.yaml.sig` is the armored SSH signature (as `ssh-keygen -Y sign` writes it, milestone 2's
+layout) over the **whole** `policy.yaml` file, namespace **`mintmark-policy/v1`**, by an operator
+key ([operator-signers.md](operator-signers.md)). The policy carries no signed time, so key
+validity (`valid-after`, `valid-before`) is checked at the current time. `.sops.yaml.sig` is the
+same over `.sops.yaml`, namespace **`mintmark-sops/v1`** (F42).
+
+Checked by hand:
+
+```bash
+ssh-keygen -Y verify -f .mintmark/operator_signers -I operator \
+  -n mintmark-policy/v1 -s .mintmark/policy.yaml.sig < .mintmark/policy.yaml
+```
+
+## Example
+
+As in product spec section 6.2.

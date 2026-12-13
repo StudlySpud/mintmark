@@ -1,0 +1,64 @@
+# Operator signers: files, data directory and key types
+
+Where operator **public** keys are trusted (F40, F43, F58, F70) and how each place is read and
+written. No private key is ever stored, read or accepted in any of them.
+
+## The three places, one format
+
+| Place | Path | Written by | Read by |
+|---|---|---|---|
+| Minter's data directory | `<data-dir>/operator_signers` (`--data-dir`, default `/data`) | `mintmark operator-key add/remove` | the minter (milestone 4); `policy check --data-dir`; `operator-key list` |
+| Deploy host | `/etc/mintmark/operator_signers` | `mintmark trust add-operator --out …`, by the operator on the host | `verify --operator-signers` on the host; `render` (milestone 6) |
+| Repository (CI) | `.mintmark/operator_signers` | the operator, by hand or with `trust add-operator --out` | `verify` (default; from the base with `--base`) |
+
+All three are the `allowed_signers` subset of milestone 2
+([docs/reference/allowed-signers.md](../../../docs/reference/allowed-signers.md)), parsed by the
+same code. Each file is a **trust file**: in the repository it changes only in a change of its
+own, merged by the operator (F59); a change to it is never covered by the signed-file exception.
+
+## Entries Mintmark writes
+
+```text
+operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1" <key type> <base64> [<comment>]
+```
+
+- Principal: `operator` unless `--name <name>` (`^[a-z0-9][a-z0-9.-]{0,62}$`).
+- The `namespaces` option lists the four operator namespaces, so the entry can never vouch for a
+  receipt (`mintmark/v1`), in Mintmark or in a hand check.
+- `valid-after` / `valid-before` are added by hand by the operator, for retiring a key (F70).
+  Seals and approvals are judged at their signed time; the policy and `.sops.yaml` at the current
+  time.
+
+## Key types
+
+Exactly three, wherever an operator key is added or a signature by one is checked (F39):
+
+| Type | Made with |
+|---|---|
+| `sk-ssh-ed25519@openssh.com` | `ssh-keygen -t ed25519-sk` (recommended) |
+| `sk-ecdsa-sha2-nistp256@openssh.com` | `ssh-keygen -t ecdsa-sk`, where the device lacks Ed25519 |
+| `ssh-ed25519` | `ssh-keygen -t ed25519` |
+
+Any other type is refused. A security-key signature without the user-presence flag is refused.
+
+## Fingerprints
+
+`SHA256:` followed by the unpadded base64 SHA-256 of the key's wire form, as `ssh-keygen -l`
+prints. Used by `operator-key list/remove`, `trust add-operator`'s confirmation and
+`verify --signed-by`.
+
+## One key, one kind (invariant 7)
+
+`verify` stops with exit 2 when a key appears both in the minter signers and in the operator
+signers it is using, naming the fingerprint. `operator-key add` and `trust add-operator` cannot
+see the other file, so this check sits in `verify`; the runbooks say to keep the kinds apart.
+
+## Writing rules
+
+- Atomic: written to a temporary file in the same directory, synced, renamed over the old one.
+  Mode `0644` for a new file; an existing file keeps its mode.
+- Every existing line is kept byte for byte; an entry is appended or removed whole.
+- A file the parser rejects is never rewritten: the command fails naming the line (N3).
+- Adding a key already present (same key, whatever the comment) changes nothing and says so.
+- Input refused without echoing it: anything containing `PRIVATE KEY` or starting `-----BEGIN`,
+  more than one line, more than one key, an options field, or an unknown type.

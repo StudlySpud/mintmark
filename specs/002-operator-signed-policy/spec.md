@@ -365,7 +365,8 @@ follow each runbook that needs no minted file in order against what it produced.
 
 1. **Given** the pinned tools installed, **When** the test kit script runs, **Then** it creates in
    one directory, outside any existing repository: age keys for `app-host-01`, `app-host-02`,
-   `lab-host`, the operator and an offline master key; an operator SSH key; a signed
+   `lab-host`, the operator and an offline master key; an operator SSH key; the minter's signing key
+   (for milestone 4; it signs nothing yet); a signed
    `.mintmark/policy.yaml` and `.sops.yaml`; a data directory trusting the operator key; and a Git
    repository with a sealed hand-written file per host, its `.mintmark/` trust files, and `verify`
    passing.
