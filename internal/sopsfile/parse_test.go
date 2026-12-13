@@ -95,6 +95,7 @@ func TestParse_FR004_FR007_Rejects(t *testing.T) {
 	rcpt0 := value(data, "sops_age__list_0__map_recipient")
 	enc0 := value(data, "sops_age__list_0__map_enc")
 	b64iv := "iv:" + strings.Repeat("A", 43) + "="
+	_, sshPub := testkit.NewSigningKey(t)
 
 	cases := []struct {
 		name  string
@@ -153,7 +154,7 @@ func TestParse_FR004_FR007_Rejects(t *testing.T) {
 		{"huge index", appendLines(data, "sops_age__list_99999999999999999999__map_recipient="+rcpt0), CheckParse, "more than 64"},
 		{"duplicate recipient", setValue(two, "sops_age__list_1__map_recipient", value(two, "sops_age__list_0__map_recipient")), CheckParse, "recipient 1 repeats recipient 0"},
 		{"malformed recipient", setValue(data, "sops_age__list_0__map_recipient", rcpt0[:len(rcpt0)-2]), CheckParse, "recipient 0"},
-		{"ssh recipient", setValue(data, "sops_age__list_0__map_recipient", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM1WpnEswJLPzvXJDiswowy48U+G+G1kmgwUE2eaRHZG"), CheckParse, "recipient 0"},
+		{"ssh recipient", setValue(data, "sops_age__list_0__map_recipient", sshPub), CheckParse, "recipient 0"},
 		{"malformed enc", setValue(data, "sops_age__list_0__map_enc", "not armor"), CheckParse, "not an armored age file"},
 		{"enc with real newline escape missing", setValue(data, "sops_age__list_0__map_enc", strings.ReplaceAll(enc0, `\n`, " ")), CheckParse, "not an armored age file"},
 	}

@@ -2198,6 +2198,9 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
 - **The operator guide** (`docs/operator-guide.md`): the runbooks of F80, one per operator
   task, each written and checked against the local test kit in the milestone that builds its
   commands, and collected for the release.
+- **The reference** (`docs/reference/`): every file format, command and API exactly as built,
+  from each milestone's contracts (section 14). With the README and the operator guide it
+  replaces this spec as the description of Mintmark at v1.
 - **The skill** (F56) and **integration examples**: a CI step, a deploy-time verify and decrypt
   script, and a `.gitattributes` and `CODEOWNERS` to copy.
 - **The local test kit** (`examples/local/`, section 14): runs the whole system on one computer
@@ -2214,6 +2217,14 @@ throwaway keys and the example hosts (`app-host-01`, `app-host-02`, `lab-host`),
 infrastructure. A **local test kit** (a script and a compose file under `examples/local/`)
 generates throwaway age keys, an operator SSH key and a signing key, signs an example policy,
 and starts the minter. It arrives with milestone 3 and grows with each milestone after.
+
+**Documentation is written as the product is built.** When a milestone merges, its feature
+spec's contracts (formats, commands, APIs) move into the reference (`docs/reference/`), and the
+README and operator guide gain the sections for what it shipped. The as-built documents grow
+with the code, so the release edits and assembles them rather than reconstructing six
+milestones from notes. Decisions that change what users see are made in this spec first, as
+always; follow-ups found along the way are tracked as issues naming the milestone that owns
+them.
 
 **No shortcuts for development.** There is never an unsigned-policy mode, an unauthenticated
 mode, or any other switch that weakens a check "for testing". The local test kit makes the real
@@ -2260,9 +2271,11 @@ with minting rather than after it.
    ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
    4.14). With this milestone the local test kit runs the
    whole loop: mint, verify, render, compose up.
-7. **Release:** binaries, signed image, SBOM, skill, README, integration examples and the SOPS
-   upgrade runbook (N10, N11, section 13). Ready to share. Mostly release engineering and
-   writing; its feature spec may be little more than a checklist.
+7. **Release:** binaries, signed image, SBOM, skill, integration examples and the SOPS upgrade
+   runbook (N10, N11, section 13), and a final pass over the README, operator guide and
+   reference built up since milestone 2, checked against the released binary. Ready to share.
+   Mostly release engineering and editing; its feature spec may be little more than a
+   checklist.
 
 ## 15. Done when (v1)
 
@@ -2429,8 +2442,9 @@ own changes are in `CHANGELOG.md`.
   invalidating committed files (F61). Decided while planning milestone 2. `verify` reads the
   files Git would commit, not every file in the directory, so ignored files such as a host's
   rendered `.env` are not checked; `.gitignore` excludes `.env` at any depth (F14, section 8).
-  CI also runs weekly, for new vulnerabilities (section 14, milestone 2). Found while building
-  milestone 2.
+  CI also runs weekly, for new vulnerabilities (section 14, milestone 2). Documentation is
+  written milestone by milestone, and the reference (`docs/reference/`) is a named deliverable
+  (sections 13 and 14). Found while building milestone 2.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

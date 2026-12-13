@@ -15,7 +15,7 @@ mintmark verify [--base <ref>] [--allowed-signers <file>] [--allow-classic-recip
 |---|---|
 | `--repo <dir>` | Repository root. Default: the current directory, which must hold `.sops.yaml`. |
 | `<path> ...` | Files or directories to check, relative to the root. Default: the whole repository, meaning the files Git would commit: tracked, and untracked but not ignored (F14). Narrows checks 1 to 6 and 10 only (research R9). |
-| `--allowed-signers <file>` | The minter's public keys. Default: `.mintmark/allowed_signers` in the repository, read from the base ref with `--base`. On a deploy host: the pinned `/etc/mintmark/allowed_signers`. |
+| `--allowed-signers <file>` | The minter's public keys ([allowed-signers.md](allowed-signers.md)). Default: `.mintmark/allowed_signers` in the repository, read from the base ref with `--base`. On a deploy host: the pinned `/etc/mintmark/allowed_signers`. |
 | `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). |
 | `--allow-classic-recipients` | Accept classic X25519 recipients (F66). |
 | `--json` | Machine-readable output on stdout instead of text. |
@@ -49,6 +49,14 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 
 The first failure ends the run. A non-dotenv SOPS file, or any SOPS file without a receipt,
 fails `pairing`; there is no way to skip it.
+
+## Output streams
+
+The verdict, success or `FAILED`, goes to **stdout**, text or JSON. When verify could not run
+(exit 2), text mode writes `mintmark verify: <reason>` to **stderr** and nothing to stdout;
+JSON mode writes the `result: error` object to stdout. A flag the command line cannot parse is
+reported on stderr in both modes, with the usage line. So a CI step can keep stdout as the
+report and treat exit 2 as a broken setup rather than a failed check.
 
 ## Text output
 

@@ -72,6 +72,10 @@ Milestone 2 starts the real code. Planned:
   `myapp`, `mint.example.com`).
 - **Minted-file fixtures keep LF line endings.** `.gitattributes` protects them; do not change it.
 - **Dependencies are pinned** and kept to what the product spec needs.
+- **Document as you build.** A milestone is not done until its as-built documentation is: its
+  contracts copied into `docs/reference/`, and the README and operator guide updated for what
+  it shipped (product spec section 14). Follow-ups that belong to a later milestone go in a
+  GitHub issue naming that milestone, not only in a conversation.
 - Update [CHANGELOG.md](CHANGELOG.md) under *Unreleased* for changes to the software: its
   behaviour, commands, API or file formats. One short line each. Spec and process edits do not
   go there; changes to the product spec go in its revision history (section 17).
