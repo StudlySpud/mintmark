@@ -15,7 +15,7 @@ func init() {
 	subcommands["verify"] = runVerify
 }
 
-const verifyUsage = `usage: mintmark verify [--allowed-signers <file>] [--allow-classic-recipients]
+const verifyUsage = `usage: mintmark verify [--base <ref>] [--allowed-signers <file>] [--allow-classic-recipients]
                        [--json] [--repo <dir>] [--] [<path> ...]`
 
 // onceString is a string flag that may be given at most once.
@@ -56,9 +56,10 @@ func (b *onceBool) Set(v string) error {
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var repo, allowedSigners onceString
+	var repo, base, allowedSigners onceString
 	var allowClassic, jsonOut onceBool
 	fs.Var(&repo, "repo", "repository root")
+	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it (F59)")
 	fs.Var(&allowedSigners, "allowed-signers", "the minter's public keys")
 	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients (F66)")
 	fs.Var(&jsonOut, "json", "machine-readable output")
@@ -84,8 +85,13 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if base.set && base.value == "" {
+		return usageErr("--base needs a ref, such as origin/main")
+	}
+
 	v := verify.Run(verify.Options{
 		Repo:           repo.value,
+		Base:           base.value,
 		Paths:          paths,
 		AllowedSigners: allowedSigners.value,
 		AllowClassic:   allowClassic.value,

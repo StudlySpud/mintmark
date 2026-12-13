@@ -13,6 +13,9 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 	switch v.Result {
 	case ResultError:
 		fmt.Fprintf(stderr, "mintmark verify: %s\n", v.Failure.Message)
+		if v.Failure.Hint != "" {
+			fmt.Fprintf(stderr, "  hint: %s\n", v.Failure.Hint)
+		}
 	case ResultFailed:
 		f := v.Failure
 		fmt.Fprintf(stdout, "FAILED %s: %s\n", f.Check, f.Path)
@@ -63,6 +66,6 @@ func (v *Verdict) WriteJSON(stdout io.Writer) error {
 	enc.SetIndent("", "  ")
 	return enc.Encode(jsonVerdict{
 		Format: JSONFormat, Result: v.Result, RotationCheck: v.RotationCheck,
-		Counts: v.Counts, Failure: v.Failure,
+		Counts: v.Counts, Failure: v.Failure, Base: v.Base,
 	})
 }

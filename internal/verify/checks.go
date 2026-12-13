@@ -38,10 +38,13 @@ type checker struct {
 	rules        *sopsrules.Rules
 	signers      []sshsig.Signer
 	allowClassic bool
+	base         *tree  // the base commit's files, with --base; nil otherwise
+	baseRef      string // --base as given
 
 	receipts map[string]*receipt.Receipt // by receipt path
 	files    map[string]*sopsfile.File   // dotenv secret files, by path
 	counts   Counts
+	changes  []Change // with --base, once rotation has compared
 }
 
 func fail(check, p, format string, a ...any) *Failure {
@@ -91,6 +94,7 @@ func (c *checker) run() *Failure {
 	}
 	for _, check := range []func() *Failure{
 		c.checkEnvPlaintext,
+		c.checkTrustFiles,
 		c.checkLineEndings,
 		c.checkPairing,
 		c.checkReceipts,
@@ -100,6 +104,7 @@ func (c *checker) run() *Failure {
 		c.checkRecipients,
 		c.checkNames,
 		c.checkDuplicates,
+		c.checkRotation,
 	} {
 		if f := check(); f != nil {
 			return f

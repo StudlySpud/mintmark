@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 )
 
@@ -93,6 +94,33 @@ func loadWorkingTree(root string) (*tree, error) {
 			t.add(&entry{path: rel, data: data})
 		}
 		// Anything else (a submodule's directory) is not a file of this repository.
+	}
+	t.sort()
+	return t, nil
+}
+
+// loadCommitTree reads every file of a commit, the base of a CI-mode run, with the same bound as
+// the working tree (research R8).
+func loadCommitTree(c *gitread.Commit) (*tree, error) {
+	files, err := c.Files()
+	if err != nil {
+		return nil, err
+	}
+	t := newTree()
+	var regular []gitread.File
+	for _, f := range files {
+		if f.Mode == gitread.Symlink {
+			t.add(&entry{path: f.Path, symlink: true})
+			continue
+		}
+		regular = append(regular, f)
+	}
+	err = c.ReadAll(regular, sopsfile.MaxFileSize, func(f gitread.File, data []byte) error {
+		t.add(&entry{path: f.Path, data: data})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	t.sort()
 	return t, nil
