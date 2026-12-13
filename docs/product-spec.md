@@ -270,11 +270,13 @@ it, and why it exists. The requirements in section 4 define each in detail.
 | `.env` | `render` | The decrypted secrets for Docker Compose, mode 0600, never committed (F71, section 8) |
 
 **The private keys, and who uses them.** No Mintmark code reads any of them: decryption goes
-through `sops` and signing through `ssh-keygen` (section 4.15).
+through `sops` and signing through `ssh-keygen` (section 4.15). The one exception is the
+minter's TLS key, which only protects the connection (N22).
 
 | Key | Where it lives | Used for | Used by |
 |---|---|---|---|
-| Minter signing key (SSH) | the minter's `/data` | Signing receipts | the minter only |
+| Minter signing key (SSH) | the minter's `/data` | Signing receipts | `ssh-keygen`, run by the minter |
+| Minter TLS key, with native TLS only | the minter's `/config` | Serving HTTPS | Go's standard TLS library, in the minter: the one named exception (N22) |
 | Operator key (SSH, ideally a security key) | the operator's workstation or security key | Signing the policy, `.sops.yaml`, seals and approvals | `ssh-keygen`, run by `mintmark sign`, `seal`, `edit`, `rekey`, `accept` |
 | Operator age key, and an offline master key | the operator's workstation; the master key offline | Opening any secret file to re-key, move or edit it | `sops`, run by `mintmark edit`, `rekey`, `move` |
 | Host age key | each deploy host | Decrypting that host's secret files | `sops`, run by `mintmark render` |
@@ -1638,7 +1640,7 @@ log:
 Two kinds of problem, handled differently:
 
 - **Fatal: the process exits.** The operational configuration does not parse, has unknown
-  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84); a supplied signing key file is readable by group or others; the data directory is
+  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84); a supplied signing key file or the TLS key file is readable by group or others; the data directory is
   not writable; or `/etc/sops/audit.yaml` exists (SOPS's own audit feature, out of scope,
   section 10). Nothing can be fixed from inside the container, so exiting is the honest signal.
 - **Not ready: the process stays up but mints nothing.** No operator key is trusted yet; the
@@ -1810,8 +1812,18 @@ Two kinds of problem, handled differently:
   names an exact version and an update is a deliberate change.
 - **N22 (must).** Designed to sit behind a reverse proxy: plain HTTP by default, correct
   handling of `X-Forwarded-For` and `X-Forwarded-Proto` from trusted proxies only, and an optional
-  path prefix. Optional native TLS for use without a proxy. How the operator exposes it, and what
-  protection sits in front, is outside the minter's design.
+  path prefix. **Native TLS is supported too**, for use without a proxy (`tls:` in
+  `mintmark.yaml`, section 6.2), and reloads a renewed certificate and key without a restart
+  (F30). The two are equal choices for whoever deploys it, and the README documents both. How
+  the operator exposes it, and what protection sits in front, is outside the minter's design.
+
+  One named exception (section 3.4, constitution principle I): the minter's own **TLS
+  private key**, when the operator chooses native TLS, is loaded by Go's standard TLS library in
+  one package and nowhere else, never logged, and refused at startup when readable by group or
+  others (section 6.3). It protects the connection only: it decrypts no secret and signs nothing
+  that verification trusts. A stolen one exposes tokens, which mint only files the thief cannot
+  decrypt (section 4.4), and cannot forge a response that passes, because receipts are checked
+  against the pinned signing key (F58), not the TLS identity.
 - **N23 (must).** One static binary for every role: the service (`mintmark serve`), the client
   (`mintmark mint`), the verifier (`mintmark verify`), the deploy step (`mintmark render`), the
   operator's commands (`sign`, `seal`, `edit`, `rekey`, `move`, `policy check`, `trust`) and the
@@ -2096,6 +2108,7 @@ flowchart LR
 | Malformed input exploiting the parser | Strict schema, size and time limits, fuzzing (N3, N6, N12) |
 | Server-side request forgery | The minter makes no outbound requests (N7) |
 | **Compromise of the minter's host** | **Accepted risk.** An attacker controlling it sees values minted from then on and can sign arbitrary receipts. Not mitigated in v1. Previously minted secrets are not exposed, because the minter keeps no values and holds no decryption key. Run it on a host already trusted with comparable secrets |
+| Theft of the minter's TLS key, with native TLS (N22) | An attacker who can also intercept traffic sees tokens and ciphertext, never a value; a token mints only files the thief cannot decrypt; a forged response fails receipt verification against the pinned signing key (F58). Replace the certificate and key, and revoke tokens if interception is suspected (F24) |
 | Compromise of the signing key alone | Rotate it (F34): remove the old key from every host's pinned file and from `allowed_signers`, or give it a `valid-before` date |
 | A future quantum computer opens files copied from the repository today, by working out a private key from a public key in `.sops.yaml` | Post-quantum recipients by default; a classic recipient is refused unless the operator signs a policy allowing it, because SOPS lets the weakest recipient open the file (F66) |
 | A re-key used to slip in a changed value, or a recipient the operator did not choose | The receipt still binds every line but the recipients, so any value or setting change fails (F65); the new recipients must match an operator-signed `.sops.yaml` (F59, F67); the minter never re-keys and holds no key that could (N1) |
@@ -2368,7 +2381,8 @@ with minting rather than after it.
    quickstart (issue #19). The
    largest milestone; if its task list runs long, tokens can become their own feature spec, as
    long as they still land before minting is usable.
-5. **Hardening and operations.** Rate limits, timeouts and concurrency caps (N5, N6), response
+5. **Hardening and operations.** Native TLS with certificate reload (N22, F30), rate limits,
+   timeouts and concurrency caps (N5, N6), response
    headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
    (F30), API discovery (4.7), and reporting the loaded trust files (F82).
 6. **`mintmark mint`, the client, and `mintmark render`, the deploy step,** with the host
@@ -2569,8 +2583,10 @@ own changes are in `CHANGELOG.md`.
   carries a signed `serial` and the hash of its `.sops.yaml`, so neither can be restored from
   history, in CI or at the minter (F86, F59, F75, F78, N24, issue #20). `.sops.yaml` rules stay
   matched with SOPS's own `config` package (section 12, issue #10). Milestone 4 walks the
-  runbooks that need a minted secret (sections 13 and 14, issue #19). Decided while starting
-  milestone 4.
+  runbooks that need a minted secret (sections 13 and 14, issue #19). Native TLS stays, as an
+  equal choice to a reverse proxy, and the minter's TLS key is the one named exception to "no
+  Mintmark code handles a private key"; it arrives with reload in milestone 5 (N22, sections
+  3.4, 6.3, 9 and 14; constitution 3.0.0). Decided while starting milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

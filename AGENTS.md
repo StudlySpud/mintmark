@@ -49,7 +49,8 @@ Each milestone follows the same sequence. The operator reviews at every **stop**
 2. **No Mintmark code handles a private key.** Where a role needs to decrypt or re-key (`render`,
    the operator commands), it runs `sops`, which finds the key itself; where it needs to sign, it
    runs `ssh-keygen`. Mintmark never opens a key file or reads a key from its environment (F71,
-   section 4.15).
+   section 4.15). The one named exception is the minter's own TLS key for native TLS, loaded
+   only by Go's standard TLS library in one package, never logged (N22).
 3. **No secret value is ever recorded.** Not in logs at any level, errors, receipts, seals,
    approvals, responses, metrics, test output or crash output (N2, F8). `render` holds plaintext
    only in memory and in the `.env` it writes, mode 0600.

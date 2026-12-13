@@ -27,6 +27,18 @@ applies unchanged and is not repeated here. The feature specs of milestones 2 an
 commands this milestone builds on; what they fix stays fixed unless a requirement below says
 otherwise.
 
+## Clarifications
+
+### Session 2026-12-13
+
+- Q: How should the minter offer native TLS without handling a private key, as invariant 2
+  requires? → A: Native TLS stays, as an equal choice to a reverse proxy, and the minter's own TLS
+  key is the one named exception to invariant 2: loaded only by Go's standard TLS library in one
+  package, never logged, refused when readable by group or others. It protects transport only:
+  it decrypts no secret and signs nothing verification trusts. It is built with configuration
+  reload in milestone 5, so a renewed certificate needs no restart. Product spec N22, sections
+  3.4, 6.3, 9 and 14, the constitution (3.0.0) and AGENTS.md changed first.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - An agent mints a secret it never sees, and CI accepts it (Priority: P1)
@@ -304,10 +316,10 @@ quickstart, and walk both runbooks as written.
   section 6.1 and apply milestone 3's policy check (F62) through the same code, not a copy, plus
   F86's order and hash rules. The trusted operator keys MUST come only from the data directory
   that `operator-key add` writes (F40).
-- **FR-004**: Native TLS (`tls:` in `mintmark.yaml`, N22) [NEEDS CLARIFICATION: Reading a TLS
-  private key in-process would break invariant 2 ("No Mintmark code handles a private key").
-  Should native TLS be dropped from v1 in favour of the reverse proxy, or delivered some other
-  way?].
+- **FR-004**: The minter MUST serve plain HTTP in this milestone, for a reverse proxy or the
+  loopback address. Native TLS (`tls:` in `mintmark.yaml`, N22) arrives with reload in milestone
+  5; until then a configuration with `tls:` is parsed against its grammar and refused at startup
+  as not yet supported, so it is never silently served without TLS.
 
 **The signing key (4.6)**
 
@@ -440,7 +452,7 @@ quickstart, and walk both runbooks as written.
 ## Assumptions
 
 - **Milestone 5 brings** rate limits, timeouts and concurrency caps beyond the fixed body limit
-  (N5, N6), `/healthz` and `/readyz` and `mintmark healthcheck` (7.2), the full audit log (7.3,
+  (N5, N6), native TLS with certificate reload (N22), `/healthz` and `/readyz` and `mintmark healthcheck` (7.2), the full audit log (7.3,
   N18 to N20), configuration reload (F30), API discovery (`GET /v1/hosts`, `/v1/types`,
   `/v1/openapi.json`, 4.7) and reporting the loaded trust files (F82). Until then the policy is
   loaded at startup only, the not-ready state shows as `503 not_ready` on mints and in the log,
