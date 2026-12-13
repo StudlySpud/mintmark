@@ -35,6 +35,11 @@ otherwise.
   trust file that CI checks (check 8), and F59's exception accepts a change to it signed by an
   operator key from the base, as for `.sops.yaml`. The product spec was changed first (F38, F14
   check 8, F59, sections 3.4, 6.1, 7.4, 8, 8.1, 17).
+- Q: With no operator signers file, does `verify` refuse to run or skip the operator checks? → A:
+  It runs, says that check 8 was skipped, and fails every seal and approval, as F58 already
+  provides for a host with no pinned operator key. The first-setup runbook gives the bootstrap
+  order, since nothing older can vouch for the first operator key: the trust files alone in one
+  deliberately merged change, then the seals, then `verify --base` as a required check.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -552,7 +557,11 @@ follow each runbook in order against what it produced.
   (section 8.1); adding a host; rebuilding a host (re-key); adding, replacing, retiring and
   revoking an operator or master key (F70); moving a service; editing a hand-written secret; and
   deliberately rotating a `rotation: forbidden` secret, as far as CI (F83). Each command's `--help`
-  MUST name its runbook.
+  MUST name its runbook. The first-setup runbook MUST give the bootstrap order for an integrating
+  repository, since nothing on the base branch can vouch for the first operator key: (1) the
+  trust files alone (operator signers, the signed policy and `.sops.yaml`), merged deliberately
+  by the operator; (2) the seals from `seal --all`, checked by CI against the keys now on the
+  base; (3) `verify --base` made a required check.
 
 **Tests (N12, the parts that concern this milestone)**
 
