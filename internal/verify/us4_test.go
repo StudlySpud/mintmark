@@ -11,7 +11,7 @@ import (
 // here is done by the pinned sops (testkit.Rekey) and every move by git mv, as an operator would.
 
 // newRecipient returns a fresh post-quantum recipient.
-func newRecipient(t *testing.T) string {
+func newRecipient(t testing.TB) string {
 	t.Helper()
 	_, r := testkit.NewAgeKey(t, true)
 	return r

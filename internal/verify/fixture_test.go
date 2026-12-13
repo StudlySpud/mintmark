@@ -10,7 +10,7 @@ import (
 
 // fixture is a repository with one host, two post-quantum recipients, and one minter.
 type fixture struct {
-	t      *testing.T
+	t      testing.TB
 	r      *testkit.Repo
 	key    string // the minter's SSH signing key (path)
 	pub    string
@@ -20,7 +20,7 @@ type fixture struct {
 
 const host1 = "hosts/app-host-01/secrets/myapp/"
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	f := &fixture{t: t, r: testkit.NewRepo(t)}
 	k, r1 := testkit.NewAgeKey(t, true)

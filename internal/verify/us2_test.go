@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -40,10 +41,18 @@ func (f *fixture) mintAt(p, name string, fields testkit.Fields) {
 	f.receipt(p, fields)
 }
 
-// run calls the verifier in-process, to inspect the verdict's changes.
+// run calls the verifier in-process, to inspect the verdict's changes. Its text and JSON output
+// are checked for leaks like the binary's (N2).
 func (f *fixture) run(base string) *Verdict {
 	f.t.Helper()
-	return Run(Options{Repo: f.r.Dir, Base: base})
+	v := Run(Options{Repo: f.r.Dir, Base: base})
+	var stdout, stderr, js bytes.Buffer
+	v.WriteText(&stdout, &stderr)
+	if err := v.WriteJSON(&js); err != nil {
+		f.t.Fatal(err)
+	}
+	testkit.CheckNoLeak(f.t, stdout.Bytes(), stderr.Bytes(), js.Bytes())
+	return v
 }
 
 // expectOKBase asserts a successful run with --base.

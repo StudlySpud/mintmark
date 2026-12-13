@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const canaryPrefix = "mmcanary-"
@@ -59,9 +61,10 @@ func CheckNoLeak(t testing.TB, outputs ...[]byte) {
 
 // Result is what one run of the mintmark command produced.
 type Result struct {
-	Code   int
-	Stdout []byte
-	Stderr []byte
+	Code    int
+	Stdout  []byte
+	Stderr  []byte
+	Elapsed time.Duration // wall time of the run
 }
 
 var (
@@ -94,23 +97,53 @@ func Binary(t testing.TB) string {
 	return binPath
 }
 
-// Verify runs mintmark verify in dir with args and returns what it produced. It fails the test
-// if a secret value appears on standard output or standard error.
+// OfflineEnv is an environment in which any network connection fails: every proxy variable
+// points at a port nothing listens on, and Go may not fetch modules.
+var OfflineEnv = []string{
+	"HTTP_PROXY=http://127.0.0.1:9", "HTTPS_PROXY=http://127.0.0.1:9", "ALL_PROXY=http://127.0.0.1:9",
+	"http_proxy=http://127.0.0.1:9", "https_proxy=http://127.0.0.1:9", "all_proxy=http://127.0.0.1:9",
+	"NO_PROXY=", "no_proxy=", "GOPROXY=off",
+}
+
+// Verify runs mintmark verify in dir with args and returns what it produced. Every scenario
+// that goes through it is also checked, so that no test can forget to:
+//   - for leaks: no secret value on standard output or standard error, in any of the runs (N2);
+//   - offline: run again with the network unreachable, the output is identical (F15, FR-015);
+//   - in JSON mode: run again with --json, the exit code is the same (FR-014).
 func Verify(t testing.TB, dir string, args ...string) Result {
 	t.Helper()
-	return Run(t, dir, append([]string{"verify"}, args...)...)
+	res := runMintmark(t, dir, nil, append([]string{"verify"}, args...)...)
+	off := runMintmark(t, dir, OfflineEnv, append([]string{"verify"}, args...)...)
+	if off.Code != res.Code || !bytes.Equal(off.Stdout, res.Stdout) || !bytes.Equal(off.Stderr, res.Stderr) {
+		t.Errorf("verify %s differs offline (F15):\nonline exit %d:\n%s%s\noffline exit %d:\n%s%s",
+			strings.Join(args, " "), res.Code, res.Stdout, res.Stderr, off.Code, off.Stdout, off.Stderr)
+	}
+	if !slices.Contains(args, "--json") {
+		js := runMintmark(t, dir, nil, append([]string{"verify", "--json"}, args...)...)
+		if js.Code != res.Code {
+			t.Errorf("verify %s: exit %d in text mode, %d with --json:\n%s%s",
+				strings.Join(args, " "), res.Code, js.Code, js.Stdout, js.Stderr)
+		}
+	}
+	return res
 }
 
 // Run runs the mintmark command in dir with args, checking its output for leaks.
 func Run(t testing.TB, dir string, args ...string) Result {
 	t.Helper()
+	return runMintmark(t, dir, nil, args...)
+}
+
+func runMintmark(t testing.TB, dir string, env []string, args ...string) Result {
+	t.Helper()
 	cmd := exec.Command(Binary(t), args...)
 	cmd.Dir = dir
-	cmd.Env = toolEnv(nil)
+	cmd.Env = toolEnv(env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	start := time.Now()
 	err := cmd.Run()
-	res := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	res := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Elapsed: time.Since(start)}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
