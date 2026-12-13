@@ -98,6 +98,17 @@ changes since origin/main (a1b2c3d):
 verified: 14 secret files, 14 receipts
 ```
 
+When the change alters `.sops.yaml` or the policy and is accepted because an operator key from
+the base signed it (F59), a prominent block after the summary lists those files. A signature is
+not bound to a version, so an older signed file restored from history is accepted too: read the
+diff of every file listed.
+
+```text
+TRUST FILES CHANGED, accepted because an operator key from the base signed them. Review them: a
+signed file can also be an older version restored from history (F59):
+  .sops.yaml
+```
+
 Without operator signers, the line `operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or
 approval can be trusted` replaces the operator lines. Each line gives the kind of change, the host the secret was minted for (`minted_for`), its name,
 then where it is: the path of an addition, the base path of a deletion, both paths of a move, and
@@ -159,7 +170,8 @@ One JSON object on stdout, the same in all three outcomes:
       "path": null, "from_path": "hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops",
       "sealed": false, "approval": null }
   ],
-  "failure": { "check": "rotation", "path": "…", "message": "…", "hint": "…" }
+  "failure": { "check": "rotation", "path": "…", "message": "…", "hint": "…" },
+  "trust_changes": [".sops.yaml"]
 }
 ```
 
@@ -177,6 +189,8 @@ One JSON object on stdout, the same in all three outcomes:
   output (deleted forbidden secrets first).
 - `path` is the file's path in the change (`null` for a deletion); `from_path` its path at the
   base (`null` for an addition).
+- `trust_changes` lists the trust files the change alters that were accepted because an operator
+  key from the base signed them (F59): `null` without `--base`, `[]` when there are none.
 - `failure` is `null` on success. With `result: error` (exit 2), `failure.check` is `usage`.
 - New fields may be added within `mintmark-verify/v1`; none is removed or changes meaning.
 

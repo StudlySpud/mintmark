@@ -37,6 +37,7 @@ then check the files out again.`
 // checker runs the checks over one tree.
 type checker struct {
 	tree         *tree
+	signedTrust  []string // trust files accepted under F59's signed exception
 	scope        []string // empty: everything
 	rules        *sopsrules.Rules
 	signers      []sshsig.Signer

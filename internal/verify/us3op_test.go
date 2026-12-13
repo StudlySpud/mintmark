@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -141,4 +142,40 @@ func TestVerify_US3_F82HintAfterException(t *testing.T) {
 	f.r.Branch("change")
 	f.writeSops(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: f.moreRecipients(t)})
 	wantFail(t, f.verify("--base", "main"), CheckRecipients, p, "the base's .sops.yaml", "mintmark rekey")
+}
+
+// TestVerify_Issue20_SignedTrustChangesListed: issue #20. A passing run lists the trust files
+// accepted because a base operator key signed them, in text and JSON; a run that changes none
+// lists nothing, and JSON says [] with --base and null without.
+func TestVerify_Issue20_SignedTrustChangesListed(t *testing.T) {
+	f := newSealFixture(t)
+	p := f.mint("DB_PASSWORD", testkit.Fields{})
+	f.r.Commit("base")
+	f.r.Branch("change")
+
+	res := f.verify("--base", "main")
+	expectOKBase(t, res)
+	if strings.Contains(string(res.Stdout), "TRUST FILES CHANGED") {
+		t.Errorf("listed with no trust file changed:\n%s", res.Stdout)
+	}
+	if obj := decodeOne(t, f.verify("--base", "main", "--json").Stdout); string(obj["trust_changes"]) != "[]" {
+		t.Errorf("trust_changes %s, want []", obj["trust_changes"])
+	}
+	if obj := decodeOne(t, f.verify("--json").Stdout); string(obj["trust_changes"]) != "null" {
+		t.Errorf("without --base: trust_changes %s, want null", obj["trust_changes"])
+	}
+
+	f.writeSops(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: f.moreRecipients(t)})
+	testkit.Rekey(t, f.r, p, f.ageKey)
+	res = f.verify("--base", "main")
+	expectOKBase(t, res)
+	if !strings.Contains(string(res.Stdout), "TRUST FILES CHANGED, accepted because an operator key from the base signed them") ||
+		!strings.Contains(string(res.Stdout), "history (F59):\n  .sops.yaml\n") {
+		t.Errorf("the signed .sops.yaml change is not listed:\n%s", res.Stdout)
+	}
+	var got []string
+	if err := json.Unmarshal(decodeOne(t, f.verify("--base", "main", "--json").Stdout)["trust_changes"], &got); err != nil ||
+		strings.Join(got, ",") != ".sops.yaml" {
+		t.Errorf("trust_changes %v (%v)", got, err)
+	}
 }

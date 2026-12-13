@@ -58,6 +58,9 @@ F82's "previous `.sops.yaml`" hint compares against the base's.
     `null`;
   - `kind` gains `changed` (sealed files only);
   - the top level gains `"operator_check": "done" | "skipped"` and `counts` gains `seals` and
-    `approvals`.
+    `approvals`;
+  - the top level gains `"trust_changes"`: the trust files accepted under F59's signed exception
+    (`null` without `--base`, `[]` when none). The text output lists them in a prominent
+    "TRUST FILES CHANGED" block after the summary (issue #20).
 - `--signed-by --json` prints
   `{"format": "mintmark-signed-by/v1", "fingerprint": "…", "files": [{"path": "…", "kind": "policy|sops-config|seal|approval", "verifies": true}]}`.

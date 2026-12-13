@@ -27,6 +27,13 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		}
 	default:
 		v.writeSummary(stdout)
+		if len(v.TrustChanges) > 0 {
+			fmt.Fprintln(stdout, "TRUST FILES CHANGED, accepted because an operator key from the base signed them. Review them: a")
+			fmt.Fprintln(stdout, "signed file can also be an older version restored from history (F59):")
+			for _, p := range v.TrustChanges {
+				fmt.Fprintf(stdout, "  %s\n", p)
+			}
+		}
 		switch v.OperatorCheck {
 		case OperatorCheckSkipped:
 			fmt.Fprintln(stdout, "operator check skipped: no operator signers (.mintmark/operator_signers), so no seal or approval can be trusted")

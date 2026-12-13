@@ -116,6 +116,9 @@ type Verdict struct {
 	Changes       []Change   // nil without --base, or when a check before rotation failed
 	Signatures    []SignedBy // check 8's signers, in the order checked
 	Warnings      []string   // policy check warnings: printed, never failing (F68, F74)
+	// TrustChanges are the trust files this change alters that were accepted because an
+	// operator key from the base signed them (F59): nil without --base.
+	TrustChanges []string
 }
 
 // ExitCode is the process exit status for the verdict (FR-016).
@@ -267,6 +270,9 @@ func Run(opts Options) *Verdict {
 	v.Changes = c.changes
 	v.Signatures = c.signedBy
 	v.Warnings = c.warnings
+	if base != nil {
+		v.TrustChanges = append([]string{}, c.signedTrust...)
+	}
 	return v
 }
 

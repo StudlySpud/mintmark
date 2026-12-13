@@ -18,6 +18,7 @@ type jsonVerdict struct {
 	Counts        Counts       `json:"counts"`
 	Changes       []jsonChange `json:"changes"`
 	Failure       *Failure     `json:"failure"`
+	TrustChanges  []string     `json:"trust_changes"` // null without --base
 }
 
 // jsonChange is a Change with null for the path a deletion or an addition does not have.
@@ -46,7 +47,7 @@ func nullable(s string) *string {
 // before rotation failed.
 func (v *Verdict) WriteJSON(stdout io.Writer) error {
 	out := jsonVerdict{Format: JSONFormat, Result: v.Result, Base: v.Base, RotationCheck: v.RotationCheck,
-		OperatorCheck: v.OperatorCheck, Counts: v.Counts, Failure: v.Failure}
+		OperatorCheck: v.OperatorCheck, Counts: v.Counts, Failure: v.Failure, TrustChanges: v.TrustChanges}
 	if v.Changes != nil {
 		out.Changes = make([]jsonChange, 0, len(v.Changes))
 		for _, c := range v.Changes {

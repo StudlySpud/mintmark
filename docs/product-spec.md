@@ -573,7 +573,10 @@ Git host's settings, so those are where the roots of trust sit.
   against the `.sops.yaml` the change leaves. A change to `allowed_signers` or to the operator
   signers file itself always fails. The operator's signature is the same proof the minter
   already requires before it trusts `.sops.yaml` or the policy (F41, F42), so CI asks for
-  nothing less than the minter does.
+  nothing less than the minter does. A passing run lists every trust file accepted this way,
+  prominently, so a reviewer cannot mistake it for a run where no trust file changed: the
+  signature is not bound to a version, so an older signed `.sops.yaml` or policy restored from
+  history is accepted too (issue #20).
 - **F60 (must). Line endings.** The content hash covers the file's exact bytes, line endings
   included, but Git on Windows can convert line endings when it checks files out
   (`core.autocrlf`), which would change the hash of a perfectly good file. So:
@@ -2502,7 +2505,9 @@ own changes are in `CHANGELOG.md`.
   Decided while specifying milestone 3. Seals and approvals name the operator who signed them
   (`sealed_by`, `accepted_by`), checked against the principal of the verifying operator key, as
   receipts name their minter; the policy's and `.sops.yaml`'s signer is shown in output (F85).
-  Decided while building milestone 3, before any seal or approval existed.
+  Decided while building milestone 3, before any seal or approval existed. A passing
+  `verify --base` lists the trust files accepted under F59's signed exception, since a signed
+  file can be restored from history (F59). Found by milestone 3's security review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

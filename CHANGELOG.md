@@ -21,5 +21,6 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark edit`, `mintmark rekey` and `mintmark move`: edit a hand-written secret and seal it again, re-key after a `.sops.yaml` change, and move a service's secrets to another host; each safe to run again.
 - `mintmark verify` checks seals, approvals and the operator's signatures on `.sops.yaml` and the policy (check 8), with `--operator-signers` and `--policy`.
 - `mintmark verify --base` accepts a change to `.sops.yaml` or the policy signed by an operator key from the base, and passes an approved forbidden change.
+- `mintmark verify --base` lists, prominently, any `.sops.yaml` or policy change it accepted because an operator key from the base signed it; JSON gains `trust_changes`.
 - `mintmark verify --signed-by <fingerprint>`: lists what an operator key signed, before it is retired.
 - The local test kit, `examples/local/setup.sh`, and the operator guide, `docs/operator-guide.md`.
