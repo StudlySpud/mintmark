@@ -194,8 +194,8 @@ and without `--base`.
 **Independent Test**: the tests below, plus a deliberately failing pull request (quickstart
 section 5).
 
-- [ ] T047 [P] [US5] Write `internal/archtest/workflows_test.go`: every `uses:` in `.github/workflows/*.yml` is pinned by a 40-character commit hash; every download in `scripts/install-tools.sh` has a pinned SHA-256 check; the workflow runs build, vet, test and `govulncheck` (FR-021, FR-022)
-- [ ] T048 [P] [US5] Write `internal/archtest/renovate_test.go`: `renovate.json` parses, sets `automerge` false, and groups the SOPS module with the `sops` command line (FR-023)
+- [X] T047 [P] [US5] Write `internal/archtest/workflows_test.go`: every `uses:` in `.github/workflows/*.yml` is pinned by a 40-character commit hash; every download in `scripts/install-tools.sh` has a pinned SHA-256 check; the workflow runs build, vet, test and `govulncheck` (FR-021, FR-022)
+- [X] T048 [P] [US5] Write `internal/archtest/renovate_test.go`: `renovate.json` parses, sets `automerge` false, and groups the SOPS module with the `sops` command line (FR-023)
 - [ ] T049 [US5] **Ask the operator first**: with their go-ahead, open a draft pull request against the branch with one deliberately failing test in `internal/archtest/ci_canary_test.go`, confirm CI marks it failed, then close it and delete its branch; record the run link in the milestone's pull request description (SC-006). Without the go-ahead, skip it and say so in that description
 
 ---
