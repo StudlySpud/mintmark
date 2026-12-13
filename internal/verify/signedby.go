@@ -103,7 +103,7 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 		if err != nil || sshsig.Fingerprint(sig.PublicKey) != o.Fingerprint {
 			return nil
 		}
-		_, verr := sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: time.Now()}, signers)
+		_, verr := sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: time.Now(), AtNow: true}, signers)
 		res.Files = append(res.Files, SignedFile{Path: name, Kind: kind, Verifies: verr == nil})
 		return nil
 	}

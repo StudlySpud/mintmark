@@ -257,11 +257,11 @@ of US6's scenarios.
 **Independent test**: the kit script on a clean temporary directory, then `verify` and
 `policy check`; each runbook that needs no minted file followed against it.
 
-- [ ] T067 [US7] Write `examples/local/setup.sh` per [contracts/test-kit.md](contracts/test-kit.md): tool checks, marker file, `--fresh`, keys, signer files, `.sops.yaml` and policy signed with `mintmark sign`, one hand-written file per host encrypted with `sops` and sealed with `mintmark seal`, one commit; nothing written outside `<dir>`
-- [ ] T068 [P] [US7] Write `internal/testkit/kit_test.go`: runs the script in a temporary directory with the built binary; `verify` and `policy check --data-dir` pass; a second run refuses; `--fresh` restarts; nothing outside the directory changed (scenarios 1 and 2)
-- [ ] T069 [US7] Write `docs/operator-guide.md` with a runbook per FR-031, each in F80's structure (when, needs, commands, what each step does and changes, what to commit, how CI and hosts react, how to tell it worked, what to do if it fails halfway), including the first-setup bootstrap order and both ways to keep the policy (in the repository, or elsewhere with `MINTMARK_POLICY` on the workstation and `--policy` for `verify` in CI); move and forbidden-rotation runbooks marked as walked in milestone 4 (issue #19)
-- [ ] T070 [US7] Add a runbook line to each new command's `--help` in `cmd/mintmark/` and a test in `cmd/mintmark/help_test.go` that each names an existing heading in `docs/operator-guide.md` (scenario 4, F80)
-- [ ] T071 [US7] Follow each runbook that needs no minted file against the kit by hand and fix the guide where it is wrong (scenario 3)
+- [X] T067 [US7] Write `examples/local/setup.sh` per [contracts/test-kit.md](contracts/test-kit.md): tool checks, marker file, `--fresh`, keys, signer files, `.sops.yaml` and policy signed with `mintmark sign`, one hand-written file per host encrypted with `sops` and sealed with `mintmark seal`, one commit; nothing written outside `<dir>`
+- [X] T068 [P] [US7] Write `internal/testkit/kit_test.go`: runs the script in a temporary directory with the built binary; `verify` and `policy check --data-dir` pass; a second run refuses; `--fresh` restarts; nothing outside the directory changed (scenarios 1 and 2)
+- [X] T069 [US7] Write `docs/operator-guide.md` with a runbook per FR-031, each in F80's structure (when, needs, commands, what each step does and changes, what to commit, how CI and hosts react, how to tell it worked, what to do if it fails halfway), including the first-setup bootstrap order and both ways to keep the policy (in the repository, or elsewhere with `MINTMARK_POLICY` on the workstation and `--policy` for `verify` in CI); move and forbidden-rotation runbooks marked as walked in milestone 4 (issue #19)
+- [X] T070 [US7] Add a runbook line to each new command's `--help` in `cmd/mintmark/` and a test in `cmd/mintmark/help_test.go` that each names an existing heading in `docs/operator-guide.md` (scenario 4, F80)
+- [X] T071 [US7] Follow each runbook that needs no minted file against the kit by hand and fix the guide where it is wrong (scenario 3)
 
 **Checkpoint**: someone new can set up the kit and run the operator side end to end.
 

@@ -199,6 +199,9 @@ func Seal(io *IO, o SealOptions) int {
 			detail := "format " + sopsfile.FormatFor(c.rel)
 			if n := c.names(); n != nil {
 				detail = fmt.Sprintf("dotenv, %d names", len(n))
+				if len(n) == 1 {
+					detail = "dotenv, 1 name"
+				}
 			}
 			plan.Add("seal", c.rel, detail)
 			todo = append(todo, c)

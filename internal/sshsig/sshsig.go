@@ -157,6 +157,9 @@ type Options struct {
 	KeyTypes []string
 	// At is the time the entry must be valid at.
 	At time.Time
+	// AtNow says At is the current time, so a refusal says "now" rather than a timestamp that
+	// would differ from one run to the next.
+	AtNow bool
 }
 
 // VerifyWith checks that sig is a valid signature over message as o describes, by a key listed
@@ -207,7 +210,11 @@ func VerifyWith(message []byte, sig *Signature, o Options, signers []Signer) (*S
 		case !e.PermitsNamespace(namespace):
 			reasons = append(reasons, fmt.Sprintf("line %d does not permit namespace %s", e.Line, namespace))
 		case !e.ValidAt(o.At):
-			reasons = append(reasons, fmt.Sprintf("line %d is not valid at %s", e.Line, o.At.UTC().Format(time.RFC3339)))
+			when := "at " + o.At.UTC().Format(time.RFC3339)
+			if o.AtNow {
+				when = "now"
+			}
+			reasons = append(reasons, fmt.Sprintf("line %d is not valid %s", e.Line, when))
 		default:
 			return e, nil
 		}

@@ -186,5 +186,5 @@ func verifyFile(data, armored []byte, ns string, signers []sshsig.Signer) (*sshs
 	if err != nil {
 		return nil, err
 	}
-	return sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: time.Now()}, signers)
+	return sshsig.VerifyWith(data, sig, sshsig.Options{Namespace: ns, KeyTypes: sshsig.OperatorKeyTypes, At: time.Now(), AtNow: true}, signers)
 }

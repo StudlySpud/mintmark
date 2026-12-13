@@ -86,7 +86,7 @@ func TestVerify_US6_3_ValidBefore(t *testing.T) {
 
 	f.r.WritePolicy(f.policyFor(""))
 	testkit.SignFile(t, f.r, ".mintmark/policy.yaml", f.op.Signer(), testkit.NSPolicy)
-	wantFail(t, f.verify(), CheckOperatorSignatures, ".mintmark/policy.yaml", "not valid at")
+	wantFail(t, f.verify(), CheckOperatorSignatures, ".mintmark/policy.yaml", "not valid now")
 	testkit.SignFile(t, f.r, ".mintmark/policy.yaml", b.Signer(), testkit.NSPolicy)
 	wantPass(t, f.verify())
 }
