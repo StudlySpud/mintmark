@@ -1677,7 +1677,10 @@ Two kinds of problem, handled differently:
   construction.
 - **N8 (must). Least privilege in the container:** runs as a non-root user, read-only root
   filesystem, all Linux capabilities dropped, `no-new-privileges`, no Docker socket, a minimal
-  image (distroless or scratch) with no shell. At startup the minter makes itself non-dumpable
+  image: a mainstream base (Debian slim, pinned by digest) with only the packages the minter needs,
+  installed from the distribution so they get its security updates (`openssh-client`, for
+  `ssh-keygen`, invariant 2). Hand-copied binaries and libraries are avoided: they drift from
+  any upstream and no package manager updates them. At startup the minter makes itself non-dumpable
   and sets its core-dump limit to zero, whatever the host's settings, so plaintext held briefly
   in memory (F8) never reaches a crash dump, and other unprivileged processes cannot attach to
   it and read its memory. Root on the host still can; that is outside what any process can
@@ -1783,7 +1786,7 @@ Two kinds of problem, handled differently:
   check as `ok` or `failing`, and the SHA-256 and signer of the loaded policy and `.sops.yaml`
   (F82), which are public; any other detail goes to the log.
 - **N15 (must).** The binary has a `mintmark healthcheck` subcommand that calls `/readyz` locally
-  and exits 0 or 1, so the image's `HEALTHCHECK` works in an image with no shell or `curl`.
+  and exits 0 or 1, so the image's `HEALTHCHECK` needs no shell or `curl`.
 - **N16 (should).** Both health endpoints are cheap enough for an external monitor to poll every
   minute.
 
@@ -2238,7 +2241,7 @@ None at present.
 ### Settled
 
 - **Implementation language: Go.** SOPS and age are Go libraries, so the minter can encrypt
-  in-process, and Go builds the single static binary that N23 and a distroless image need.
+  in-process, and Go builds the single static binary that N23 and a minimal image need.
 - **Encryption: SOPS in-process, as a library.** Milestone 1
   ([decision record](decisions/0001-encrypt-with-sops-in-process.md)) encrypted a dotenv file in
   Go to two age recipients with SOPS's own packages, following what `sops encrypt` does, and the
@@ -2591,7 +2594,10 @@ own changes are in `CHANGELOG.md`.
   equal choice to a reverse proxy, and the minter's TLS key is the one named exception to "no
   Mintmark code handles a private key"; it arrives with reload in milestone 5 (N22, sections
   3.4, 6.3, 9 and 14; constitution 3.0.0). `token create` refuses a host the signed policy does
-  not name (F22). Decided while starting milestone 4.
+  not name (F22). The image is Debian slim with `openssh-client` from Debian's packages, rather
+  than distroless with hand-copied `ssh-keygen` libraries: mainstream, updated packages over a
+  smaller but hand-maintained image; the hardening stays in how it runs (N8, section 7.4).
+  Decided while starting milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

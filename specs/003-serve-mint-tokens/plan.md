@@ -22,7 +22,7 @@ from the policy and its output parsed back before signing (R1); `ssh-keygen` for
 generation, through `internal/sign` (R2); a flock-guarded JSON token store reread by `stat` on each
 request (R3); a serial record in the data directory (R4); a duplicate-key walk before strict
 decoding (R5); rejection-sampled generators (R6); a stdlib server with fixed timeouts until
-milestone 5 (R7); `prctl` and `setrlimit` first thing (R8); a distroless image carrying
+milestone 5 (R7); `prctl` and `setrlimit` first thing (R8); a Debian slim image with Debian's
 `ssh-keygen` (R9); `--sops-config`, made safe by F86's hash binding (R10).
 
 ## Technical Context

@@ -95,7 +95,8 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 
 ## Additional Constraints
 
-- Go; a distroless container image; Apache-2.0.
+- Go; a minimal container image on a mainstream, digest-pinned base (Debian slim), with only the
+  distribution packages the minter needs; Apache-2.0.
 - No real secrets or private keys in the repository. Tests generate throwaway keys at run time.
 - Examples use generic names (`app-host-01`, `myapp`, `mint.example.com`), never anyone's real
   infrastructure.
@@ -118,7 +119,11 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 - `AGENTS.md` mirrors principles I and II for tools that do not read this file, and MUST be kept
   consistent with it.
 
-**Version**: 3.0.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-13
+**Version**: 3.1.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-14
+
+3.1.0: the container image constraint names a Debian slim base with distribution packages in
+place of distroless, preferring mainstream, updated packages to hand-copied libraries (product
+spec N8).
 
 3.0.0: principle I names one exception to "no command handles a private key": the minter's own
 TLS key, for native TLS offered as an equal choice to a reverse proxy. MAJOR, because it narrows

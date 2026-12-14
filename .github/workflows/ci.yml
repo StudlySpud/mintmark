@@ -101,7 +101,7 @@ jobs:
       - name: Build the image
         run: docker build --pull -t mintmark:ci .
 
-      - name: The image signs with ssh-keygen, runs as non-root and has no shell
+      - name: The image signs with ssh-keygen read-only, as non-root
         run: |
           set -eu
           w=$(mktemp -d); chmod 0777 "$w"
@@ -114,8 +114,8 @@ jobs:
           ssh-keygen -Y verify -f "$w/allowed" -I probe -n mintmark/v1 -s "$w/msg.sig" < "$w/msg"
           [ "$(docker image inspect -f '{{.Config.User}}' mintmark:ci)" = "65532:65532" ] \
             || { echo "the image does not run as 65532"; exit 1; }
-          for sh in /bin/sh /bin/bash /bin/dash /busybox/sh; do
-            if docker run --rm --entrypoint "$sh" mintmark:ci -c true 2>/dev/null; then
-              echo "the image has a shell at $sh (N8)"; exit 1
-            fi
-          done
+          [ "$(docker run --rm --entrypoint /usr/bin/id mintmark:ci -u)" = "65532" ] \
+            || { echo "the image's process is not uid 65532"; exit 1; }
+          if docker run --rm --read-only --entrypoint /usr/bin/touch mintmark:ci /probe 2>/dev/null; then
+            echo "the root filesystem is writable under --read-only"; exit 1
+          fi

@@ -14,13 +14,18 @@ import (
 // fakeTB records failures instead of failing, so the leak check itself can be tested.
 type fakeTB struct {
 	testing.TB
-	failed bool
-	msgs   []string
+	failed  bool
+	fmtMsgs bool // keep formatted messages (else only the format, as before)
+	msgs    []string
 }
 
 func (f *fakeTB) Helper() {}
 func (f *fakeTB) Errorf(format string, args ...any) {
 	f.failed = true
+	if f.fmtMsgs {
+		f.msgs = append(f.msgs, fmt.Sprintf(format, args...))
+		return
+	}
 	f.msgs = append(f.msgs, format)
 }
 
@@ -29,10 +34,18 @@ func (f *fakeTB) Errorf(format string, args ...any) {
 func TestRegisterValue_CheckNoLeakFindsIt(t *testing.T) {
 	v := "Zm9vYmFyYmF6cXV4cXV1eHh5enp5MTIzNDU2Nzg5MA=="
 	RegisterValue(t, v)
-	f := &fakeTB{TB: t}
+	f := &fakeTB{TB: t, fmtMsgs: true}
 	CheckNoLeak(f, []byte("ok"), []byte(`{"detail":"x"} `+v+"\n"))
 	if !f.failed {
 		t.Fatal("a registered value in output was not reported")
+	}
+	for _, m := range f.msgs {
+		if strings.Contains(m, v) {
+			t.Errorf("the leak report prints the value it caught: %s", m)
+		}
+		if !strings.Contains(m, "[REDACTED]") || !strings.Contains(m, "output 1 at byte 15") {
+			t.Errorf("the leak report does not say where, redacted: %s", m)
+		}
 	}
 	f = &fakeTB{TB: t}
 	CheckNoLeak(f, []byte("nothing here"))

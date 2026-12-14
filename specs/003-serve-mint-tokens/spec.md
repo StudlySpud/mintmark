@@ -41,7 +41,7 @@ otherwise.
 - Q: How should the local test kit start the minter? → A: Both. The quickstart and the tests run
   `mintmark serve` as a local process, so the kit needs no Docker; a compose file with a locally
   built image shows the hardened container of N8 and section 7.4 (non-root, read-only root, no
-  capabilities, `no-new-privileges`, no shell), with `ssh-keygen` in the image for the signing
+  capabilities, `no-new-privileges`), with `ssh-keygen` in the image for the signing
   key. The published, signed image is still milestone 7's.
 - Q: Should `token create` accept a host the signed policy doesn't name? → A: No, it refuses,
   with no flag to allow it: the likely cause is a typo, and a token for a new host is issued
@@ -379,8 +379,8 @@ quickstart, and walk both runbooks as written.
   zero, before any request is read (N8).
 - **FR-018**: The minter MUST run in the kit's compose setup as section 7.4's reference entry
   does: non-root, read-only root filesystem, all capabilities dropped, `no-new-privileges`, core
-  limit 0, from a locally built minimal image with no shell that holds the binary and
-  `ssh-keygen` (for FR-005). It MUST need nothing outside its configuration, policy,
+  limit 0, from a locally built minimal Debian slim image that holds the binary and
+  `openssh-client` from Debian's packages (for FR-005). It MUST need nothing outside its configuration, policy,
   `.sops.yaml` and data directory (N7, N8). The same minter MUST also run as a plain local
   process, which the quickstart and tests use.
 

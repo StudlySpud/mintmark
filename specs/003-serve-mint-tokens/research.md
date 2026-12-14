@@ -137,17 +137,24 @@ settings of 7.4 add the rest of N8 (R9).
 
 ## R9. The container image for the test kit
 
-**Decision**: a multi-stage `Dockerfile` at the repository root: build the static binary in a
-Go image pinned by digest; take `ssh-keygen` and the shared libraries it needs from a Debian
-image pinned by digest (Debian 13, `openssh-client`), each copied under its soname into its directory's resolved path, since both images are merged-usr; final stage `gcr.io/distroless/base-debian13:nonroot`
-pinned by digest, user 65532, entrypoint `/mintmark`, command `serve`, no shell. The kit's
+**Decision**: a two-stage `Dockerfile` at the repository root: build the static binary in a
+Go image pinned by digest; final stage `debian:13.x-slim` pinned by digest, with
+`openssh-client` installed by `apt` (Debian's own package and its security updates), a system
+user 65532 (ssh-keygen looks its user up), `/data` its only volume, entrypoint `/mintmark`,
+command `serve`. Hardening is in how it runs (7.4), and CI checks it: signing with the image's
+`ssh-keygen` under `--read-only --cap-drop ALL`, uid 65532, and a root filesystem that cannot be
+written. Decided with the operator after the Phase 1 review: mainstream, updated packages over
+a smaller distroless image with hand-copied libraries (product spec N8 changed first). The kit's
 `compose.yaml` follows section 7.4's reference entry (read-only, `cap_drop: [ALL]`,
 `no-new-privileges`, `ulimits.core: 0`). A CI job builds the image and runs a mint through it,
-checking that `ssh-keygen -Y sign` works under these restrictions. Renovate pins the three base
+checking that `ssh-keygen -Y sign` works under these restrictions. Renovate pins the two base
 images (N10), and moves the `golang` image together with go.mod's toolchain. The published, signed image is milestone 7's and reuses this file.
 
 **Alternatives**: building `ssh-keygen` from OpenSSH source `--without-openssl` and fully static
-(smaller, but a C build to maintain); `scratch` (no libc for `ssh-keygen`).
+(smaller, but a C build to maintain); `scratch` (no libc for `ssh-keygen`); distroless with
+`ssh-keygen` and its libraries copied in from Debian (built first: smaller and shell-less, but
+the copied files are maintained by no package manager, overwrite or drift from the base's own
+libraries, and broke on merged-usr paths).
 
 ## R10. Configuration file and flags
 
