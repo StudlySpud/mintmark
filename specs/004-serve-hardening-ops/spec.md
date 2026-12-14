@@ -30,6 +30,10 @@ requirement below says otherwise.
   An IPv4 range wider than /8 or an IPv6 range wider than /16 is fatal at startup and refused at
   reload (the previous configuration stays in force), naming the line. It limits only the proxy
   list, never which clients may connect. No override setting (issue #24).
+- Q: How should the minter notice that a file it uses has changed? → A: It checks its files every
+  30 seconds and reloads only what changed, and also reloads at once on `SIGHUP`. No reliance on
+  the operating system's file-change notifications, which miss files replaced under a Docker
+  mount (F30).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -149,9 +153,10 @@ and invalidly; check the log, audit events, `/readyz`, and which recipients the 
    loads (6.3, 8.1).
 6. **Given** a reload, **Then** a mint in progress finishes under the configuration and trust it
    started with; no mint ever mixes the old and new.
-7. Reload trigger: [NEEDS CLARIFICATION: how does the minter notice a change: by watching the
-   files, by checking them every few seconds, on `SIGHUP` only, or a combination? F30 says "on
-   change, or on `SIGHUP`".]
+7. **Given** a running minter, **When** any reloadable file changes, **Then** the minter notices
+   within 30 seconds by checking the files' contents itself, and at once when sent `SIGHUP`
+   (`docker kill -s HUP mintmark`); a check that finds nothing changed reloads nothing and logs
+   nothing (F30).
 
 ---
 
@@ -309,6 +314,10 @@ each too-broad range.
 - A certificate renewal tool writes the certificate and the key as two separate steps: between
   them the pair does not match. The minter keeps the old pair and picks up the matching pair on
   the next check, without logging a failure for every half-written state more than once.
+- A file replaced (rather than rewritten in place) under a single-file Docker bind mount stays the
+  old file inside the container, whatever the minter does. The operator guide and the reference
+  compose entry mount directories for anything that changes while running (certificates, trust
+  files), or say that a redeploy recreates the container.
 - The policy and `.sops.yaml` are deployed one after the other: a new policy whose
   `sops_config_sha256` names a `.sops.yaml` not yet in place fails F86's hash check until the
   second file arrives; the minter keeps the last valid pair meanwhile and loads the new one when
@@ -383,7 +392,10 @@ each too-broad range.
   off, MUST be refused at reload, keeping the whole current configuration, and logged as needing a
   restart.
 - **FR-011**: A mint in progress MUST finish under the configuration and trust it started with.
-- **FR-012**: How a change is noticed: [see User Story 3, scenario 7].
+- **FR-012**: The minter MUST check every reloadable file for a change every 30 seconds, by its
+  content rather than by operating-system change notifications, and MUST also reload on `SIGHUP`.
+  An unchanged check reloads and logs nothing; a failure already logged for the same file content
+  is not logged again until the content changes (F30).
 
 **Health (7.2)**
 
