@@ -91,11 +91,13 @@ different policies signed with the same number.
 ## R5. Strict JSON for the mint request
 
 **Decision**: the body is read through `http.MaxBytesReader` (16 KiB, 413 beyond), checked for
-valid UTF-8, then walked once with `json.Decoder.Token()` to reject duplicate keys at any depth,
-then decoded into Go structs with `DisallowUnknownFields` and a check that nothing follows the
-value. Types are checked by the decoder (a string for a number fails), and every 5.2 rule is then
-applied in one validation function that returns the first failure as `{field, rule}`. The parser
-is fuzzed (N12).
+valid UTF-8 and for `\u` escapes of lone surrogates (which `encoding/json` would turn into U+FFFD),
+then walked once with `json.Decoder.Token()`. The walk knows the request's shape, so it finds
+duplicate keys, unknown fields, wrong types and trailing data in one pass, each with its exact path
+(`secrets[2].bytes`); an unknown field is reported at its containing object, so no submitted key
+appears in an error. Every 5.2 rule is then applied in one validation function that returns the
+first failure as `{field, rule}`. The parser is fuzzed (N12), checking that every error has a fixed
+shape.
 
 **Rationale**: the standard decoder alone accepts duplicate keys (last wins) and invalid UTF-8
 (replaced), both "repairs" under N3. A token walk is a few dozen lines and has no dependency.

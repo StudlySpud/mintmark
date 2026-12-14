@@ -42,7 +42,7 @@ of work).
 
 ## Phase 1: Setup (shared infrastructure)
 
-- [X] T001 Add the multi-stage `Dockerfile` of research R9 (Go builder; `debian:13.x-slim` final with `openssh-client` from apt and a system user 65532; each pinned by digest; `/data` volume; entrypoint `/mintmark`, command `serve`) at the repository root
+- [X] T001 Add the multi-stage `Dockerfile` of research R9 (Go builder; `debian:13.x-slim` final with `openssh-client` from apt and a system user 65532; each pinned by digest; a `/data` directory owned by 65532 and no `VOLUME`; setuid and setgid bits stripped; entrypoint `/mintmark`, command `serve`) at the repository root
 - [X] T002 [P] Add Renovate rules pinning and grouping the two base-image digests, and grouping the `golang` image with go.mod's toolchain directive, in `renovate.json`, with `TestRenovate_BaseImagesGrouped`, `TestDockerfile_BasesPinned_N10`, `TestDockerfile_GoMatchesToolchain` and `TestDockerfile_FinalStage_N8` in `internal/archtest/dockerfile_test.go`
 - [X] T003 [P] Add an `image` CI job that builds the `Dockerfile` (no push), signs and verifies with the image's `ssh-keygen` under `--read-only --cap-drop ALL`, checks uid 65532 and that `--read-only` leaves the root filesystem unwritable, in `.github/workflows/ci.yml`, actions pinned by commit; extend `TestWorkflows_CIRunsEverything_FR021` in `internal/archtest/workflows_test.go`
 - [X] T004 Add `testkit.StartServe(t, opts)` and `RunServe` in `internal/testkit/serve.go`: writes `mintmark.yaml` (with a free loopback address) and takes caller-prepared policy, `.sops.yaml` and data directory paths, runs the built binary's `serve` in its own process group, waits (bounded, with a timed-out client) for its `ready`/`not_ready` log event and an HTTP answer, captures stdout and stderr, and on cleanup stops it (SIGTERM, then killing the group) and leak-scans all output and every response body, the readiness probe included; tested against `internal/testkit/testdata/fakeserve`
@@ -56,26 +56,26 @@ of work).
 
 ### `internal/config` (contract: [mintmark-config.md](contracts/mintmark-config.md))
 
-- [ ] T006 [P] Write grammar tests in `internal/config/config_test.go` for every key, default and refusal of the contract (unknown, duplicate, anchors, tags, CR, over 64 KiB, bad `name`, `listen`, CIDR, `limits`, `log.level`, relative `signing_key_file`), plus `FuzzConfigParse`
-- [ ] T007 [P] Implement `config.Parse` in `internal/config/config.go`, node walk as `internal/policy/parse.go` does (data-model.md Operational configuration), returning `tls` parsed so `serve` can refuse it (spec FR-004)
+- [X] T006 [P] Write grammar tests in `internal/config/config_test.go` for every key, default and refusal of the contract (unknown, duplicate, anchors, tags, CR, over 64 KiB, bad `name`, `listen`, CIDR, `limits`, `log.level`, relative `signing_key_file`), plus `FuzzConfigParse`
+- [X] T007 [P] Implement `config.Parse` in `internal/config/config.go`, node walk as `internal/policy/parse.go` does (data-model.md Operational configuration), returning `tls` parsed so `serve` can refuse it (spec FR-004); the document-level rules both files share (UTF-8, LF, one document, no anchors, aliases, tags, merge keys or block scalars) moved into `internal/yamlstrict`, which the policy parser now uses too
 
 ### F86 in `internal/policy` (contract: [policy-format-changes.md](contracts/policy-format-changes.md))
 
-- [ ] T008 [P] Write tests in `internal/policy/parse_test.go` and `internal/policy/check_test.go` for `serial` and `sops_config_sha256`: missing, wrong type, sign, leading zero, `_`, out of range, uppercase hex; the hash check against `.sops.yaml` bytes; `CheckOrder(base, next)` (data-model.md Policy.serial, Policy.sops_config_sha256)
-- [ ] T009 Implement both keys in `internal/policy/parse.go`, the hash check in `internal/policy/check.go`, and `policy.CheckOrder` in `internal/policy/order.go`
-- [ ] T010 Add `policy.Load(policyPath, sopsPath, operatorSigners)` in `internal/policy/load.go`: reads both files and signatures, checks signatures against the given operator keys, runs `Check` and the hash check, returns the loaded trust of data-model.md (Loaded trust) or every reason it is not loadable; tests in `internal/policy/load_test.go`
+- [X] T008 [P] Write tests in `internal/policy/f86_test.go` for `serial` and `sops_config_sha256`: missing, wrong type, sign, leading zero, `_`, out of range, uppercase hex; the hash check against `.sops.yaml` bytes; `CheckOrder(base, next)` (data-model.md Policy.serial, Policy.sops_config_sha256)
+- [X] T009 Implement both keys in `internal/policy/parse.go`, the hash check in `internal/policy/check.go`, and `policy.CheckOrder` in `internal/policy/order.go`. Both keys are parsed and validated when present; a policy without them still parses until T023 gives every milestone 3 fixture both keys, when T022 makes them required (so the milestone 3 suite stays green between phases). `CheckSopsConfig` already refuses a policy without the hash, and `CheckOrder` treats a base without a serial as first setup
+- [X] T010 Add `policy.Load(policyPath, sopsPath, operatorSigners)` in `internal/policy/load.go`: reads both files and signatures, checks signatures against the given operator keys, runs `Check` and the hash check, returns the loaded trust of data-model.md (Loaded trust) or every reason it is not loadable; tests in `internal/policy/load_test.go`
 
 ### Minter signing in `internal/sign` (research R2)
 
-- [ ] T011 [P] Write tests in `internal/sign/minter_test.go`: `GenerateKey` makes an ed25519 pair with mode 0600 and a `.pub`; `SignAs` output verifies with `ssh-keygen -Y verify` under `mintmark/v1`; stderr is captured, never written to the process's; a hung `ssh-keygen` (fake on `PATH`) is stopped by the context timeout; the private key file is never opened by the test process (milestone 3's watch)
-- [ ] T012 Implement `sign.GenerateKey(ctx, path, comment)` and `sign.SignAs(ctx, keyPath, namespace, msg)` in `internal/sign/minter.go`
+- [X] T011 [P] Write tests in `internal/sign/minter_test.go`: `GenerateKey` makes an ed25519 pair with mode 0600 and a `.pub`; `SignAs` output verifies with `ssh-keygen -Y verify` under `mintmark/v1`; stderr is captured, never written to the process's; a hung `ssh-keygen` (fake on `PATH`) is stopped by the context timeout; the private key file is never opened by the test process (milestone 3's watch)
+- [X] T012 Implement `sign.GenerateKey(ctx, path, comment)` and `sign.SignAs(ctx, keyPath, namespace, msg)` in `internal/sign/minter.go`
 
 ### `internal/mint` request grammar and generators (research R5, R6; contract: [mint-api.md](contracts/mint-api.md))
 
-- [ ] T013 [P] Write tests in `internal/mint/request_test.go` for every 5.2 rule and every step-5 refusal of the contract (duplicate key at depth, invalid UTF-8, unknown field, wrong type, trailing data), each failure naming the JSON path and rule and never the value; plus `FuzzRequestParse` asserting no panic and no submitted string in any error
-- [ ] T014 Implement `mint.ParseRequest(body, policy)` in `internal/mint/request.go` (duplicate-key token walk, then strict decode, then validation in contract order, service prefix per F64)
-- [ ] T015 [P] Write tests in `internal/mint/generate_test.go`: each type's length, alphabet and bounds; alphanumeric chi-square over 100,000 characters; UUID version and variant bits; no `$`, quote, space or `#` in any output
-- [ ] T016 Implement the generators of F3 in `internal/mint/generate.go` with `crypto/rand` only and rejection sampling (research R6)
+- [X] T013 [P] Write tests in `internal/mint/request_test.go` for every 5.2 rule and every step-5 refusal of the contract (duplicate key at depth, invalid UTF-8, unknown field, wrong type, trailing data), each failure naming the JSON path and rule and never the value; plus `FuzzRequestParse` asserting no panic and no submitted string in any error
+- [X] T014 Implement `mint.ParseRequest(body, policy)` in `internal/mint/request.go` (one token walk that finds duplicate keys, unknown fields, wrong types and trailing data with their exact paths, then validation in contract order, service prefix per F64). An unknown field is reported at its containing object's path (`secrets[0]`), so no submitted key name appears in an error; a `\u` escape of a lone surrogate is refused rather than decoded as U+FFFD
+- [X] T015 [P] Write tests in `internal/mint/generate_test.go`: each type's length, alphabet and bounds; alphanumeric chi-square over 100,000 characters; UUID version and variant bits; no `$`, quote, space or `#` in any output
+- [X] T016 Implement the generators of F3 in `internal/mint/generate.go` with `crypto/rand` only and rejection sampling (research R6)
 
 **Checkpoint**: config, policy F86 keys, minter signing, request parsing and generation all pass their tests; nothing serves yet.
 

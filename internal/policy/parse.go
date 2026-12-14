@@ -5,16 +5,15 @@
 package policy
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"path"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/StudlySpud/mintmark/internal/yamlstrict"
 )
 
 // MaxSize bounds a policy file.
@@ -29,6 +28,7 @@ const (
 	MaxRecipientLen       = 4096
 	MaxTemplateLen        = 512
 	MaxSopsConfigFileLen  = 4096
+	MaxSerial             = 1<<53 - 1
 )
 
 // Values of operator_recipient_check.
@@ -62,7 +62,13 @@ type Host struct {
 }
 
 // Policy is a parsed policy.yaml (data-model.md Policy).
+//
+// Serial and SopsConfigSHA256 order signed policies and bind .sops.yaml to the policy (F86):
+// see CheckSopsConfig and CheckOrder. Serial is 0 and SopsConfigSHA256 empty when the policy
+// does not set them.
 type Policy struct {
+	Serial                 uint64
+	SopsConfigSHA256       string
 	PathTemplate           string
 	UnencryptedSuffixes    []string
 	RequireServicePrefix   bool
@@ -115,76 +121,30 @@ var (
 	hostName   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
 	suffixRule = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 	tmplSeg    = regexp.MustCompile(`^[a-z0-9._-]+$`)
+	sha256Hex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // Parse parses policy.yaml strictly: anything outside the contract fails, naming the line. The
 // recipients' validity is not checked here; Check does that, against .sops.yaml.
 func Parse(data []byte) (*Policy, error) {
-	switch {
-	case len(data) > MaxSize:
-		return nil, &Error{Msg: "file is larger than 1 MiB"}
-	case !utf8.Valid(data):
-		return nil, &Error{Msg: "file is not valid UTF-8"}
-	}
-	if i := bytes.IndexByte(data, '\r'); i >= 0 {
-		return nil, &Error{Line: bytes.Count(data[:i], []byte("\n")) + 1, Msg: "contains a carriage return: use LF line endings"}
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, &Error{Msg: "file is empty"}
+	root, err := yamlstrict.Root(data, MaxSize, "1 MiB")
+	if err != nil {
+		var e *yamlstrict.Error
+		if errors.As(err, &e) {
+			return nil, &Error{Line: e.Line, Msg: e.Msg}
 		}
-		return nil, &Error{Msg: "not valid YAML: " + yamlMsg(err)}
+		return nil, &Error{Msg: err.Error()}
 	}
-	var second yaml.Node
-	if err := dec.Decode(&second); !errors.Is(err, io.EOF) {
-		line := second.Line
-		if err != nil {
-			line = 0
-		}
-		return nil, &Error{Line: line, Msg: "the file must be one YAML document"}
-	}
-	if err := checkTree(&doc); err != nil {
-		return nil, err
-	}
-	if len(doc.Content) != 1 {
-		return nil, &Error{Msg: "file is empty"}
-	}
-	return parseTop(doc.Content[0])
+	return parseTop(root)
 }
 
-// yamlMsg strips the library's prefix from a YAML syntax error.
-func yamlMsg(err error) string {
-	return strings.TrimPrefix(err.Error(), "yaml: ")
-}
-
-// checkTree refuses, anywhere in the tree, anchors, aliases, explicit tags, merge keys and block
-// scalars, naming the line.
-func checkTree(n *yaml.Node) error {
-	switch {
-	case n.Kind == yaml.AliasNode:
-		return errAt(n, "aliases (*) are not allowed")
-	case n.Anchor != "":
-		return errAt(n, "anchors (&) are not allowed")
-	case n.Style&yaml.TaggedStyle != 0:
-		return errAt(n, "explicit tags (%s) are not allowed", n.Tag)
-	case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
-		return errAt(n, "block scalars (| or >) are not allowed: write the value on one line")
+// asError gives a yamlstrict error the policy's own type, so messages say "policy line N".
+func asError(err error) error {
+	var e *yamlstrict.Error
+	if errors.As(err, &e) {
+		return &Error{Line: e.Line, Msg: e.Msg}
 	}
-	if n.Kind == yaml.MappingNode {
-		for i := 0; i < len(n.Content); i += 2 {
-			if k := n.Content[i]; k.Tag == "!!merge" || (k.Kind == yaml.ScalarNode && k.Value == "<<" && k.Style == 0) {
-				return errAt(k, "merge keys (<<) are not allowed")
-			}
-		}
-	}
-	for _, c := range n.Content {
-		if err := checkTree(c); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // mapping returns n's keys and values in order, refusing anything but a mapping with string keys
@@ -329,6 +289,16 @@ func parseTop(root *yaml.Node) (*Policy, error) {
 				return nil, errAt(v, "operator_recipient_check must be error or warn")
 			}
 			p.OperatorRecipientCheck = s
+		case "serial":
+			if p.Serial, err = yamlstrict.Uint(v, k, MaxSerial); err != nil {
+				return nil, asError(err)
+			}
+		case "sops_config_sha256":
+			s, err := str(v, k)
+			if err != nil || !sha256Hex.MatchString(s) {
+				return nil, errAt(v, "sops_config_sha256 must be 64 lowercase hexadecimal characters, the SHA-256 of .sops.yaml")
+			}
+			p.SopsConfigSHA256 = s
 		case "hosts":
 			haveHosts = true
 			if err := parseHosts(v, p); err != nil {

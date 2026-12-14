@@ -1,6 +1,9 @@
 package policy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -241,4 +244,23 @@ func Describe(p *Policy, rules *sopsrules.Rules) []string {
 		out = append(out, fmt.Sprintf("%s: %d recipients from .sops.yaml rule %d", h.Name, len(rs), rules.RuleIndex(sample)+1))
 	}
 	return out
+}
+
+// SHA256 is the lowercase hex SHA-256 of data: how F86 names a .sops.yaml or a policy.
+func SHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// CheckSopsConfig applies F86's binding: sopsData, the .sops.yaml read beside the policy, must
+// be the exact bytes whose SHA-256 the policy names in sops_config_sha256. Every reader of the
+// policy runs it (policy check, verify, token create, serve).
+func CheckSopsConfig(p *Policy, sopsData []byte) error {
+	if p.SopsConfigSHA256 == "" {
+		return errors.New("the policy has no sops_config_sha256: sign the policy again with mintmark sign, which sets it")
+	}
+	if SHA256(sopsData) != p.SopsConfigSHA256 {
+		return errors.New(".sops.yaml does not match the policy's sops_config_sha256: sign them together (mintmark sign .mintmark/policy.yaml .sops.yaml)")
+	}
+	return nil
 }
