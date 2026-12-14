@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -165,6 +167,23 @@ func TestKit_US6_1_MintAndVerify(t *testing.T) {
 	}
 	if out, err := k.minterSh("status"); err == nil || !strings.Contains(out, "not running") {
 		t.Errorf("status after stop: %v %s", err, out)
+	}
+
+	// A stale pid file whose pid now belongs to another process (after a reboot, say): stop
+	// leaves that process alone.
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer other.Process.Kill()
+	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(other.Process.Pid)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := k.minterSh("stop"); err != nil || !strings.Contains(out, "not running") {
+		t.Errorf("minter.sh stop with a stale pid: %v %s", err, out)
+	}
+	if err := other.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Errorf("minter.sh stop signalled another process with the stale pid: %v", err)
 	}
 }
 

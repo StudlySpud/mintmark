@@ -63,8 +63,9 @@ if [ -e "$dir" ]; then
 			docker info >/dev/null 2>&1; then
 			"$dir/container.sh" reset >/dev/null 2>&1 || echo "note: could not remove the old kit's container data; see: docker volume ls" >&2
 		fi
-		if [ -f "$dir/minter/serve.pid" ]; then
-			kill "$(cat "$dir/minter/serve.pid")" 2>/dev/null || true
+		# minter.sh stops the old kit's minter only if its saved pid is still that minter.
+		if [ -x "$dir/minter.sh" ]; then
+			"$dir/minter.sh" stop >/dev/null 2>&1 || true
 		fi
 		rm -rf -- "$dir"
 	elif [ -n "$(ls -A -- "$dir")" ]; then

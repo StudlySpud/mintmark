@@ -601,7 +601,8 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
    ```
 
    With `signing_key_file` in `mintmark.yaml`, the minter does not generate a key: stop it,
-   move that file and its `.pub` aside, make a new pair in their place, and start it again:
+   move that file and its `.pub` aside, make a new pair in their place as the user the minter
+   runs as (it refuses a key that user cannot read, or that others can), and start it again:
 
    ```bash
    ssh-keygen -q -t ed25519 -N "" -C mint-01 -f <signing_key_file>

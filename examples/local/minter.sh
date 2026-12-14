@@ -21,7 +21,15 @@ die() {
 	echo "minter.sh: $*" >&2
 	exit 1
 }
-running() { [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
+# Running: the saved pid is alive and is this kit's minter. After a reboot the pid may belong
+# to some other process, which must never be signalled.
+running() {
+	[ -f "$pidfile" ] || return 1
+	case "$(ps -p "$(cat "$pidfile")" -o args= 2>/dev/null)" in
+	*"mintmark serve --config $m/mintmark.yaml"*) return 0 ;;
+	*) return 1 ;;
+	esac
+}
 
 case "${1:-}" in
 start)
