@@ -208,13 +208,32 @@ func TestNoFeatureSpecNumbersInOutput(t *testing.T) {
 }
 
 // confinedImports: packages that only some product directories may import (product spec N8,
-// F1). The minter's HTTP server lives in internal/serve alone, so no other package grows an
-// endpoint; and no product code imports math/rand, so every minted value and token comes from
-// crypto/rand.
+// F1). The minter's HTTP server and its sockets live in internal/serve alone, and no product
+// code brings in another server stack (x/net, gRPC), so no other package grows an endpoint; and
+// no product code imports math/rand, so every minted value and token comes from crypto/rand.
+// A path confines itself and everything under it (net/http covers net/http/httptest).
 var confinedImports = map[string][]string{
-	"net/http":     {"internal/serve/"},
-	"math/rand":    nil,
-	"math/rand/v2": nil,
+	"net":                    {"internal/serve/"},
+	"net/http":               {"internal/serve/"},
+	"golang.org/x/net":       nil,
+	"google.golang.org/grpc": nil,
+	"math/rand":              nil,
+}
+
+// confinedRule is the rule of confinedImports that covers path, if any: the longest entry that
+// is path or a parent of it, so net/http's rule, not net's, covers net/http/fcgi. net/netip and
+// net/url are other packages, not under net's rule.
+func confinedRule(path string) (string, bool) {
+	best := ""
+	for p := range confinedImports {
+		if (path == p || strings.HasPrefix(path, p+"/")) && len(p) > len(best) {
+			best = p
+		}
+	}
+	if best == "net" && path != "net" {
+		return "", false
+	}
+	return best, best != ""
 }
 
 // importViolations returns, for the import paths of a file at r, the confined ones r may not
@@ -222,10 +241,11 @@ var confinedImports = map[string][]string{
 func importViolations(r string, paths []string) []string {
 	var bad []string
 	for _, path := range paths {
-		dirs, confined := confinedImports[path]
+		rule, confined := confinedRule(path)
 		if !confined {
 			continue
 		}
+		dirs := confinedImports[rule]
 		ok := false
 		for _, d := range dirs {
 			ok = ok || strings.HasPrefix(r, d)
@@ -257,10 +277,11 @@ func TestConfinedImports(t *testing.T) {
 			}
 		}
 		for _, bad := range importViolations(r, paths) {
-			if dirs := confinedImports[bad]; len(dirs) > 0 {
+			rule, _ := confinedRule(bad)
+			if dirs := confinedImports[rule]; len(dirs) > 0 {
 				t.Errorf("%s imports %s, which only %s may", r, bad, strings.Join(dirs, ", "))
 			} else {
-				t.Errorf("%s imports %s, which no product code may: use crypto/rand", r, bad)
+				t.Errorf("%s imports %s, which no product code may", r, bad)
 			}
 		}
 	}
@@ -284,6 +305,20 @@ func TestConfinedImportsIsLive(t *testing.T) {
 		{"internal/mint/generate.go", "math/rand", true},
 		{"internal/tokens/token.go", "math/rand/v2", true},
 		{"internal/mint/generate.go", "crypto/rand", false},
+		{"internal/verify/verify.go", "net/http/httptest", true},
+		{"internal/verify/verify.go", "net/http/fcgi", true},
+		{"internal/verify/verify.go", "net/http/cgi", true},
+		{"internal/serve/http.go", "net/http/httptest", false},
+		{"internal/verify/verify.go", "net", true},
+		{"internal/serve/http.go", "net", false},
+		{"internal/config/config.go", "net/netip", false},
+		{"internal/config/config.go", "net/url", false},
+		{"internal/verify/verify.go", "golang.org/x/net/http2", true},
+		{"internal/serve/http.go", "golang.org/x/net/http2", true},
+		{"internal/verify/verify.go", "google.golang.org/grpc", true},
+		{"internal/verify/verify.go", "google.golang.org/grpc/credentials", true},
+		{"internal/verify/verify.go", "math/rand/v2", true},
+		{"internal/verify/verify.go", "golang.org/x/netx", false},
 	} {
 		if got := len(importViolations(c.file, []string{c.path})) > 0; got != c.bad {
 			t.Errorf("%s importing %s: refused %v, want %v", c.file, c.path, got, c.bad)

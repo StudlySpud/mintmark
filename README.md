@@ -182,7 +182,8 @@ Either **in the repository** at `.mintmark/policy.yaml`, where every command fin
 checks its signature on every change (recommended), or **elsewhere**, beside a minter installed
 by hand: then set `MINTMARK_POLICY=<file>` on your workstation, or pass `--policy`, and give
 `verify` in CI `--policy <file>` if it can reach it. `verify` never reads `MINTMARK_POLICY`, so
-CI's answer never depends on a workstation setting.
+CI's answer never depends on a workstation setting. Kept elsewhere, CI cannot see an older
+signed policy or `.sops.yaml` being put back; only the minter's serial check can.
 
 ### Checking signatures by hand
 
@@ -243,12 +244,17 @@ of the product spec shows for compose:
 docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
   --cap-drop ALL --security-opt no-new-privileges --ulimit core=0 \
   --memory 256m --memory-swap 256m \
-  -v /srv/mintmark/config:/config:ro -v mintmark-data:/data -p 127.0.0.1:8080:8080 mintmark
+  -v /srv/mintmark/config:/config:ro \
+  -v /srv/mintmark/repo/.sops.yaml:/repo/.sops.yaml:ro \
+  -v /srv/mintmark/repo/.sops.yaml.sig:/repo/.sops.yaml.sig:ro \
+  -v mintmark-data:/data -p 127.0.0.1:8080:8080 mintmark
 ```
 
 - **Configuration** is `/config/mintmark.yaml` (`name`, `repository`, and optionally `listen`)
-  beside the signed `policy.yaml`, `.sops.yaml` and their signatures
-  ([reference](docs/reference/mintmark-config.md)). The minter starts **not ready** and logs why
+  beside the signed `policy.yaml` and `policy.yaml.sig`
+  ([reference](docs/reference/mintmark-config.md)). The signed `.sops.yaml` and its `.sig` go
+  where the policy's `sops_config_file` says, `/repo/.sops.yaml` in the examples, as mounted
+  above. The minter starts **not ready** and logs why
   until it trusts an operator key (`docker exec mintmark mintmark operator-key add ...`) and has
   a validly signed policy and `.sops.yaml`.
 - **Its signing key** is generated on first start. `docker exec mintmark mintmark signing-key
@@ -263,8 +269,11 @@ docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,no
 - **TLS:** put it behind a reverse proxy that terminates TLS for now; native TLS, with
   certificate reload, comes in milestone 5. Keep it off the public internet either way.
 - **Its host:** the minter holds each value in memory for an instant. The flags above turn off
-  crash dumps and swap for the container (`--memory` equal to `--memory-swap`); without a
-  container, turn swap off on the host or encrypt it. Root on the host can read the minter's
+  crash dumps and swap for the container (`--memory` equal to `--memory-swap`). Some hosts
+  ignore the swap limit silently: check that
+  `docker exec mintmark cat /sys/fs/cgroup/memory.swap.max` prints `0` (the operator guide's
+  "The minter's host" has the details). Without a container, or where that check fails, turn
+  swap off on the host or encrypt it. Root on the host can read the minter's
   memory, so treat the host like any that holds credentials.
 
 The [operator guide](docs/operator-guide.md) has the full first setup, and runbooks for issuing,

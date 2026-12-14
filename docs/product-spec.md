@@ -1919,7 +1919,7 @@ services:
       - ../../.sops.yaml:/repo/.sops.yaml:ro
       - ../../.sops.yaml.sig:/repo/.sops.yaml.sig:ro
       - ./data/mintmark:/data
-    healthcheck:
+    healthcheck:                                # from milestone 5 (N15); leave it out before
       test: ["CMD", "/mintmark", "healthcheck"]
       interval: 60s
       timeout: 5s
@@ -2680,7 +2680,8 @@ own changes are in `CHANGELOG.md`.
   signing key protects only against a lost or retired key, never a copied one, which can
   backdate `minted_at`: a copied key is removed and its rotatable files re-minted, and its
   `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
-  phase 8 review.
+  phase 8 review. The 7.4 compose entry's `healthcheck` is marked as arriving with
+  `mintmark healthcheck` in milestone 5 (N15).
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

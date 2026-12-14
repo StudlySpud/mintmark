@@ -213,7 +213,9 @@ that, CI checks everything against the keys the base branch holds.
    Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
 
 7. **Start the minter and trust your key on it.** Deploy the container as in section 7.4 of the
-   product spec (the test kit's `compose.yaml` is a working example), with an empty `/data`. It
+   product spec, with an empty `/data`, but leave out its `healthcheck:` until milestone 5: the
+   `mintmark healthcheck` command it runs does not exist yet, so the container would show as
+   unhealthy for good. The test kit's `compose.yaml` is a working example without it. It
    starts, generates its signing key, and stays **not ready** until it trusts an operator key:
 
    ```bash

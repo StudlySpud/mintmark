@@ -26,7 +26,7 @@ func TestServe_SC004_Performance(t *testing.T) {
 	if d := time.Since(began); d > time.Second {
 		t.Errorf("start to first answer: %s, want under 1 s", d)
 	}
-	t.Logf("idle memory after start: %.1f MB", float64(rssBytes(t, m))/(1<<20))
+	logMemory(t, m, "after start")
 
 	one := `{"host":"app-host-01","service":"one","secrets":[{"name":"ONE_SECRET","type":"base64","bytes":32,"rotation":"allowed"}]}`
 	began = time.Now()
@@ -49,29 +49,45 @@ func TestServe_SC004_Performance(t *testing.T) {
 	}
 
 	time.Sleep(time.Second) // idle
-	if rss := rssBytes(t, m); rss > 50<<20 {
-		t.Errorf("idle memory after the mints: %d MB, want under 50 MB", rss>>20)
-	} else {
-		t.Logf("idle memory after the mints: %.1f MB", float64(rss)/(1<<20))
+	if rss := logMemory(t, m, "after the mints"); rss > 50<<20 {
+		t.Errorf("idle memory after the mints: %d MB, want under 50 MB (N23 limits the total)", rss>>20)
 	}
 }
 
-// rssBytes is the minter's resident memory, from /proc (Linux, as the operator-key tests are).
-func rssBytes(t *testing.T, m *testkit.Minter) int64 {
+// logMemory logs the minter's resident memory, the total (VmRSS, which N23 limits) beside its
+// working memory (RssAnon) and the program's own mapped code (RssFile), so a failure says which
+// grew; and returns the total in bytes.
+func logMemory(t *testing.T, m *testkit.Minter, when string) int64 {
+	t.Helper()
+	v := procStatus(t, m)
+	mb := func(k string) float64 { return float64(v[k]) / (1 << 20) }
+	t.Logf("idle memory %s: %.1f MB total (working memory %.1f MB, program code %.1f MB)",
+		when, mb("VmRSS"), mb("RssAnon"), mb("RssFile"))
+	return v["VmRSS"]
+}
+
+// procStatus reads the minter's memory figures, in bytes, from /proc (Linux, as the
+// operator-key tests are).
+func procStatus(t *testing.T, m *testkit.Minter) map[string]int64 {
 	t.Helper()
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", m.Pid()))
 	if err != nil {
 		t.Fatal(err)
 	}
+	v := map[string]int64{}
 	for _, l := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(l, "VmRSS:"); ok {
-			kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return kb << 10
+		k, val, ok := strings.Cut(l, ":")
+		if !ok || (k != "VmRSS" && k != "RssAnon" && k != "RssFile") {
+			continue
 		}
+		kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(val), " kB"), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v[k] = kb << 10
 	}
-	t.Fatal("no VmRSS in /proc status")
-	return 0
+	if _, ok := v["VmRSS"]; !ok {
+		t.Fatal("no VmRSS in /proc status")
+	}
+	return v
 }
