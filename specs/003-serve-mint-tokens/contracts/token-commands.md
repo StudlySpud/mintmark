@@ -1,0 +1,58 @@
+# Contract: `mintmark token` and the token store
+
+## Commands
+
+```text
+mintmark token create --name <name> --hosts <h1,h2,…> [--expires <dur> | --no-expiry]
+                      [--config <file>] [--policy <file>] [--data-dir <dir>]
+mintmark token list   [--json] [--data-dir <dir>]
+mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
+```
+
+- `--name`: `^[a-z0-9][a-z0-9-]{0,62}$`, unique among every token ever created (F19).
+- `--hosts`: 1 to 256 host names, comma-separated, no spaces, no duplicates; each must be named
+  in the validly signed policy, loaded as `serve` loads it (F22, research R11). Unknown host:
+  exit 1, `"host <h> is not in the signed policy; sign the policy change first"`. No valid policy:
+  exit 1 with the loader's reason.
+- `--expires`: `<n>d`, `<n>h`, 1 hour to 3,650 days; default `365d`. `--no-expiry` and
+  `--expires` together: refused (F23).
+- `create` prints, once:
+
+  ```text
+  token: mmk_tok_7Q2mX4_<43 characters>
+  id: tok_7Q2mX4
+  name: agent-cloud
+  hosts: app-host-01, app-host-02
+  expires: 2027-12-14T01:40:00Z
+  This token is shown once. Store it now.
+  ```
+
+  The token line goes to stdout alone when stdout is not a terminal; the rest to stderr.
+- `list` prints a table (`id`, `name`, `hosts`, `created`, `expires` or `never`, `last used` or
+  `never`, `status`: `active`, `expired` or `revoked`), oldest first; `--json` gives the same as an
+  array. Never a token or a hash.
+- `revoke <id>`: marks it revoked with the time; an unknown id or an already-revoked token: exit 1.
+- `revoke --all`: lists the active tokens, asks `revoke all N tokens? [y/N]` (or `--yes`), revokes
+  them all. With none active: says so, exit 0. This is the emergency stop (F24).
+- Each command's `--help` names its runbook in the operator guide (F80).
+
+## `tokens.json`
+
+```json
+{"version":1,"tokens":[
+ {"id":"tok_7Q2mX4","name":"agent-cloud","sha256":"<64 hex>","hosts":["app-host-01","app-host-02"],
+  "created":"2026-12-14T01:40:00Z","expires":"2027-12-14T01:40:00Z","revoked":null}]}
+```
+
+`expires` is `null` for `--no-expiry`; `revoked` a time or `null`. Parsed strictly (unknown
+fields, duplicate keys or ids or names fail: the minter is then not ready and the commands refuse,
+never rewriting a file they cannot read).
+
+Id: `tok_` + 6 characters from `[A-Za-z0-9]`, unique. Secret: 32 bytes from `crypto/rand`,
+base64url without padding (43 characters). Token: `mmk_` + id + `_` + secret. `sha256`: hex of
+SHA-256 over the whole token string (F21).
+
+## `token-usage.json`
+
+`{"version":1,"last_used":{"tok_7Q2mX4":"2026-12-14T02:00:00Z"}}`, written by `serve` at most
+once a minute and at shutdown, under `tokens.lock`.

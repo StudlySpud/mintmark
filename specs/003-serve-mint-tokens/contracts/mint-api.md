@@ -1,0 +1,72 @@
+# Contract: the minter's HTTP API in milestone 4
+
+Sections 5.1 to 5.4 of the product spec are the contract; this file fixes what they leave open
+and what this milestone routes. Milestone 5 adds the other endpoints of 5.1.
+
+## Routes
+
+| Method and path | Auth | This milestone |
+|---|---|---|
+| `POST /v1/mint` | Bearer token | yes |
+| `GET /v1/signing-key` | none | yes |
+| anything else | | `404`, empty body; a routed path with another method: `405`, empty body, `Allow` set |
+
+Every response: `Cache-Control: no-store`; no `Server` header; JSON bodies are
+`application/json; charset=utf-8` and end with one `\n`.
+
+## `POST /v1/mint`
+
+Processing order, each step answering with the first failure:
+
+1. `Authorization: Bearer <token>`: exactly one header, exactly that scheme and one space; token
+   grammar `^mmk_tok_[A-Za-z0-9]{6}_[A-Za-z0-9_-]{43}$`. Missing, malformed, unknown, expired or
+   revoked → `401 unauthorized`, detail `"missing or invalid token"`, and
+   `WWW-Authenticate: Bearer`.
+2. Not ready (6.3) → `503 not_ready`, detail `"the minter is not ready; see its log"`.
+3. `Content-Type` is exactly `application/json`, optionally `; charset=utf-8` (case-insensitive
+   parameter name and value) → else `415 unsupported_media_type`.
+4. Body over 16,384 bytes → `413 too_large`.
+5. Body not valid UTF-8, not one JSON object, duplicate key at any depth, unknown field, wrong
+   type, or trailing data → `400 invalid_request`, detail naming the JSON path (`secrets[2].name`)
+   and the rule (`"unknown field"`, `"duplicate key"`, `"must be a string"`).
+6. Field rules of 5.2, in field order (`host`, `service`, then each secret in order: `name`,
+   `type`, `bytes`/`length`, `rotation`, `comment`) → `400 invalid_request` naming the path and
+   the rule (`"must match ^[A-Z][A-Z0-9_]{0,63}$"`, `"must start with MYAPP_"`, `"duplicate
+   name"`). Never the submitted value.
+7. `host` not in the policy, or not in the token's hosts → `403 host_not_permitted`, detail
+   `"host not permitted for this token"` (one response for both, F27).
+8. Mint each secret (generate, render, encrypt, check, sign). Any failure → `500 internal`,
+   detail `"internal error"`, cause in the log with the request id; no file in the response.
+
+`request_id` is a random UUID v4 made at step 1 and present in every response body after
+routing, errors included, and in the log line.
+
+Service prefix (F64): with `require_service_prefix`, a name must start with the service in upper
+case with `-` turned into `_`, followed by `_` (`myapp` → `MYAPP_`, `my-app` → `MY_APP_`).
+
+### `201 Created`
+
+As 5.3. `signing_key_fingerprint` is `SHA256:` and the unpadded base64 of the public key's
+SHA-256, as `ssh-keygen -l` prints it. `receipt_path` is `path` + `.mint`. `file` and `receipt`
+are the exact bytes to write, LF line endings, each ending with `\n`.
+
+### Dry run (F9)
+
+`"dry_run": true` passes steps 1 to 7 and answers `200 OK`:
+
+```json
+{"request_id":"…","dry_run":true,"files":[{"name":"…","rotation":"allowed","path":"…","receipt_path":"…"}]}
+```
+
+Nothing is generated, encrypted or signed.
+
+## `GET /v1/signing-key`
+
+No auth; answers even when not ready, once the key is loaded (else `503 not_ready`).
+
+```json
+{"name":"mint-01","public_key":"ssh-ed25519 AAAA…","fingerprint":"SHA256:…",
+ "allowed_signers":"mint-01 namespaces=\"mintmark/v1\" ssh-ed25519 AAAA…"}
+```
+
+The same four values, as `key: value` lines, are what `mintmark signing-key show` prints.
