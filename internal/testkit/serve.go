@@ -3,6 +3,7 @@ package testkit
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -320,6 +321,9 @@ func (m *Minter) Do(method, path, token, contentType string, body []byte) Respon
 	m.mu.Lock()
 	m.bodies = append(m.bodies, b)
 	m.mu.Unlock()
+	if err := CheckResponseHeaders(resp.StatusCode, resp.Header, b); err != nil {
+		m.t.Errorf("%s %s: %d: %v", method, path, resp.StatusCode, err)
+	}
 	return Response{Status: resp.StatusCode, Header: resp.Header, Body: b}
 }
 
@@ -331,3 +335,35 @@ func (m *Minter) Mint(token string, request []byte) Response {
 
 // String describes the minter for failure messages.
 func (m *Minter) String() string { return fmt.Sprintf("minter at %s (pid %d)", m.URL, m.Pid()) }
+
+// CheckResponseHeaders applies contract mint-api.md's rules for every response (N9), so every
+// request a test sends through Minter.Do is checked: Cache-Control: no-store; no Server header;
+// a body, when there is one, is JSON as application/json; charset=utf-8 ending with one "\n";
+// a 401 says WWW-Authenticate: Bearer; a 405 names Allow.
+func CheckResponseHeaders(status int, h http.Header, body []byte) error {
+	var problems []string
+	if v := h.Values("Cache-Control"); len(v) != 1 || v[0] != "no-store" {
+		problems = append(problems, fmt.Sprintf("Cache-Control %q, want no-store", v))
+	}
+	if v := h.Values("Server"); len(v) != 0 {
+		problems = append(problems, fmt.Sprintf("a Server header %q", v))
+	}
+	if len(body) > 0 {
+		if v := h.Get("Content-Type"); v != "application/json; charset=utf-8" {
+			problems = append(problems, fmt.Sprintf("Content-Type %q for a body", v))
+		}
+		if !bytes.HasSuffix(body, []byte("\n")) || bytes.HasSuffix(body, []byte("\n\n")) || !json.Valid(body) {
+			problems = append(problems, "the body is not one JSON value ending with one newline")
+		}
+	}
+	if status == http.StatusUnauthorized && h.Get("WWW-Authenticate") != "Bearer" {
+		problems = append(problems, "a 401 without WWW-Authenticate: Bearer")
+	}
+	if status == http.StatusMethodNotAllowed && h.Get("Allow") == "" {
+		problems = append(problems, "a 405 without Allow")
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}

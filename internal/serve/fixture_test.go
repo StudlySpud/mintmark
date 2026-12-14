@@ -24,7 +24,8 @@ type fixture struct {
 	hostKey, opAgeKey string // age identity files: app-host-01's and the operator recipient's
 	opAge             string // the operator recipient
 
-	sopsConfig string // --sops-config; empty: the repository's .sops.yaml
+	sopsConfig string   // --sops-config; empty: the repository's .sops.yaml
+	env        []string // added to the minter's environment
 }
 
 const baseConfig = "name: mint-01\nrepository: " + testkit.TestRepository + "\nlisten: \"{{listen}}\"\n"
@@ -75,7 +76,7 @@ func (f *fixture) opts() testkit.ServeOptions {
 		sops = f.repo.Path(".sops.yaml")
 	}
 	return testkit.ServeOptions{Config: f.config, Policy: f.repo.Path(".mintmark/policy.yaml"),
-		SopsConfig: sops, DataDir: f.data}
+		SopsConfig: sops, DataDir: f.data, Env: f.env}
 }
 
 // start starts the minter and waits until it answers.

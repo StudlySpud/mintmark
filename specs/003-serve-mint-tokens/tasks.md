@@ -189,15 +189,15 @@ of work).
 
 ### Tests for User Story 2
 
-- [ ] T050 [P] [US2] Write `TestMint_5_2_EachRuleRefused` (table of every 5.2 counterexample, each `400` naming path and rule, no value echoed, nothing minted, no `mint` line with hashes) in `internal/serve/refuse_test.go` (US2/AC3)
-- [ ] T051 [P] [US2] Write `TestMint_F27_UnknownHostSameAsUnpermitted`, `TestMint_5_4_TooLarge`, `TestMint_5_4_UnsupportedMediaType`, `TestMint_5_4_NotReadyAfterAuth` and `TestServe_5_1_UnroutedAndMethods` in `internal/serve/refuse_test.go` (US2/AC2, AC4, AC5)
-- [ ] T052 [P] [US2] Write `TestMint_F9_DryRunGeneratesNothing` and `TestServe_N9_Headers` (every response of every test above) in `internal/serve/dryrun_test.go` (US2/AC6, AC7)
-- [ ] T053 [P] [US2] Write `TestMint_F29_NonAgeRecipientRule` (not ready at load) and `TestMint_5_4_InternalErrorNoFiles` (a fake `ssh-keygen` on `PATH` that signs the first secret and fails the second: `500`, no file, cause in the log only) in `internal/serve/refuse_test.go` (edge cases)
+- [X] T050 [P] [US2] Write `TestMint_5_2_EachRuleRefused` (table of every 5.2 counterexample, each `400` naming path and rule, no value echoed, nothing minted, no `mint` line with hashes) in `internal/serve/refuse_test.go` (US2/AC3)
+- [X] T051 [P] [US2] Write `TestMint_F27_UnknownHostSameAsUnpermitted`, `TestMint_5_4_TooLarge`, `TestMint_5_4_UnsupportedMediaType`, `TestMint_5_4_NotReadyAfterAuth` and `TestServe_5_1_UnroutedAndMethods` in `internal/serve/refuse_test.go` (US2/AC2, AC4, AC5)
+- [X] T052 [P] [US2] Write `TestMint_F9_DryRunGeneratesNothing` and `TestServe_N9_Headers` (every response of every test above) in `internal/serve/dryrun_test.go` (US2/AC6, AC7)
+- [X] T053 [P] [US2] Write `TestMint_F29_NonAgeRecipientRule` (not ready at load) and `TestMint_5_4_InternalErrorNoFiles` (a fake `ssh-keygen` on `PATH` that signs the first secret and fails the second: `500`, no file, cause in the log only) in `internal/serve/refuse_test.go` (edge cases)
 
 ### Implementation for User Story 2
 
-- [ ] T054 [US2] Implement the error writer and the content-type, size, dry-run and host-permission steps of contract `mint-api.md` in `internal/serve/errors.go` and `internal/serve/mint.go` (Phase 6 built these steps in T049; what remains is the full test tables T050–T053 and any gaps they show)
-- [ ] T055 [US2] Make every error path log by error type and field path only, never `%v` of a SOPS or request error that may hold input, in `internal/serve/mint.go` and `internal/mint/mint.go`
+- [X] T054 [US2] Implement the error writer and the content-type, size, dry-run and host-permission steps of contract `mint-api.md` in `internal/serve/mint.go`, with the error writer in `internal/serve/http.go` (Phase 6 built these steps in T049; T050–T053 found no gap; every response's headers are now checked by `testkit.CheckResponseHeaders` in `Minter.Do`)
+- [X] T055 [US2] Make every error path log by error type and field path only, never `%v` of a SOPS or request error that may hold input, in `internal/serve/mint.go` and `internal/mint/mint.go`
 
 **Checkpoint**: every counterexample is refused as the contract says; leak scans pass on every path.
 

@@ -3,6 +3,7 @@ package testkit
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -279,5 +280,35 @@ func TestStop_KillsChildrenAndReturns(t *testing.T) {
 	case <-done:
 	case <-time.After(40 * time.Second):
 		t.Fatal("Stop did not return")
+	}
+}
+
+// TestCheckResponseHeaders: the N9 check Minter.Do applies refuses each broken rule.
+func TestCheckResponseHeaders(t *testing.T) {
+	good := func() http.Header {
+		return http.Header{"Cache-Control": {"no-store"}, "Content-Type": {"application/json; charset=utf-8"}}
+	}
+	if err := CheckResponseHeaders(200, good(), []byte("{}\n")); err != nil {
+		t.Fatalf("good response refused: %v", err)
+	}
+	for name, c := range map[string]struct {
+		status int
+		change func(http.Header)
+		body   string
+	}{
+		"no Cache-Control":   {200, func(h http.Header) { h.Del("Cache-Control") }, "{}\n"},
+		"a Server header":    {200, func(h http.Header) { h.Set("Server", "x") }, "{}\n"},
+		"text body":          {200, func(h http.Header) { h.Set("Content-Type", "text/plain") }, "{}\n"},
+		"no newline":         {200, func(http.Header) {}, "{}"},
+		"two newlines":       {200, func(http.Header) {}, "{}\n\n"},
+		"not JSON":           {200, func(http.Header) {}, "x\n"},
+		"401 without Bearer": {401, func(http.Header) {}, "{}\n"},
+		"405 without Allow":  {405, func(http.Header) {}, ""},
+	} {
+		h := good()
+		c.change(h)
+		if err := CheckResponseHeaders(c.status, h, []byte(c.body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

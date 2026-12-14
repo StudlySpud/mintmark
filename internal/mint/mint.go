@@ -116,7 +116,9 @@ func mintOne(ctx context.Context, m Minting, req *Request, s Secret, f *File) er
 	}
 	rc := append(append(manifest, '\n'), sig...)
 	if _, err := receipt.Parse(rc); err != nil {
-		return fmt.Errorf("the receipt does not parse: %w", err)
+		// Fixed text: the parser's message may quote a field, such as the requester's comment
+		// (T055: errors name the step, never request input).
+		return errors.New("the receipt does not parse")
 	}
 	f.File, f.Receipt, f.ContentSHA256 = data, rc, parsed.ContentHash
 	return nil

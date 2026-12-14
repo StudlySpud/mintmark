@@ -72,6 +72,9 @@ func main() {
 	}
 	h := http.NewServeMux()
 	h.HandleFunc("/v1/signing-key", func(w http.ResponseWriter, _ *http.Request) {
+		// Headers as the real minter sends them: Minter.Do checks every response (N9).
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		fmt.Fprintln(w, `{"name":"fake"}`)
 	})
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Second}
