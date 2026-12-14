@@ -71,7 +71,8 @@ new connection receives, and the log.
    match the certificate, a group-readable key, or a certificate already expired), **Then** the
    minter keeps serving the previous pair and logs why the new one was refused (F30).
 5. **Given** a serving certificate that expires within 14 days, **Then** the minter logs a warning
-   at start, on each reload and once a day, and `/readyz` shows the expiry.
+   at start, on each reload and once a day, and `/readyz` shows the expiry and the warning
+   `tls_certificate_expiring`, still answering `200`.
 6. **Given** a plain HTTP request to a TLS listener, **Then** it gets no answer from Mintmark's
    handlers (the TLS handshake fails), so nothing is ever served without TLS by accident.
 
@@ -183,11 +184,16 @@ healthcheck` in the container in each state, with plain HTTP and with native TLS
    returns `200` and `ok` (N13).
 2. **Given** a ready minter, **When** `GET /readyz` is requested, **Then** it returns `200` with
    each check of N14 as `ok`, and the SHA-256 and signer of the loaded policy and `.sops.yaml`, and
-   the policy's `serial` (F82); **given** any failing check, `503` with that check `failing` and the
-   detail only in the log (N14).
+   the policy's `serial` (F82), and a `warnings` list, empty unless a warning code applies
+   (`audit_file_large`, `tls_certificate_expiring`); **given** any failing check, `503` with that
+   check `failing` and the detail only in the log (N14). A warning alone never makes it `503`.
 3. **Given** the container, **When** `mintmark healthcheck` runs, **Then** it calls `/readyz` on the
    minter's own listen address, over TLS when `tls` is configured (trusting exactly the configured
-   certificate), and exits `0` when ready and `1` otherwise, with no shell or `curl` (N15).
+   certificate), and exits `0` when ready and `1` otherwise, with no shell or `curl`; a warning
+   does not change its exit code (N15).
+5. **Given** a Gatus check on `/readyz` with the condition `len([BODY].warnings) == 0`, **Then** it
+   passes on a healthy minter and fails while any warning applies, so the operator is alerted
+   without the container being marked unhealthy.
 4. **Given** an external monitor polling both endpoints every minute, **Then** neither counts
    against any rate limit or adds noticeable load (N16).
 
@@ -358,9 +364,9 @@ each too-broad range.
 - A stolen valid token can still grow `/data/audit.jsonl`, but only as fast as the rate limits
   allow: at the defaults, about 250 MB a day for one token mint-flooding 32-secret requests, and
   about 1 GB a day at the global limit. Such a flood is loud in the log, and revoking the token
-  stops it. Proposed guard, pending the operator's confirmation: once the file passes 100 MB the
-  minter logs a warning once a day and `/readyz` shows its size, while readiness stays `200` and
-  nothing is ever deleted.
+  stops it. Guard (operator, 2026-12-14): once the file passes 100 MB the minter logs a warning
+  once a day and `/readyz` shows its size and the warning `audit_file_large`, while readiness
+  stays `200` and nothing is ever deleted.
 - A summary event must still say which address flooded, how many attempts, and over which minute,
   so a flood is visible without one line per attempt.
 - `mintmark healthcheck` in a container whose minter listens on all interfaces calls the loopback
@@ -433,7 +439,10 @@ each too-broad range.
 
 - **FR-013**: `GET /healthz` and `GET /readyz` MUST behave as N13 and N14 say, with `/readyz`
   reporting the loaded policy's `serial`, and the SHA-256 and signer of the policy and
-  `.sops.yaml`, and the TLS certificate's expiry when TLS is on (F82). Both MUST need no token and
+  `.sops.yaml`, the TLS certificate's expiry when TLS is on (F82), the size of
+  `/data/audit.jsonl`, and a `warnings` list of fixed codes (`audit_file_large` past 100 MB,
+  `tls_certificate_expiring` within 14 days of expiry), empty otherwise. A warning MUST NOT make
+  `/readyz` fail or `mintmark healthcheck` exit non-zero. Both endpoints MUST need no token and
   count against no rate limit.
 - **FR-014**: `mintmark healthcheck` MUST read the minter's configuration, call `/readyz` on its
   listen address through the loopback interface (over TLS trusting exactly the configured
@@ -500,7 +509,8 @@ each too-broad range.
 **Documentation, kit and tests**
 
 - **FR-028**: The operator guide MUST present native TLS and a reverse proxy as equal choices, with
-  a runbook for replacing the TLS certificate, one for reloading configuration and trust files,
+  a runbook for replacing the TLS certificate, a monitoring section (Komodo's health status from
+  `mintmark healthcheck`; Gatus checks for readiness and for `len([BODY].warnings) == 0`), one for reloading configuration and trust files,
   and the "updating the minter after a re-key" runbook revised to use reload and `minter-status`
   (F80, F82). The emergency-stop runbook MUST say that a request already running when
   `revoke --all` lands still finishes, within the total request time (F24). Every "arrives in
