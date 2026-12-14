@@ -90,13 +90,14 @@ func TestRekey_US5_1_ReplaceHostKey(t *testing.T) {
 	}
 	for _, want := range []string{"app-host-02: 1 file minted, 1 file sealed", "    + age1pq", "    - age1pq",
 		"updatekeys  " + host2Minted, "updatekeys  " + host2Sealed, "reseal      " + host2Sealed,
-		"signed .sops.yaml", "verified:", "F82", "F67"} {
+		"signed .sops.yaml", "signed .mintmark/policy.yaml", "verified:", "F82", "F67"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("output lacks %q:\n%s", want, res.stdout)
 		}
 	}
 	got := changed(before, r.snapshot(t, rekeyWatched...))
-	want := []string{host2Minted, host2Sealed, host2Sealed + ".seal", ".sops.yaml.sig"}
+	// F86: signing .sops.yaml signs the policy too, with the next serial and the new hash.
+	want := []string{host2Minted, host2Sealed, host2Sealed + ".seal", ".sops.yaml.sig", ".mintmark/policy.yaml", ".mintmark/policy.yaml.sig"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("changed %v, want %v", got, want)
 	}

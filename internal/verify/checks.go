@@ -48,6 +48,7 @@ type checker struct {
 	base         *tree           // the base commit's files, with --base; nil otherwise
 	baseCommit   *gitread.Commit // the base commit, with --base
 	baseRef      string          // --base as given
+	repository   string          // --repository: the policy must name it (F86); "" when not given
 
 	receipts    map[string]*receipt.Receipt   // by receipt path
 	files       map[string]*sopsfile.File     // minted dotenv secret files, by path

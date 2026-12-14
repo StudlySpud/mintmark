@@ -89,7 +89,9 @@ git -C "$repo" config user.email "kit@example.com"
 		echo "    age: '$(recipient "$h"),$op,$master'"
 	done
 } >"$repo/.sops.yaml"
+# mintmark sign adds serial and sops_config_sha256 (F86); repository names this repository.
 cat >"$repo/.mintmark/policy.yaml" <<POLICY
+repository: local/infra
 output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
 sops_config_file: /repo/.sops.yaml

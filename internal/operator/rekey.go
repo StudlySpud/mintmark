@@ -11,6 +11,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/recipient"
+	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 )
@@ -48,7 +49,20 @@ func Rekey(io *IO, o RekeyOptions) int {
 	}
 	policyPath := PolicyPath(io, repo, o.Policy)
 	sopsPath := filepath.Join(repo, ".sops.yaml")
-	ok, err := CheckPolicyFiles(io, policyPath, sopsPath)
+	policyData, err := os.ReadFile(policyPath)
+	if err != nil {
+		return report(io, CannotRun("cannot read the policy: %v", err))
+	}
+	sopsData, err := os.ReadFile(sopsPath)
+	if err != nil {
+		return report(io, CannotRun("cannot read .sops.yaml: %v", err))
+	}
+	// F86: the policy is checked as rekey will sign it, naming the edited .sops.yaml's hash.
+	stamped, stamp, err := policy.SetSigned(policyData, policy.SHA256(sopsData))
+	if err != nil {
+		return report(io, CannotRun("%s: %v", displayPath(repo, policyPath), err))
+	}
+	ok, err := CheckPolicyData(io, policyPath, stamped, sopsPath, sopsData)
 	if err != nil {
 		return report(io, err)
 	}
@@ -139,13 +153,21 @@ func Rekey(io *IO, o RekeyOptions) int {
 	}
 
 	var plan Plan
+	// F86: whenever either file needs signing, both are signed, the policy with the next serial
+	// and .sops.yaml's hash.
 	signSops := !signedNow(sopsPath, NSSops, op.signers)
-	signPolicy := !signedNow(policyPath, NSPolicy, op.signers)
+	signPolicy := signSops || !signedNow(policyPath, NSPolicy, op.signers) || policy.CheckSopsConfig(pol, sopsData) != nil
+	signSops = signSops || signPolicy
 	if signSops {
 		plan.Add("sign", ".sops.yaml", NSSops)
 	}
 	if signPolicy {
-		plan.Add("sign", displayPath(repo, policyPath), NSPolicy+", its content changed since it was signed")
+		from := "none"
+		if stamp.OldSerial > 0 {
+			from = fmt.Sprint(stamp.OldSerial)
+		}
+		plan.Add("update", displayPath(repo, policyPath), fmt.Sprintf("serial %s -> %d; sops_config_sha256 %s", from, stamp.NewSerial, stamp.SopsConfigSHA256))
+		plan.Add("sign", displayPath(repo, policyPath), NSPolicy)
 	}
 	printGroups(io, targets)
 	for _, t := range targets {
@@ -178,6 +200,11 @@ func Rekey(io *IO, o RekeyOptions) int {
 	}{{signSops, sopsPath, NSSops}, {signPolicy, policyPath, NSPolicy}} {
 		if !s.do {
 			continue
+		}
+		if s.ns == NSPolicy {
+			if err := signers.WriteAtomic(policyPath, stamped, 0o644); err != nil {
+				return report(io, Failed("writing %s: %v; nothing was re-keyed", policyPath, err))
+			}
 		}
 		if err := op.signWhole(s.path, s.ns); err != nil {
 			return report(io, Failed("signing %s: %v; nothing was re-keyed", s.path, err))

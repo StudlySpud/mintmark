@@ -34,6 +34,7 @@ func newResumeRepo(t *testing.T) *resumeRepo {
 	r.mintKey, mintPub = testkit.NewSigningKey(t)
 	r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", mintPub))
 	r.WriteOperatorSigners(strings.Replace(testkit.OperatorSigner(r.op.PublicKey), "operator ", "alice ", 1))
+	r.rules(r.a)
 	r.WritePolicy(`output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
 sops_config_file: /repo/.sops.yaml
@@ -45,7 +46,6 @@ hosts:
   app-host-02:
     recipients: sops_config
 `)
-	r.rules(r.a)
 	r.minted = "hosts/app-host-01/secrets/myapp/MYAPP_DB_KEY.env.sops"
 	testkit.Encrypt(t, r.Repo, r.minted, "MYAPP_DB_KEY", testkit.Canary("db"))
 	testkit.Mint(t, r.Repo, r.minted, r.mintKey, testkit.Fields{})

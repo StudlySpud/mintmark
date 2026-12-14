@@ -48,6 +48,14 @@ otherwise.
   after the signed policy adds it. It checks against the same validly signed policy the minter
   loads, and refuses when there is none. Product spec F22 changed first.
 
+### Session 2026-12-14
+
+- Q: Should a policy without the F86 keys still be accepted once, as an upgrade? → A: No. Nothing
+  has been deployed, so the keys are required from the start, with no upgrade path.
+- Q: Should a policy name its repository? → A: Yes. One operator key may sign policies for
+  several repositories, so the policy carries a signed `repository`, and every reader with an
+  expected repository refuses another. Product spec F86 changed first.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - An agent mints a secret it never sees, and CI accepts it (Priority: P1)
@@ -240,8 +248,12 @@ run `verify --base`, `policy check` and the minter against restored older files.
    not ready; with `serial` 8 it loads it and records 8 (F86).
 5. **Given** a minter with an empty data directory, **When** it loads a validly signed policy,
    **Then** it accepts it and logs its `serial` and hash, for the operator to check (F86, N24).
-6. **Given** a policy without `serial` or `sops_config_sha256`, or with a `serial` that is not a
-   positive integer, **When** any reader parses it, **Then** it fails naming the key (N3, F86).
+6. **Given** a policy without `serial`, `sops_config_sha256` or `repository`, or with a `serial`
+   that is not a positive integer, **When** any reader parses it, **Then** it fails naming the
+   key (N3, F86).
+7. **Given** a policy validly signed for repository `acme/other`, copied into `acme/app`, **When**
+   CI runs `verify --base main --repository acme/app` or a minter configured with `repository:
+   acme/app` loads it, **Then** it is refused, naming both repositories (F86).
 
 ---
 
@@ -386,9 +398,12 @@ quickstart, and walk both runbooks as written.
 
 **Signed trust files are ordered (F86)**
 
-- **FR-019**: The policy grammar MUST gain `serial` (a positive integer) and `sops_config_sha256`
-  (a lowercase hex SHA-256), both required; every reader MUST refuse a `.sops.yaml` whose hash
-  does not match (F86).
+- **FR-019**: The policy grammar MUST gain `serial` (a positive integer), `sops_config_sha256`
+  (a lowercase hex SHA-256) and `repository` (the repository's name), all required; every reader
+  MUST refuse a `.sops.yaml` whose hash does not match (F86).
+- **FR-019a**: `verify --base` MUST require `--repository`, and `verify` given it, the minter
+  (from `repository` in `mintmark.yaml`) and `token create` MUST refuse a policy naming another
+  repository (F86).
 - **FR-020**: `verify --base` MUST fail a changed policy whose `serial` is not greater than the
   base's, naming both serials (F86, F59).
 - **FR-021**: The minter MUST record in its data directory the greatest `serial` it has loaded,
@@ -478,9 +493,8 @@ quickstart, and walk both runbooks as written.
   for the kit's compose file only.
 - **The signing key is used through `ssh-keygen`**, which must therefore be present wherever the
   minter runs, the container image included (FR-005, invariant 2).
-- **Policy files made by milestone 3** carry no `serial` or `sops_config_sha256`. Since Mintmark is
-  not used in production before v1 (section 14), they are not migrated: they fail to parse with a
-  message saying to sign again with `mintmark sign`, which adds both.
+- **Policy files made by milestone 3** carry none of the F86 keys. Nothing was deployed, so they
+  are not migrated and there is no upgrade path: they fail to parse, naming the missing key.
 - Tokens stay in this feature spec; the task list will show whether to split them out (section
   14 allows it, as long as they land before minting is usable).
 - Versions stay at those pinned: SOPS 3.13.3, age 1.4.0, Go as in `go.mod`.

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/policy"
 	mintsigners "github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
@@ -60,8 +61,11 @@ const (
 
 // Options are the verifier's inputs.
 type Options struct {
-	Repo           string   // repository root
-	Base           string   // --base: compare with this ref, and read trust files from it (F59)
+	Repo string // repository root
+	Base string // --base: compare with this ref, and read trust files from it (F59)
+	// Repository is --repository: the repository CI is checking, from outside the change (such
+	// as $GITHUB_REPOSITORY). The policy must name it (F86). Required with Base.
+	Repository     string
 	Paths          []string // narrow checks 1 to 6 and 10 to these; empty means everything
 	AllowedSigners string   // a file outside the repository; empty means DefaultAllowedSigners
 	// OperatorSigners is a file outside the repository; empty means DefaultOperatorSigners, and
@@ -162,6 +166,13 @@ func Run(opts Options) *Verdict {
 		return usageError("%s is inside the Git checkout %s, not its top: give --repo the top of the checkout", root, top)
 	}
 
+	switch {
+	case opts.Base != "" && opts.Repository == "":
+		return usageError("--base needs --repository, the repository CI is checking, such as --repository \"$GITHUB_REPOSITORY\":\na signed policy names its repository, so one copied from another repository is refused (F86)")
+	case opts.Repository != "" && !policy.ValidRepository(opts.Repository):
+		return usageError("--repository %q is not a repository name such as acme/app", opts.Repository)
+	}
+
 	var base *gitread.Commit
 	var baseTree *tree
 	if opts.Base != "" {
@@ -255,7 +266,7 @@ func Run(opts Options) *Verdict {
 
 	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, opSigners: opSigners, opCheck: opCheck,
 		allowClassic: opts.AllowClassic, base: baseTree, baseCommit: base, baseRef: opts.Base,
-		policy: pol, baseRules: baseRules}
+		policy: pol, baseRules: baseRules, repository: opts.Repository}
 	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped", OperatorCheck: opCheck}
 	if base != nil {
 		v.Base = &Base{Ref: base.Ref(), Commit: base.ID()}

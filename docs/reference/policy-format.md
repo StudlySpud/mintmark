@@ -27,6 +27,9 @@ Exactly these keys, in any order. Any other key fails, naming it.
 
 | Key | Required | Type | Default | Rule |
 |---|---|---|---|---|
+| `repository` | yes | string | | the repository this policy belongs to, such as `acme/app`: 2 to 8 `/`-separated segments of `[A-Za-z0-9_][A-Za-z0-9._-]*` (each at most 100 bytes), at most 255 bytes; written once by the operator (F86) |
+| `serial` | yes | integer | | 1 to 9007199254740991, plain; set by `mintmark sign` and `rekey`, one more each time (F86) |
+| `sops_config_sha256` | yes | string | | 64 lowercase hex: SHA-256 of the `.sops.yaml` signed with the policy; set by `mintmark sign` and `rekey` (F86) |
 | `output` | yes | mapping | | see below |
 | `require_service_prefix` | no | bool | `true` | F64 |
 | `sops_config_file` | if any host uses `sops_config` | string | | absolute path, at most 4096 bytes, no NUL; the path **inside the minter's container**; only the minter reads it |

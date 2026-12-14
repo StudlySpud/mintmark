@@ -117,7 +117,9 @@ that, CI checks everything against the keys the base branch holds.
 
    Shows the key's type and fingerprint and asks. The entry is for the operator namespaces
    only, so it can never sign a receipt. Then write `.mintmark/policy.yaml` (see
-   [docs/reference/policy-format.md](reference/policy-format.md)) and make `.sops.yaml`'s rules
+   [docs/reference/policy-format.md](reference/policy-format.md)), starting with
+   `repository: <owner>/<name>`, this repository's name (`mintmark sign` adds `serial` and
+   `sops_config_sha256`), and make `.sops.yaml`'s rules
    cover each host's whole directory (`^hosts/app-host-01/.*`), listing the host's key and every
    operator recipient.
 
@@ -145,7 +147,7 @@ that, CI checks everything against the keys the base branch holds.
    `<file>.seal` beside each, signed by you. It decrypts nothing. Commit the seals: CI now checks
    them against the operator key on the base branch, and passes.
 
-5. **Make `mintmark verify --base <target branch>` a required check**, with a `CODEOWNERS` rule
+5. **Make `mintmark verify --base <target branch> --repository "$GITHUB_REPOSITORY"` a required check**, with a `CODEOWNERS` rule
    naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the

@@ -105,12 +105,19 @@ func CheckPolicyFiles(io *IO, policyPath, sopsPath string) (ok bool, err error) 
 	if err != nil {
 		return false, CannotRun("cannot read the policy: %v", err)
 	}
-	if len(data) > policy.MaxSize {
-		return false, CannotRun("%s is larger than 1 MiB", policyPath)
-	}
 	sopsData, err := os.ReadFile(sopsPath)
 	if err != nil {
 		return false, CannotRun("cannot read .sops.yaml: %v", err)
+	}
+	return CheckPolicyData(io, policyPath, data, sopsPath, sopsData)
+}
+
+// CheckPolicyData is CheckPolicyFiles on policy and .sops.yaml text already read, such as the
+// policy as mintmark sign is about to write it. Besides F62's checks it applies F86's binding:
+// .sops.yaml must be the file whose hash the policy names.
+func CheckPolicyData(io *IO, policyPath string, data []byte, sopsPath string, sopsData []byte) (ok bool, err error) {
+	if len(data) > policy.MaxSize {
+		return false, CannotRun("%s is larger than 1 MiB", policyPath)
 	}
 	rules, err := sopsrules.Load(sopsData)
 	if err != nil {
@@ -124,20 +131,26 @@ func CheckPolicyFiles(io *IO, policyPath, sopsPath string) (ok bool, err error) 
 		fmt.Fprintf(io.Stdout, "error: %s: %v. Fix the policy; nothing is guessed or repaired.\n", policyPath, err)
 		return false, nil
 	}
+	fmt.Fprintf(io.Stdout, "repository: %s\nserial: %d\n", p.Repository, p.Serial)
 	fmt.Fprintln(io.Stdout, "\nhosts:")
 	for _, l := range policy.Describe(p, rules) {
 		fmt.Fprintln(io.Stdout, "  "+l)
 	}
 	fs := policy.Check(p, rules)
-	if len(fs) > 0 {
+	hashErr := policy.CheckSopsConfig(p, sopsData)
+	if len(fs) > 0 || hashErr != nil {
 		fmt.Fprintln(io.Stdout)
 	}
 	for _, f := range fs {
 		fmt.Fprintln(io.Stdout, f.String())
 	}
 	e, w := fs.Count()
+	if hashErr != nil {
+		fmt.Fprintf(io.Stdout, "error: F86: %v\n", hashErr)
+		e++
+	}
 	fmt.Fprintf(io.Stdout, "\npolicy check: %s, %s\n", plural(e, "error"), plural(w, "warning"))
-	return !fs.HasErrors(), nil
+	return e == 0, nil
 }
 
 func plural(n int, word string) string {

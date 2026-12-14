@@ -2,6 +2,7 @@ package verify
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -13,6 +14,11 @@ func (f *sealFixture) writeSops(rules ...testkit.Rule) {
 	f.t.Helper()
 	f.r.WriteSopsYAML(rules...)
 	f.signSops(f.op.Signer())
+	// The policy records .sops.yaml's hash (F86): stamp and sign it with it, as mintmark sign does.
+	if _, err := os.Stat(f.r.Path(".mintmark/policy.yaml")); err == nil {
+		f.r.StampPolicy()
+		testkit.SignFile(f.t, f.r, ".mintmark/policy.yaml", f.op.Signer(), testkit.NSPolicy)
+	}
 }
 
 func (f *sealFixture) signSops(s testkit.OpSigner) {

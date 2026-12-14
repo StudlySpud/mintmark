@@ -847,28 +847,38 @@ or a recipient unless the operator signed it.
 - **F86 (must). Signed trust files are ordered.** An SSH signature covers only a file's bytes,
   so without more, every policy and `.sops.yaml` an operator ever signed, with a key still
   trusted, would stay valid for good, and Git history keeps them all. One restored from history
-  could bring back a recipient removed because it leaked (issue #20). So the policy carries two
-  more keys, both covered by its signature:
+  could bring back a recipient removed because it leaked (issue #20). And one operator key may
+  sign policies for several repositories, so a policy signed for one could be copied into
+  another. So the policy carries three more keys, all covered by its signature and all required:
   - **`serial`**: a positive integer, greater in each newly signed policy than in the one before;
-  - **`sops_config_sha256`**: the SHA-256 of the exact `.sops.yaml` the policy was signed with.
+  - **`sops_config_sha256`**: the SHA-256 of the exact `.sops.yaml` the policy was signed with;
+  - **`repository`**: the repository the policy belongs to, as its host names it (`acme/app`;
+    2 to 8 `/`-separated segments of `[A-Za-z0-9_][A-Za-z0-9._-]*`), compared exactly.
 
   Every reader of the policy (the minter, `mintmark policy check`, `verify`'s check 8) refuses
   it when `.sops.yaml` does not match `sops_config_sha256`, naming both files and saying to sign
   them together. `.sops.yaml` is therefore tied to one policy, and the policy's `serial` orders
-  them both:
-  - **CI**: under F59's signed exception, a changed policy must have a `serial` greater than the
-    base's. A changed `.sops.yaml` needs a changed policy, since its hash is in it. Restoring an
+  them both. A policy naming another `repository` than the one being checked is refused too.
+  The expected repository never comes from the change itself:
+  - **CI**: `verify --base` needs `--repository`, which the workflow takes from the CI system
+    (`--repository "$GITHUB_REPOSITORY"`); without `--base` it is optional. Under F59's signed
+    exception, a changed policy must have a `serial` greater than the base's; a policy new in
+    the change (none in the base) is first setup and may have any `serial`. A changed `.sops.yaml` needs a changed policy, since its hash is in it. Restoring an
     older pair fails on the `serial`; restoring an older `.sops.yaml` alone fails on the hash. Where
     the policy is kept outside the repository (F38), CI has no policy to order by, and only the
     minter enforces this.
-  - **The minter** records, in its data directory, the greatest `serial` it has loaded, with the
+  - **The minter** takes the expected repository from `repository` in `mintmark.yaml`
+    (section 6.2), and `mintmark token create` checks hosts against a policy that passes the
+    same check. It records, in its data directory, the greatest `serial` it has loaded, with the
     policy's hash. It refuses, as in F41, a policy with a lower `serial`, or the same `serial`
     with different bytes. A minter started with an empty data directory accepts any validly
     signed policy and logs its `serial`; the operator checks it against the repository (F82).
 
-  `mintmark sign` (F75) and `mintmark rekey` (F78) set both keys whenever they sign the policy,
-  so the operator never edits them by hand, and `rekey` signs the policy every time it signs
-  `.sops.yaml`. The signatures themselves are unchanged (`mintmark-policy/v1`,
+  `mintmark sign` (F75) and `mintmark rekey` (F78) set `serial` and `sops_config_sha256`
+  whenever they sign the policy, so the operator never edits them by hand; `sign` refuses
+  `.sops.yaml` without the policy, and `rekey` signs the policy every time it signs `.sops.yaml`.
+  The operator writes `repository` once, when creating the policy. There is no grammar without
+  these keys: Mintmark had no deployment before them. The signatures themselves are unchanged (`mintmark-policy/v1`,
   `mintmark-sops/v1`), and the policy still carries no signed time (F70).
 - **F43 (should).** `mintmark verify --operator-signers <file>` checks the `.sops.yaml` and policy
   signatures in CI as well, against an operator `allowed_signers` file in the repository. That file is then
@@ -1621,6 +1631,7 @@ hosts:                                     # no two may have identical recipient
 
 ```yaml
 name: mint-01            # this minter's name, in every receipt it signs (F84)
+repository: acme/infra   # the repository whose signed policy it serves (F86)
 listen: ":8080"
 
 # Requests arriving from these addresses may set X-Forwarded-For / X-Forwarded-Proto.
@@ -1644,7 +1655,8 @@ log:
 Two kinds of problem, handled differently:
 
 - **Fatal: the process exits.** The operational configuration does not parse, has unknown
-  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84); a supplied signing key file or the TLS key file is readable by group or others; the data directory is
+  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84) or a valid `repository`
+  (F86); a supplied signing key file or the TLS key file is readable by group or others; the data directory is
   not writable; or `/etc/sops/audit.yaml` exists (SOPS's own audit feature, out of scope,
   section 10). Nothing can be fixed from inside the container, so exiting is the honest signal.
 - **Not ready: the process stays up but mints nothing.** No operator key is trusted yet; the
@@ -2609,7 +2621,12 @@ own changes are in `CHANGELOG.md`.
   Its Debian packages are a named exception to pinning, and base images update monthly, with
   digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses or warns
   about a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
-  starting milestone 4.
+  starting milestone 4. The policy names its repository, checked by `verify` (`--repository`,
+  required with `--base`) and the minter (`repository` in `mintmark.yaml`), and shown by
+  `policy check`, so a
+  policy signed for one repository cannot be copied into another; the F86 keys are required
+  from the start, with no path for a policy without them, since nothing was deployed (F86, 6.2,
+  6.3). Decided while building milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

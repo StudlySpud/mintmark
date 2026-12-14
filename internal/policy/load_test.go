@@ -24,7 +24,8 @@ func newTrust(t *testing.T) *trust {
 	tr.policy, tr.sops = filepath.Join(tr.dir, "policy.yaml"), filepath.Join(tr.dir, ".sops.yaml")
 	sops := goodSops(k)
 	tr.write(t, tr.sops, sops, NamespaceSops)
-	tr.write(t, tr.policy, "serial: 7\nsops_config_sha256: "+SHA256([]byte(sops))+"\n"+goodPolicy(k, ""), NamespacePolicy)
+	pol := strings.Replace(goodPolicy(k, ""), "serial: 1\n", "serial: 7\n", 1)
+	tr.write(t, tr.policy, strings.Replace(pol, zeroHash, SHA256([]byte(sops)), 1), NamespacePolicy)
 	var err error
 	if tr.signers, err = sshsig.ParseOperatorSigners([]byte(testkit.OperatorSigner(tr.op.PublicKey) + "\n")); err != nil {
 		t.Fatal(err)
@@ -52,6 +53,22 @@ func (tr *trust) sign(t *testing.T, path, ns string, k testkit.OperatorKey) {
 	}
 }
 
+// dropLine removes the policy's line starting with prefix and signs it again.
+func (tr *trust) dropLine(t *testing.T, prefix string) {
+	t.Helper()
+	data, err := os.ReadFile(tr.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, l := range strings.SplitAfter(string(data), "\n") {
+		if !strings.HasPrefix(l, prefix) {
+			kept = append(kept, l)
+		}
+	}
+	tr.write(t, tr.policy, strings.Join(kept, ""), NamespacePolicy)
+}
+
 // wantReasons asserts Load refused, with a reason holding each of the strings.
 func wantReasons(t *testing.T, l *Loaded, reasons []string, contains ...string) {
 	t.Helper()
@@ -70,7 +87,7 @@ func wantReasons(t *testing.T, l *Loaded, reasons []string, contains ...string) 
 // TestLoad_Good: a signed, checked, bound pair loads, naming who signed each and its hash.
 func TestLoad_Good(t *testing.T) {
 	tr := newTrust(t)
-	l, reasons := Load(tr.policy, tr.sops, tr.signers)
+	l, reasons := Load(tr.policy, tr.sops, "acme/app", tr.signers)
 	if l == nil {
 		t.Fatalf("refused: %v", reasons)
 	}
@@ -94,14 +111,14 @@ func TestLoad_SopsFromPolicy(t *testing.T) {
 	tr := newTrust(t)
 	text, _ := os.ReadFile(tr.policy)
 	tr.write(t, tr.policy, strings.Replace(string(text), "/repo/.sops.yaml", tr.sops, 1), NamespacePolicy)
-	l, reasons := Load(tr.policy, "", tr.signers)
+	l, reasons := Load(tr.policy, "", "acme/app", tr.signers)
 	if l == nil {
 		t.Fatalf("refused: %v", reasons)
 	}
 	l.Close()
 	// Every host inline, so the policy needs no sops_config_file; F86 still binds a .sops.yaml.
-	tr.write(t, tr.policy, "serial: 1\nsops_config_sha256: "+strings.Repeat("0", 64)+"\n"+minimal, NamespacePolicy)
-	l, reasons = Load(tr.policy, "", tr.signers)
+	tr.write(t, tr.policy, minimal, NamespacePolicy)
+	l, reasons = Load(tr.policy, "", "acme/app", tr.signers)
 	wantReasons(t, l, reasons, "names no sops_config_file")
 }
 
@@ -134,17 +151,14 @@ func TestLoad_Refused(t *testing.T) {
 			data, _ := os.ReadFile(tr.policy)
 			tr.write(t, tr.policy, strings.Replace(string(data), "  app-host-02:\n", "  app-host-03:\n", 1), NamespacePolicy)
 		}, []string{"fails policy check", "app-host-03"}},
-		"policy without the hash": {func(t *testing.T, tr *trust) {
+		"policy without the hash": {func(t *testing.T, tr *trust) { tr.dropLine(t, "sops_config_sha256:") },
+			[]string{"sops_config_sha256 is missing"}},
+		"policy without the serial": {func(t *testing.T, tr *trust) { tr.dropLine(t, "serial:") },
+			[]string{"policy.yaml: policy line 1: serial is missing: sign the policy again with mintmark sign, which sets it"}},
+		"policy for another repository": {func(t *testing.T, tr *trust) {
 			data, _ := os.ReadFile(tr.policy)
-			_, rest, _ := strings.Cut(string(data), "\n")
-			_, rest, _ = strings.Cut(rest, "\n")
-			tr.write(t, tr.policy, rest, NamespacePolicy)
-		}, []string{"no sops_config_sha256"}},
-		"policy without the serial": {func(t *testing.T, tr *trust) {
-			data, _ := os.ReadFile(tr.policy)
-			_, rest, _ := strings.Cut(string(data), "\n") // drops "serial: 7"
-			tr.write(t, tr.policy, rest, NamespacePolicy)
-		}, []string{"policy.yaml: the policy has no serial: sign the policy again with mintmark sign, which sets it"}},
+			tr.write(t, tr.policy, strings.Replace(string(data), "repository: acme/app", "repository: acme/other", 1), NamespacePolicy)
+		}, []string{"the policy is for repository acme/other, not acme/app"}},
 		"sig not a regular file": {func(t *testing.T, tr *trust) {
 			os.Remove(tr.policy + ".sig")
 			os.Mkdir(tr.policy+".sig", 0o755)
@@ -154,7 +168,7 @@ func TestLoad_Refused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tr := newTrust(t)
 			c.breakIt(t, tr)
-			l, reasons := Load(tr.policy, tr.sops, tr.signers)
+			l, reasons := Load(tr.policy, tr.sops, "acme/app", tr.signers)
 			wantReasons(t, l, reasons, c.want...)
 		})
 	}
@@ -168,7 +182,7 @@ func TestLoad_EveryReason(t *testing.T) {
 	if err := os.WriteFile(tr.sops, append(data, "# changed\n"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l, reasons := Load(tr.policy, tr.sops, tr.signers)
+	l, reasons := Load(tr.policy, tr.sops, "acme/app", tr.signers)
 	wantReasons(t, l, reasons, "policy.yaml has no signature", ".sops.yaml.sig is not a valid", "does not match the policy's sops_config_sha256")
 	if len(reasons) != 3 {
 		t.Errorf("%d reasons, want 3: %v", len(reasons), reasons)

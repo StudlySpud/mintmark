@@ -188,7 +188,13 @@ loader's reason.
 ## R12. F86 in milestone 3's commands
 
 **Decision**: the policy grammar adds `serial` (integer 1 to 2^53−1, plain YAML integer, no sign,
-no leading zero) and `sops_config_sha256` (64 lowercase hex), both required. `policy check` and
+no leading zero), `sops_config_sha256` (64 lowercase hex) and `repository`, all required, with no
+path for a policy without them (nothing was deployed). `verify` compares `repository` with
+`--repository`, required with `--base` so CI always checks it, and CI passes the CI system's own
+name for the repository (`$GITHUB_REPOSITORY`); the minter compares it with `repository` in
+`mintmark.yaml`. Comparing only with the base's policy was rejected: it misses first setup, the
+moment a copied policy is most likely. So was the minter trusting the first repository it sees:
+the operator sets it, as they set `name`. `policy check` and
 `verify` check 8 compare the hash with the repository's `.sops.yaml`. `verify --base` with a
 changed policy requires `serial` greater than the base's; with a changed `.sops.yaml` and an
 unchanged policy, the hash check fails first. `mintmark sign`, given the policy (alone or with

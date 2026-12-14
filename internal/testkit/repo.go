@@ -11,6 +11,8 @@ import (
 type Repo struct {
 	t   testing.TB
 	Dir string
+
+	policySerial uint64 // the last serial WritePolicy gave a policy
 }
 
 // NewRepo makes an empty Git repository on branch main in a temporary directory.

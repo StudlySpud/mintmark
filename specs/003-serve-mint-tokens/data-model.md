@@ -12,8 +12,9 @@ milestone (reload is F30, milestone 5). Unsigned (F38).
 
 ## Policy (changed, F86)
 
-Gains `serial` (positive integer) and `sops_config_sha256` (hex). Relationship: exactly one
-`.sops.yaml` matches a policy, by hash. Ordering: policies of one repository are totally
+Gains `serial` (positive integer), `sops_config_sha256` (hex) and `repository` (the repository it
+belongs to). Relationship: exactly one `.sops.yaml` matches a policy, by hash, and a policy
+belongs to exactly one repository. Ordering: policies of one repository are totally
 ordered by `serial` ([contracts/policy-format-changes.md](contracts/policy-format-changes.md)).
 
 ## Loaded trust (in memory, `serve`)

@@ -3,7 +3,9 @@ package testkit
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,10 +51,69 @@ func (r *Repo) WriteOperatorSigners(entries ...string) {
 	r.WriteFile(".mintmark/operator_signers", []byte(strings.Join(entries, "\n")+"\n"))
 }
 
-// WritePolicy writes .mintmark/policy.yaml.
+// TestRepository is the repository every test policy names unless it names its own (F86), and
+// what Verify passes as --repository with --base.
+const TestRepository = "acme/infra"
+
+// WritePolicy writes .mintmark/policy.yaml. F86's keys the text leaves out are added at the end,
+// as mintmark sign adds them: repository TestRepository, the next serial for this repository
+// (one more than the last WritePolicy or StampPolicy gave), and the hash of the .sops.yaml in
+// the repository now (write .sops.yaml first). Text that sets a key keeps it, so a test can
+// write an older serial or a wrong hash on purpose.
 func (r *Repo) WritePolicy(policy string) {
 	r.t.Helper()
-	r.WriteFile(".mintmark/policy.yaml", []byte(policy))
+	r.WriteFile(".mintmark/policy.yaml", []byte(r.stamp(policy, false)))
+}
+
+// StampPolicy rewrites the policy's serial (the next one) and sops_config_sha256 (the .sops.yaml
+// in the repository now), as mintmark sign does before signing; sign it again afterwards.
+func (r *Repo) StampPolicy() {
+	r.t.Helper()
+	r.WriteFile(".mintmark/policy.yaml", []byte(r.stamp(string(r.ReadFile(".mintmark/policy.yaml")), true)))
+}
+
+// stamp adds or, with replace, rewrites F86's keys in policy text.
+func (r *Repo) stamp(policy string, replace bool) string {
+	r.t.Helper()
+	hash := strings.Repeat("0", 64)
+	if data, err := os.ReadFile(r.Path(".sops.yaml")); err == nil {
+		sum := sha256.Sum256(data)
+		hash = hex.EncodeToString(sum[:])
+	}
+	// The next serial: one more than the policy's own, or than any this repository has written.
+	for _, l := range strings.Split(policy, "\n") {
+		if v, ok := strings.CutPrefix(l, "serial:"); ok {
+			v, _, _ = strings.Cut(v, "#")
+			if n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64); err == nil && n > r.policySerial {
+				r.policySerial = n
+			}
+		}
+	}
+	r.policySerial++
+	set := map[string]string{
+		"serial":             "serial: " + strconv.FormatUint(r.policySerial, 10),
+		"sops_config_sha256": "sops_config_sha256: " + hash,
+		"repository":         "repository: " + TestRepository,
+	}
+	lines := strings.SplitAfter(policy, "\n")
+	for _, key := range []string{"serial", "sops_config_sha256", "repository"} {
+		found := false
+		for i, l := range lines {
+			if strings.HasPrefix(l, key+":") {
+				found = true
+				if replace && key != "repository" {
+					lines[i] = set[key] + "\n"
+				}
+			}
+		}
+		if !found {
+			if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") && lines[n-1] != "" {
+				lines[n-1] += "\n"
+			}
+			lines = append(lines, set[key]+"\n")
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 // SignFile writes <rel>.sig, the signature over the whole file at rel in namespace: how the

@@ -7,7 +7,7 @@ yet: an unknown flag is a usage error.
 ## Synopsis
 
 ```text
-mintmark verify [--base <ref>] [--allowed-signers <file>] [--operator-signers <file>]
+mintmark verify [--base <ref> --repository <owner/name>] [--allowed-signers <file>] [--operator-signers <file>]
                 [--policy <file>] [--allow-classic-recipients] [--json] [--repo <dir>]
                 [<path> ...]
 mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>]
@@ -22,7 +22,8 @@ mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy 
 | `--operator-signers <file>` | The operator's public keys ([operator-signers.md](operator-signers.md)). Default: `.mintmark/operator_signers` in the repository, read from the base with `--base`. On a deploy host: the pinned `/etc/mintmark/operator_signers`. If there is none, the operator check is skipped and said so, and every seal and approval fails. A file named with the flag that is missing is exit 2. |
 | `--policy <file>` | The policy check 8 checks. Default: `.mintmark/policy.yaml` when present (F38). `MINTMARK_POLICY` is **not** read, so CI's result never depends on a workstation setting. |
 | `--signed-by <fingerprint>` | List mode, see [below](#list-mode---signed-by). |
-| `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). |
+| `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). Needs `--repository`. |
+| `--repository <owner/name>` | The repository being checked, from the CI system (`"$GITHUB_REPOSITORY"`), never from the change. A policy naming another repository fails check 8 (F86). Required with `--base`, optional otherwise. |
 | `--allow-classic-recipients` | Accept classic X25519 recipients (F66). |
 | `--json` | Machine-readable output on stdout instead of text. |
 

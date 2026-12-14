@@ -119,7 +119,7 @@ cannot be given a new value. It needs the base branch's history:
 - uses: actions/checkout@<commit> # pin by commit
   with:
     fetch-depth: 0 # verify --base reads the base branch
-- run: mintmark verify --base "origin/${{ github.base_ref }}"
+- run: mintmark verify --base "origin/${{ github.base_ref }}" --repository "$GITHUB_REPOSITORY"
 ```
 
 It prints which secrets the change adds, rotates, re-keys, moves or deletes, and exits 0

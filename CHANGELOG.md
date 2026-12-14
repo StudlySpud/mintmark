@@ -24,3 +24,7 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark verify --base` lists, prominently, any `.sops.yaml` or policy change it accepted because an operator key from the base signed it; JSON gains `trust_changes`.
 - `mintmark verify --signed-by <fingerprint>`: lists what an operator key signed, before it is retired.
 - The local test kit, `examples/local/setup.sh`, and the operator guide, `docs/operator-guide.md`.
+- The policy requires `serial`, `sops_config_sha256` and `repository`: `.sops.yaml` must match the hash the policy names, and `verify --base` refuses a changed policy whose serial is not greater than the base's, so an older signed pair cannot be restored from history.
+- `mintmark sign` and `mintmark rekey` set the policy's `serial` and `sops_config_sha256` whenever they sign it; `sign` refuses `.sops.yaml` without the policy.
+- `mintmark verify --repository <owner/name>`, required with `--base`: refuses a policy signed for another repository. CI passes `"$GITHUB_REPOSITORY"`.
+- `mintmark.yaml` requires `repository`, the repository whose signed policy the minter serves.

@@ -36,7 +36,7 @@ func sopsYAML(rules ...string) string {
 
 // goodPolicy is section 6.2's example with real recipients: two sops_config hosts and one inline.
 func goodPolicy(k keys, extra string) string {
-	return `output:
+	return "serial: 1\nsops_config_sha256: " + zeroHash + "\nrepository: acme/app\n" + `output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
 sops_config_file: /repo/.sops.yaml
 allow_classic_recipients: false

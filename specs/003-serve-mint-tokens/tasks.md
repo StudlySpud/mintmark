@@ -89,16 +89,16 @@ of work).
 
 ### Tests for User Story 5
 
-- [ ] T017 [P] [US5] Write `TestSign_F86_SetsSerialAndHash` and `TestSign_F86_SopsAloneRefused` in `cmd/mintmark/sign_test.go`: serial base+1 (1 when missing), hash of the signed `.sops.yaml`, every other byte and comment kept, plan shows both (US5/AC1)
-- [ ] T018 [P] [US5] Write `TestRekey_F86_AlwaysSignsPolicy` in `cmd/mintmark/rekey_test.go` (US5/AC1)
-- [ ] T019 [P] [US5] Write `TestVerify_F86_HashMismatch`, `TestVerify_F86_RestoredSopsAlone`, `TestVerify_F86_RestoredPair` and `TestVerify_F86_FirstPolicyAnySerial` in `internal/verify/f86_test.go`, and `TestPolicyCheck_F86_HashMismatch` in `cmd/mintmark/policy_test.go` (US5/AC2, AC3, AC6)
+- [X] T017 [P] [US5] Write `TestSign_F86_SetsSerialAndHash` and `TestSign_F86_SopsAloneRefused` in `cmd/mintmark/sign_test.go`: serial base+1 (1 when missing), hash of the signed `.sops.yaml`, every other byte and comment kept, plan shows both (US5/AC1)
+- [X] T018 [P] [US5] Write `TestRekey_F86_AlwaysSignsPolicy` in `cmd/mintmark/rekey_test.go` (US5/AC1)
+- [X] T019 [P] [US5] Write `TestVerify_F86_HashMismatch`, `TestVerify_F86_RestoredSopsAlone`, `TestVerify_F86_RestoredPair`, `TestVerify_F86_FirstPolicyAnySerial`, `TestVerify_F86_WrongRepository`, `TestVerify_F86_BaseNeedsRepository` and `TestVerify_F86_PolicyOutsideRepoWithBase` in `internal/verify/f86_test.go`, and `TestPolicyCheck_F86_HashMismatch` in `cmd/mintmark/policy_test.go` (US5/AC2, AC3, AC6)
 
 ### Implementation for User Story 5
 
-- [ ] T020 [US5] Make `mintmark sign` set `serial` and `sops_config_sha256` (two-line rewrite, research R12) and refuse `.sops.yaml` without the policy, in `internal/operator/sign.go`
-- [ ] T021 [US5] Make `mintmark rekey` sign the policy every time it signs `.sops.yaml`, with both keys in its plan, in `internal/operator/rekey.go`
-- [ ] T022 [US5] Add the hash check to `policy check` and `verify` check 8, and the serial order to `verify --base`'s signed exception, in `internal/operator/policycheck.go` and `internal/verify/checks.go`; make `serial` and `sops_config_sha256` required in the grammar. Replace `CheckOrder`'s serial-0 shortcut with an explicit base state: no policy in the base (first setup), a base policy in milestone 3's grammar without F86 keys (the one-time upgrade), or a base with serial N; any other base parse failure is a hard failure, never first setup (Phase 2 review L3)
-- [ ] T023 [US5] Re-sign every policy fixture made by tests through `internal/testkit` helpers so they carry both keys, in `internal/testkit/operatorfiles.go`, and make `examples/local/setup.sh` produce them (it signs through `mintmark sign`)
+- [X] T020 [US5] Make `mintmark sign` set `serial` and `sops_config_sha256` (two-line rewrite, research R12) and refuse `.sops.yaml` without the policy, in `internal/operator/sign.go`
+- [X] T021 [US5] Make `mintmark rekey` sign the policy every time it signs `.sops.yaml`, with both keys in its plan, in `internal/operator/rekey.go`
+- [X] T022 [US5] Add the hash check to `policy check` and `verify` check 8, and the serial order to `verify --base`'s signed exception, in `internal/operator/policycheck.go` and `internal/verify/opsig.go`; make `serial`, `sops_config_sha256` and `repository` required in the grammar, with no upgrade path (Richard, 2026-12-14). `CheckOrder` has two base states: no policy in the base (first setup, any serial) or a base with serial N; a base policy that does not parse or is a symbolic link is a hard failure, never first setup (Phase 2 review L3). Repository binding (FR-019a): `verify --repository`, required with `--base`, `policy.CheckRepository`, `policy.Load` taking the expected repository, and `repository` required in `mintmark.yaml` (`internal/config`)
+- [X] T023 [US5] Re-sign every policy fixture made by tests through `internal/testkit` helpers so they carry both keys, in `internal/testkit/operatorfiles.go`, and make `examples/local/setup.sh` produce them (it signs through `mintmark sign`)
 
 **Checkpoint**: the whole milestone 3 suite passes with F86; restored policies fail in CI.
 
@@ -121,7 +121,7 @@ of work).
 ### Implementation for User Story 4
 
 - [ ] T029 [US4] Implement startup steps 1 to 6 of the contract in `internal/serve/startup.go` (data-model.md Signing key), with step 5 signing and verifying a probe message so a key `ssh-keygen` cannot use without a terminal is fatal ("the signing key must have no passphrase"); `internal/sign` runs the minter's `ssh-keygen` with a minimal environment (`PATH`, `HOME`, no `SSH_AUTH_SOCK`) (Phase 2 review L1, L2)
-- [ ] T030 [US4] Implement trust loading (step 7) with `policy.Load`, refusing a signing key that is also an operator key, and the serial record (research R4; data-model.md Policy serial record.serial, Policy serial record.policy_sha256) in `internal/serve/trust.go` and `internal/serve/serial.go`
+- [ ] T030 [US4] Implement trust loading (step 7) with `policy.Load` given the config's `repository` (F86), refusing a signing key that is also an operator key, and the serial record (research R4; data-model.md Policy serial record.serial, Policy serial record.policy_sha256) in `internal/serve/trust.go` and `internal/serve/serial.go`
 - [ ] T031 [US4] Implement the HTTP server skeleton of research R7 (routes, 404/405, `Cache-Control`, no banner, fixed timeouts, graceful shutdown) and `GET /v1/signing-key` in `internal/serve/http.go`
 - [ ] T032 [US4] Add `mintmark serve` and `mintmark signing-key show` with `--help` naming their runbooks in `cmd/mintmark/serve.go` and `cmd/mintmark/signingkey.go`
 - [ ] T033 [US4] Add the JSON-lines logger with the events of the contract and no value-bearing field in `internal/serve/log.go`
@@ -147,7 +147,7 @@ of work).
 
 - [ ] T038 [US3] Implement the token grammar, generation and constant-time check (research R3) in `internal/tokens/token.go`
 - [ ] T039 [US3] Implement the store (flock, atomic write, reread on `stat` change, usage file) in `internal/tokens/store.go`
-- [ ] T040 [US3] Add `mintmark token create|list|revoke` per contract `token-commands.md`, `create` loading the policy through `policy.Load` (research R11), in `cmd/mintmark/token.go`
+- [ ] T040 [US3] Add `mintmark token create|list|revoke` per contract `token-commands.md`, `create` loading the policy through `policy.Load` with the config's `repository` (research R11, F86), in `cmd/mintmark/token.go`
 - [ ] T041 [US3] Add authentication and the usage recorder (data-model.md Token.last_used) to `serve`, in the order of contract `mint-api.md`, in `internal/serve/auth.go`
 
 **Checkpoint**: tokens authenticate; revocation and the emergency stop work against a running minter.

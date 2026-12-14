@@ -158,8 +158,13 @@ var OfflineEnv = []string{
 //   - for leaks: no secret value on standard output or standard error, in any of the runs (N2);
 //   - offline: run again with the network unreachable, the output is identical (F15, FR-015);
 //   - in JSON mode: run again with --json, the exit code is the same (FR-014).
+//
+// With --base and no --repository, it passes --repository TestRepository, as CI passes its own.
 func Verify(t testing.TB, dir string, args ...string) Result {
 	t.Helper()
+	if slices.Contains(args, "--base") && !slices.Contains(args, "--repository") {
+		args = append([]string{"--repository", TestRepository}, args...)
+	}
 	res := runMintmark(t, dir, nil, append([]string{"verify"}, args...)...)
 	off := runMintmark(t, dir, OfflineEnv, append([]string{"verify"}, args...)...)
 	if off.Code != res.Code || !bytes.Equal(off.Stdout, res.Stdout) || !bytes.Equal(off.Stderr, res.Stderr) {

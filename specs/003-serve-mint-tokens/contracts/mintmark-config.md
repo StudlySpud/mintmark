@@ -23,6 +23,7 @@ merge keys, tags, duplicate keys). Exactly these keys:
 | Key | Required | Type | Default | Rule | Acts in |
 |---|---|---|---|---|---|
 | `name` | yes | string | | `^[a-z0-9][a-z0-9.-]{0,62}$` (F84) | 4 |
+| `repository` | yes | string | | the repository whose signed policy this minter serves, as in the policy's `repository` ([policy-format-changes.md](policy-format-changes.md)); a policy naming another is refused as not validly signed (F86) | 4 |
 | `listen` | no | string | `":8080"` | `host:port`, port 1 to 65535; host empty, an IP literal or `localhost` | 4 |
 | `signing_key_file` | no | string | (generated in data dir) | absolute path; `<path>.pub` must exist | 4 |
 | `trusted_proxies` | no | list of CIDR | `[]` | 0 to 64, valid CIDRs, no duplicates | 5 |

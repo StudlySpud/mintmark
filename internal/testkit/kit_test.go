@@ -198,7 +198,7 @@ func TestKit_US7_3_Runbooks(t *testing.T) {
 		}
 		git("add", "-A")
 		git("commit", "-q", "-m", branch)
-		if v := Verify(t, repo, "--base", "main"); v.Code != 0 {
+		if v := Verify(t, repo, "--base", "main", "--repository", "local/infra"); v.Code != 0 {
 			t.Fatalf("%s: verify --base main: exit %d\n%s", branch, v.Code, v.Stdout)
 		}
 		git("checkout", "-q", "main")

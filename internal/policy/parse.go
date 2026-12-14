@@ -63,12 +63,13 @@ type Host struct {
 
 // Policy is a parsed policy.yaml (data-model.md Policy).
 //
-// Serial and SopsConfigSHA256 order signed policies and bind .sops.yaml to the policy (F86):
-// see CheckSopsConfig and CheckOrder. Serial is 0 and SopsConfigSHA256 empty when the policy
-// does not set them.
+// Serial, SopsConfigSHA256 and Repository order signed policies, bind .sops.yaml to the policy
+// and bind the policy to its repository (F86): see CheckOrder, CheckSopsConfig and
+// CheckRepository. All three are required.
 type Policy struct {
 	Serial                 uint64
 	SopsConfigSHA256       string
+	Repository             string
 	PathTemplate           string
 	UnencryptedSuffixes    []string
 	RequireServicePrefix   bool
@@ -122,7 +123,30 @@ var (
 	suffixRule = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 	tmplSeg    = regexp.MustCompile(`^[a-z0-9._-]+$`)
 	sha256Hex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	repoSeg    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
 )
+
+// MaxRepositoryLen bounds the repository key.
+const MaxRepositoryLen = 255
+
+// ValidRepository reports whether s is a repository name the policy accepts: two to eight
+// '/'-separated segments of A-Z, a-z, 0-9, '.', '_' and '-', none starting with '.' or '-', at
+// most 255 bytes ("acme/app", "group/subgroup/app"). Compared exactly, never normalised.
+func ValidRepository(s string) bool {
+	if len(s) > MaxRepositoryLen {
+		return false
+	}
+	segs := strings.Split(s, "/")
+	if len(segs) < 2 || len(segs) > 8 {
+		return false
+	}
+	for _, seg := range segs {
+		if !repoSeg.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
 
 // Parse parses policy.yaml strictly: anything outside the contract fails, naming the line. The
 // recipients' validity is not checked here; Check does that, against .sops.yaml.
@@ -253,6 +277,7 @@ func parseTop(root *yaml.Node) (*Policy, error) {
 		OperatorRecipientCheck: CheckError,
 	}
 	var haveOutput, haveHosts, haveSopsFile bool
+	resign := "sign the policy again with mintmark sign, which sets it"
 	for i, k := range keys {
 		v := vals[i]
 		switch k {
@@ -299,6 +324,12 @@ func parseTop(root *yaml.Node) (*Policy, error) {
 				return nil, errAt(v, "sops_config_sha256 must be 64 lowercase hexadecimal characters, the SHA-256 of .sops.yaml")
 			}
 			p.SopsConfigSHA256 = s
+		case "repository":
+			s, err := str(v, k)
+			if err != nil || !ValidRepository(s) {
+				return nil, errAt(v, "repository must name the repository this policy belongs to, such as acme/app: 2 to 8 segments separated by '/', each of A-Z, a-z, 0-9, '.', '_' and '-'")
+			}
+			p.Repository = s
 		case "hosts":
 			haveHosts = true
 			if err := parseHosts(v, p); err != nil {
@@ -313,6 +344,12 @@ func parseTop(root *yaml.Node) (*Policy, error) {
 		return nil, errAt(root, "output is missing")
 	case !haveHosts:
 		return nil, errAt(root, "hosts is missing")
+	case p.Repository == "":
+		return nil, errAt(root, "repository is missing: name the repository this policy belongs to, such as repository: acme/app, then sign it with mintmark sign")
+	case p.Serial == 0:
+		return nil, errAt(root, "serial is missing: %s", resign)
+	case p.SopsConfigSHA256 == "":
+		return nil, errAt(root, "sops_config_sha256 is missing: %s", resign)
 	}
 	for _, h := range p.Hosts {
 		if h.SopsConfig && !haveSopsFile {
