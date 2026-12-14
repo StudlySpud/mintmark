@@ -1,6 +1,7 @@
 package serve_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +87,16 @@ func TestServe_6_3_Fatal(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "is not a directory"},
+		{"data directory writable by others", func(t *testing.T, f *fixture) {
+			if err := os.Chmod(f.data, 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}, "is writable by group or others (mode 0777): chmod go-w"},
+		{"operator_signers writable by group", func(t *testing.T, f *fixture) {
+			if err := os.Chmod(filepath.Join(f.data, "operator_signers"), 0o620); err != nil {
+				t.Fatal(err)
+			}
+		}, "operator_signers is writable by group or others (mode 0620): chmod 600"},
 		{"data directory not writable", func(t *testing.T, f *fixture) {
 			if os.Getuid() == 0 {
 				t.Skip("running as root, which writes to any directory: CI runs this as a normal user")
@@ -117,7 +128,7 @@ func TestServe_6_3_Fatal(t *testing.T) {
 func TestServe_6_3_AuditFileFatal(t *testing.T) {
 	bin := testkit.Binary(t)
 	if out, err := exec.Command("unshare", "--user", "--map-root-user", "--mount", "true").CombinedOutput(); err != nil {
-		t.Skipf("user namespaces are not available here (%v: %s)", err, out)
+		mustRunInCI(t, fmt.Sprintf("user namespaces are not available here (%v: %s)", err, out))
 	}
 	cmd := exec.Command("unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
 		`mount -t tmpfs tmpfs /etc && mkdir /etc/sops && : > /etc/sops/audit.yaml && exec "$0" serve --config /nonexistent/mintmark.yaml`, bin)
@@ -192,7 +203,7 @@ func TestServe_6_3_NotReady(t *testing.T) {
 			c.setup(t, f)
 			m := f.start()
 			nr := logLines(t, m, "not_ready")
-			if len(nr) != 1 || !strings.Contains(asString(nr[0]["reasons"]), c.want) {
+			if len(nr) != 1 || !strings.Contains(asString(nr[0]["reasons"]), c.want) || nr[0]["action"] != "fix each reason, then restart the minter" {
 				t.Fatalf("not_ready naming %q, got:\n%s", c.want, m.Output())
 			}
 			if len(logLines(t, m, "ready")) != 0 {
@@ -212,6 +223,23 @@ func TestServe_6_3_NotReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestServe_OneMinterPerDataDir: a second minter on a data directory in use exits 1 naming it,
+// before generating a key or touching the serial record (Phase 4 review L3).
+func TestServe_OneMinterPerDataDir(t *testing.T) {
+	f := newFixture(t)
+	first := f.start()
+	before := mustRead(t, filepath.Join(f.data, "policy-state.json"))
+	code, out := waitExit(t, f.opts())
+	if code != 1 || !strings.Contains(out, "another minter is using the data directory") {
+		t.Errorf("second minter: exit %d\n%s", code, out)
+	}
+	if string(mustRead(t, filepath.Join(f.data, "policy-state.json"))) != string(before) {
+		t.Error("the second minter changed the serial record")
+	}
+	first.Stop()
+	f.start() // free again once the first has stopped
 }
 
 // TestServe_Ready: the fixture's minter is ready, says so with the policy's serial, hash and
@@ -234,6 +262,16 @@ func TestServe_Ready(t *testing.T) {
 	if len(logLines(t, m, "shutdown")) != 1 {
 		t.Errorf("no shutdown line:\n%s", m.Output())
 	}
+}
+
+// mustRunInCI skips a security test that cannot run here, except in CI, where skipping would
+// let the promise it checks go unchecked: there it fails.
+func mustRunInCI(t *testing.T, why string) {
+	t.Helper()
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		t.Fatalf("cannot run in CI, where it must: %s", why)
+	}
+	t.Skip(why)
 }
 
 func copyFile(t *testing.T, from, to string, mode os.FileMode) {

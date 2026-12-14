@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"time"
 
@@ -23,6 +24,7 @@ type Server struct {
 	opts     Options
 	trust    *policy.Loaded // nil when not ready
 	notReady []string
+	lock     *os.File // the data directory's lock, held while the minter runs
 }
 
 // Fixed HTTP limits until milestone 5 makes them configurable (research R7).
@@ -62,6 +64,7 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 	if s.trust != nil {
 		_ = s.trust.Close()
 	}
+	defer s.lock.Close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		s.log.Warn("shutdown", F("reason", "in-flight requests did not finish within 10 s"))
 		return ExitOK

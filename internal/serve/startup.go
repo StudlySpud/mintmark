@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/sign"
@@ -115,8 +116,12 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 		return nil, nil, err
 	}
 	log := NewLogger(stdout, cfg.LogLevel)
-	// 4. Data directory.
+	// 4. Data directory: writable by the minter, by no one else, and used by this minter alone.
 	if err := probeDataDir(o.DataDir); err != nil {
+		return nil, nil, err
+	}
+	lock, err := lockDataDir(o.DataDir)
+	if err != nil {
 		return nil, nil, err
 	}
 	// 5. Signing key.
@@ -129,7 +134,7 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	if err != nil {
 		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
 	}
-	s := &Server{cfg: cfg, log: log, key: key, opts: o}
+	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock}
 	// 7. Trust. Not being ready is logged and leaves the process up.
 	s.loadTrust()
 	return s, l, nil
@@ -169,6 +174,22 @@ func probeDataDir(dir string) error {
 	if !fi.IsDir() {
 		return fatalf("the data directory %s is not a directory", dir)
 	}
+	// The operator keys in it are the minter's root of trust (invariant 7): no one but the minter
+	// may change them.
+	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
+		return fatalf("the data directory %s is writable by group or others (mode %04o): chmod go-w %s", dir, perm, dir)
+	}
+	ops := filepath.Join(dir, operatorSignersFile)
+	if ofi, err := os.Lstat(ops); err == nil {
+		if !ofi.Mode().IsRegular() {
+			return fatalf("%s is not a regular file", ops)
+		}
+		if perm := ofi.Mode().Perm(); perm&0o022 != 0 {
+			return fatalf("%s is writable by group or others (mode %04o): chmod 600 %s", ops, perm, ops)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fatalf("%s: %v", ops, err)
+	}
 	f, err := os.CreateTemp(dir, ".write-probe-*")
 	if err != nil {
 		return fatalf("the data directory %s is not writable: %v", dir, err)
@@ -179,6 +200,28 @@ func probeDataDir(dir string) error {
 		return fatalf("the data directory %s: cannot remove %s: %v", dir, name, err)
 	}
 	return nil
+}
+
+// lockFile is held, locked, for as long as a minter runs on a data directory.
+const lockFile = "serve.lock"
+
+// lockDataDir takes an exclusive lock on the data directory for the life of the process, so two
+// minters never race on generating the key or on the serial record. The returned file holds
+// the lock; the kernel releases it when the process ends.
+func lockDataDir(dir string) (*os.File, error) {
+	p := filepath.Join(dir, lockFile)
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fatalf("cannot open %s: %v", p, err)
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, fatalf("another minter is using the data directory %s: run one minter per data directory", dir)
+		}
+		return nil, fatalf("cannot lock %s: %v", p, err)
+	}
+	return f, nil
 }
 
 // loadSigningKey is startup step 5: the supplied key, or the generated one in the data

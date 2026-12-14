@@ -68,6 +68,14 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+      # The process-protection and audit-file tests need a normal user and unprivileged user
+      # namespaces, which Ubuntu restricts by default; they fail rather than skip in CI, and run
+      # again here with -v so the log shows they ran (N8, 6.3).
+      - name: Security startup tests, shown
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          go test -count=1 -v -run 'TestServe_N8_NotDumpableNoCore|TestServe_6_3_AuditFileFatal' ./internal/serve
+
   vulncheck:
     runs-on: ubuntu-26.04
     timeout-minutes: 15

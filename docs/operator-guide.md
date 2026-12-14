@@ -368,10 +368,10 @@ count again:
 2. **Add the policy back** in the next change, signed with a key that is still trusted, with
    `serial: 1` or any number (remove the `serial` line and `mintmark sign` sets 1). With no policy
    in the base, CI treats it as first setup and accepts any `serial`.
-3. **On each minter**, stop it and remove `policy-state.json` from its data directory, the record
-   of the greatest `serial` it has loaded. The image has no shell, so remove the file from the
-   host's copy of the data volume, or from a throwaway container that mounts the same volume.
-   Start the minter again: it logs `policy_serial_first` with the policy's `serial` and hash.
+3. **On each minter**, remove `policy-state.json` from its data directory, the record of the
+   greatest `serial` it has loaded, and restart it: for example
+   `docker exec <container> rm /data/policy-state.json`, then restart the container (the minter
+   reads the record only when it starts). Start the minter again: it logs `policy_serial_first` with the policy's `serial` and hash.
    Check both against the repository (`sha256sum .mintmark/policy.yaml`) before you rely on it.
 
 Never remove the record to get past a refusal you do not understand: a refused lower `serial`

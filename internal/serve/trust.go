@@ -22,7 +22,7 @@ func (s *Server) loadTrust() {
 	reasons := s.tryLoadTrust()
 	if len(reasons) > 0 {
 		s.notReady = reasons
-		s.log.Warn("not_ready", F("reasons", reasons))
+		s.log.Warn("not_ready", F("reasons", reasons), F("action", "fix each reason, then restart the minter"))
 		return
 	}
 	t := s.trust

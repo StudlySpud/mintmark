@@ -32,8 +32,7 @@ func TestServe_N8_NotDumpableNoCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Getuid() == 0 {
-		t.Log("running as root: /proc files are root's either way, so dumpability is checked only as a normal user (CI)")
-		return
+		mustRunInCI(t, "running as root, whose /proc files are root's either way: dumpability is checked as a normal user")
 	}
 	if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != 0 {
 		t.Errorf("/proc/%d/environ is owned by %d, not root: the minter is dumpable", m.Pid(), uid)
