@@ -112,16 +112,16 @@ of work).
 
 ### Tests for User Story 4
 
-- [ ] T024 [P] [US4] Write `TestServe_6_3_Fatal` (table: bad config, unknown key, bad name, `tls` present, signing key file group-readable, missing `.pub`, data dir not writable, audit.yaml present via an injectable path in tests only) in `internal/serve/startup_test.go` (US4/AC1)
-- [ ] T025 [P] [US4] Write `TestServe_6_3_NotReady` (no operator key; policy or `.sops.yaml` missing, unsigned, wrong key, wrong namespace, edited; F62 failure; hash mismatch; a different `--sops-config` file) in `internal/serve/startup_test.go`: process stays up, mint answers `503`, log names each reason (US4/AC2, FR-003)
+- [ ] T024 [P] [US4] Write `TestServe_6_3_Fatal` (table: bad config, unknown key, bad name, `tls` present, signing key file group-readable, missing `.pub`, data dir not writable; `/etc/sops/audit.yaml` present, by running the binary under `unshare --user --map-root-user --mount` with a bind-mounted file, skipped with a reason where user namespaces are unavailable, and no test-only hook in product code) in `internal/serve/startup_test.go` (US4/AC1)
+- [ ] T025 [P] [US4] Write `TestServe_6_3_NotReady` (no operator key; policy or `.sops.yaml` missing, unsigned, wrong key, wrong namespace, edited; F62 failure; hash mismatch; a different `--sops-config` file; the minter's own signing key also listed in `operator_signers`, invariant 7) in `internal/serve/startup_test.go`: process stays up, mint answers `503`, log names each reason (US4/AC2, FR-003)
 - [ ] T026 [P] [US4] Write `TestServe_F86_SerialRecord` covering every row of data-model.md's Policy serial record table across restarts, in `internal/serve/serial_test.go` (US5/AC4, AC5)
-- [ ] T027 [P] [US4] Write `TestServe_F31_GeneratedKeyReused`, `TestServe_F31_SuppliedKey`, `TestServe_F33_SigningKeyEndpointMatchesShow` and `TestServe_F32_NoPrivateKeyOpened` in `internal/serve/signingkey_test.go` (US4/AC3 to AC5, FR-025)
+- [ ] T027 [P] [US4] Write `TestServe_F31_GeneratedKeyReused`, `TestServe_F31_SuppliedKey`, `TestServe_F33_SigningKeyEndpointMatchesShow`, `TestSigningKeyShow_NoKeyGeneratesNothing` and `TestServe_F32_NoPrivateKeyOpened` in `internal/serve/signingkey_test.go` (US4/AC3 to AC5, FR-025)
 - [ ] T028 [P] [US4] Write `TestServe_N8_NotDumpableNoCore` (reads `/proc/<pid>/limits` and the owner of `/proc/<pid>/environ`, research R8) and `TestMain_N23_NoSubcommandStartsNothing` in `internal/serve/n8_test.go` and `cmd/mintmark/main_test.go` (US4/AC6, AC7)
 
 ### Implementation for User Story 4
 
 - [ ] T029 [US4] Implement startup steps 1 to 6 of the contract in `internal/serve/startup.go` (data-model.md Signing key)
-- [ ] T030 [US4] Implement trust loading (step 7) with `policy.Load` and the serial record (research R4, data-model.md Policy serial record) in `internal/serve/trust.go` and `internal/serve/serial.go`
+- [ ] T030 [US4] Implement trust loading (step 7) with `policy.Load`, refusing a signing key that is also an operator key, and the serial record (research R4; data-model.md Policy serial record.serial, Policy serial record.policy_sha256) in `internal/serve/trust.go` and `internal/serve/serial.go`
 - [ ] T031 [US4] Implement the HTTP server skeleton of research R7 (routes, 404/405, `Cache-Control`, no banner, fixed timeouts, graceful shutdown) and `GET /v1/signing-key` in `internal/serve/http.go`
 - [ ] T032 [US4] Add `mintmark serve` and `mintmark signing-key show` with `--help` naming their runbooks in `cmd/mintmark/serve.go` and `cmd/mintmark/signingkey.go`
 - [ ] T033 [US4] Add the JSON-lines logger with the events of the contract and no value-bearing field in `internal/serve/log.go`
@@ -141,14 +141,14 @@ of work).
 - [ ] T034 [P] [US3] Write store tests in `internal/tokens/store_test.go`: strict parse of `tokens.json` and `token-usage.json` (unknown field, duplicate id or name), atomic write, a broken file never rewritten, concurrent `create`/`revoke` under flock (data-model.md Token.id, Token.name, Token.sha256, Token.hosts, Token.expires, Token.revoked)
 - [ ] T035 [P] [US3] Write `TestToken_F20_Format`, `TestToken_F21_OnlyHashStored`, `TestToken_N4_ConstantTimeAndDummyCompare` and `FuzzTokenParse` in `internal/tokens/token_test.go`
 - [ ] T036 [P] [US3] Write command tests in `cmd/mintmark/token_test.go`: `TestTokenCreate_F19_NameUniqueForever`, `TestTokenCreate_F22_UnknownHostRefused`, `TestTokenCreate_F22_NoValidPolicyRefused`, `TestTokenCreate_F23_DefaultAndNoExpiry`, `TestTokenList_F26_NeverShowsTokenOrHash`, `TestTokenRevoke_F24_All` (US3/AC1 to AC4, AC7)
-- [ ] T037 [P] [US3] Write `TestServe_F24_RevokeNextRequest`, `TestServe_F24_RevokeAllSurvivesRestart`, `TestServe_F23_Expired`, `TestServe_5_4_OneUnauthorizedForAll` and `TestServe_F26_LastUsedWritten` in `internal/serve/auth_test.go` (US3/AC5, AC6; US2/AC1)
+- [ ] T037 [P] [US3] Write `TestServe_F24_RevokeNextRequest`, `TestServe_F24_RevokeAllSurvivesRestart`, `TestServe_F23_Expired`, `TestServe_5_4_OneUnauthorizedForAll`, `TestServe_F26_LastUsedWritten` and `TestServe_TokenStoreUnreadableNotReady` (store made unreadable while running: next mint `503`, logged; readable again: served) in `internal/serve/auth_test.go` (US3/AC5, AC6; US2/AC1)
 
 ### Implementation for User Story 3
 
 - [ ] T038 [US3] Implement the token grammar, generation and constant-time check (research R3) in `internal/tokens/token.go`
 - [ ] T039 [US3] Implement the store (flock, atomic write, reread on `stat` change, usage file) in `internal/tokens/store.go`
 - [ ] T040 [US3] Add `mintmark token create|list|revoke` per contract `token-commands.md`, `create` loading the policy through `policy.Load` (research R11), in `cmd/mintmark/token.go`
-- [ ] T041 [US3] Add authentication and the usage recorder to `serve`, in the order of contract `mint-api.md`, in `internal/serve/auth.go`
+- [ ] T041 [US3] Add authentication and the usage recorder (data-model.md Token.last_used) to `serve`, in the order of contract `mint-api.md`, in `internal/serve/auth.go`
 
 **Checkpoint**: tokens authenticate; revocation and the emergency stop work against a running minter.
 

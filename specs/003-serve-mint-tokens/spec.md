@@ -316,8 +316,8 @@ quickstart, and walk both runbooks as written.
 
 - **FR-001**: `mintmark serve` MUST read `mintmark.yaml` (default `/config/mintmark.yaml`,
   `MINTMARK_CONFIG` to override) with every key of section 6.2, parsed as strictly as the policy
-  (N3). Keys whose behaviour belongs to milestone 5 (`limits`, `trusted_proxies`, `log.level`
-  beyond its default) MUST still be parsed and validated now, so a configuration valid in this
+  (N3). `log.level` acts now. Keys whose behaviour belongs to milestone 5 (`limits`,
+  `trusted_proxies`, `tls`) MUST still be parsed and validated now, so a configuration valid in this
   milestone stays valid. The plan fixes the grammar.
 - **FR-002**: Startup MUST separate fatal problems, which exit, from not-ready ones, which keep
   the process up and answer mints with `503 not_ready`, exactly as section 6.3 lists them.
@@ -363,7 +363,8 @@ quickstart, and walk both runbooks as written.
 - **FR-013**: Plaintext MUST exist only in memory for one request; the minter's own buffers and the
   data key MUST be overwritten after encryption (F8). No value may appear anywhere but inside
   the encrypted file: not in any log, error, receipt, other response field or the data
-  directory (N2).
+  directory (N2). The overwriting itself cannot be observed from outside the process; it is
+  checked in code review rather than by a test.
 - **FR-014**: `dry_run` MUST validate the request and the host's configuration and return each
   path, generating nothing (F9).
 - **FR-015**: This milestone MUST route `POST /v1/mint` and `GET /v1/signing-key`; every other path
@@ -396,8 +397,8 @@ quickstart, and walk both runbooks as written.
 - **FR-022**: `mintmark sign` and `mintmark rekey` MUST set `serial` to one more than the policy's
   current value and `sops_config_sha256` to `.sops.yaml`'s hash whenever they sign the policy,
   show both in their plan, and `rekey` MUST sign the policy whenever it signs `.sops.yaml` (F86,
-  F75, F78). `sign` given `.sops.yaml` alone MUST also sign the policy, or refuse, saying they
-  are signed together.
+  F75, F78). `sign` given `.sops.yaml` without the policy MUST refuse, saying they are signed
+  together.
 - **FR-023**: The local test kit, the operator guide's runbooks and the reference MUST be updated
   for the two new keys.
 
