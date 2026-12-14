@@ -107,7 +107,7 @@ client address.
 ### Implementation for User Story 5
 
 - [ ] T020 [US5] Implement `internal/audit`: `Append` under `flock` on `<data>/audit.lock` (data-model.md *Data directory, additions*.`audit.lock`), the attempts rotation (data-model.md *Audit event and refused attempt*), and the per-minute summariser (data-model.md *Attempt counter*), in `internal/audit/audit.go` and `internal/audit/summary.go`
-- [ ] T021 [US5] Send the minter's audit events (contract table, `audit.jsonl` column) through `internal/audit`, log `audit_write_failed` once per failing state, in `internal/serve/log.go`, `internal/serve/mint.go`, `internal/serve/reload.go`
+- [ ] T021 [US5] Send the minter's audit events (contract table, `audit.jsonl` column) through `internal/audit`, record milestone 4's `401` refusals as `attempt` events in `attempts.jsonl` through the summariser instead of `mint` events, log `audit_write_failed` once per failing state, in `internal/serve/log.go`, `internal/serve/mint.go`, `internal/serve/reload.go`
 - [ ] T022 [US5] Make the token commands and `operator-key add`/`remove` append their events after the change is durable, in `internal/tokens/store.go`, `cmd/mintmark/token.go`, `cmd/mintmark/operatorkey.go`
 - [ ] T023 [US5] Add the admin snapshot and diff to the reload loop and echo `token_*` and `operator_key_*` events to stdout with `source: seen_by_minter` (data-model.md *Admin snapshot*), in `internal/serve/adminecho.go`
 - [ ] T024 [US5] Add the `audit.jsonl` size check to the reload loop: past 100,000,000 bytes, `audit_file_large` once a day (injected clock in tests), with `TestServe_SizeGuard_AuditFileLarge` in `internal/serve/audit_test.go`
@@ -125,7 +125,7 @@ client address.
 ### Tests
 
 - [ ] T025 [P] [US8] Write `TestClientAddr_FR025` (table: untrusted peer ignores headers; trusted peer takes the rightmost untrusted address; all trusted → leftmost; several headers joined; malformed element, port, brackets, zone, `unknown` → `400` recorded as an attempt; `X-Forwarded-Proto` other than `http`/`https` → `400`) and a fuzz test, in `internal/serve/clientaddr_test.go`
-- [ ] T026 [P] [US2] Write `TestLimits_US2_AC1_PerToken`, `TestLimits_US2_AC2_Global`, `TestLimits_US2_AC3_AuthFailureGateBeforeToken` (a valid token from a blocked address gets `429` too, and nothing is compared), `TestLimits_US2_AC4_ForwardedAddressCounts`, `TestLimits_R2_IPv6GroupedBy64`, and `TestLimits_R2_AddressMapBounded` (injected clock; `Retry-After` whole seconds ≥ 1), in `internal/serve/limits_test.go`
+- [ ] T026 [P] [US2] Write `TestLimits_US2_AC1_PerToken`, `TestLimits_US2_AC2_Global`, `TestLimits_US2_AC3_AuthFailureGateBeforeToken` (a valid token from a blocked address gets `429` too, and nothing is compared), `TestLimits_US2_AC4_ForwardedAddressCounts`, `TestLimits_R2_IPv6GroupedBy64`, and `TestLimits_R2_AddressMapBounded`, and `TestLimits_SC003_FloodDoesNotStarveOthers` (a guessed-token flood from one address while a token on another address mints with no failure; a token over its limit never slows another) (injected clock; `Retry-After` whole seconds ≥ 1), in `internal/serve/limits_test.go`
 - [ ] T027 [P] [US2] Write `TestCaps_US2_AC6_RequestCap` (33rd concurrent request `429` at once; health endpoints still answer), `TestCaps_US2_AC5_SlowClientsClosed` (slow headers, slow body, idle), `TestCaps_R3_ConnectionCap`, `TestCaps_R3_MintResponseNotCutOff` (slow body plus slow mint within the budget still gets its `201`), and `TestCaps_US2_AC7_GoAnswersBounded` (raw-socket malformed requests count against the connection cap; `http_error` throttled to one line per 10 s with `suppressed`), in `internal/serve/caps_test.go`
 - [ ] T028 [P] [US2] Extend `TestServe_N9_Headers` to every route and every new status, `429` included, in `internal/serve/dryrun_test.go`
 - [ ] T029 [P] [US5] Write `TestServe_SC008_FloodSummarised`: 100,000 junk-token requests from one address add nothing to `audit.jsonl`, at most N+1 lines a minute to the attempts record and stdout, and never more than 60 MiB of attempts files, in `internal/serve/flood_test.go` (skipped with `-short`)
@@ -135,7 +135,7 @@ client address.
 - [ ] T030 [US8] Implement the client address of research R7 (data-model.md *Client address*) in `internal/serve/clientaddr.go`
 - [ ] T031 [US2] Implement the three rate limits with `golang.org/x/time/rate` (data-model.md *Rate limit state*), reading limits from the current config so a reload applies them, in `internal/serve/limits.go`
 - [ ] T032 [US2] Implement the request cap, the `netutil.LimitListener` connection cap and the timeout budget of research R3, and throttle `http_error`, in `internal/serve/http.go`
-- [ ] T033 [US2] Put the request order of research R11 into `ServeHTTP`, recording `401`, address-gate `429` and cap `429` as attempts and token-limit `429` as `mint` audit events, in `internal/serve/http.go` and `internal/serve/auth.go`
+- [ ] T033 [US2] Put the request order of research R11 into `ServeHTTP`, recording the new address-gate `429`, cap `429` and forwarded-header `400` as attempts (the `401` path already is, T021) and token-limit `429` as `mint` audit events, in `internal/serve/http.go` and `internal/serve/auth.go`
 
 **Checkpoint**: quickstart parts 4 and 8 work. Stop for review.
 
@@ -171,7 +171,7 @@ client address.
 ### Tests for User Story 1
 
 - [ ] T039 [P] [US1] Write `TestTLSKey_FR002_GroupReadableRefusedUnopened` (an `inotify` watch proves the key file is never opened), `TestTLSKey_FR003_Mismatched`, `_Expired`, `_Unparsable`, and `TestTLSKey_Summary` (subject, leaf SHA-256, `not_after`; no key material) in `internal/tlskey/tlskey_test.go`
-- [ ] T040 [P] [US1] Write `TestTLS_US1_AC1_ServesHTTPSOnly`, `TestTLS_US1_AC3_RenewalNoRestart` (new connections get the new leaf; an open connection keeps working), `TestTLS_US1_AC4_BrokenReplacementKeepsOld` (each broken kind, logged once), `TestTLS_US1_AC5_ExpiryWarning` (injected clock: warning log daily and `tls_certificate_expiring` in `/readyz`), and `TestTLS_US1_AC6_PlainHTTPRefused` in `internal/serve/tls_test.go`
+- [ ] T040 [P] [US1] Write `TestTLS_US1_AC1_ServesHTTPSOnly`, `TestTLS_US1_AC3_RenewalNoRestart` (new connections get the new leaf; an open connection keeps working), `TestTLS_US1_AC4_BrokenReplacementKeepsOld` (each broken kind, logged once), `TestTLS_US1_AC5_ExpiryWarning` (injected clock: warning log daily and `tls_certificate_expiring` in `/readyz`), `TestTLS_US1_AC6_PlainHTTPRefused`, and `TestTLS_FR004_GoDefaults` (a TLS 1.1 client is refused; no cipher or version setting exists in the config grammar) in `internal/serve/tls_test.go`
 - [ ] T041 [P] [US1] Extend `internal/archtest/keys_test.go`: the TLS-key functions of research R1 appear only in `internal/tlskey`; private-key parsers nowhere else; show the test fails on a planted call
 
 ### Implementation for User Story 1

@@ -11,8 +11,7 @@ certificate reload (N22, F30, issue #25); rate limits, timeouts and concurrency 
 response headers (N9); health endpoints and `mintmark healthcheck` (7.2, N13 to N16); logs and
 the audit log (7.3, N17 to N20); configuration reload (F30); API discovery (4.7, F35 to F37);
 reporting the loaded trust files (F82), with `mintmark minter-status` and `rekey --server`;
-`trusted_proxies` acting, with a range that trusts nearly every address refused or warned about
-(issue #24); and the path prefix of N22, settled as the reverse proxy's job.
+`trusted_proxies` acting, with a range that trusts nearly every address refused (issue #24); and the path prefix of N22, settled as the reverse proxy's job.
 
 **How to read this spec.** The product spec is the source of truth. This spec selects which of
 its requirements milestone 5 delivers, fixes the details the product spec leaves to it, and says
@@ -38,6 +37,27 @@ requirement below says otherwise.
   The command appends its event to `/data/audit.jsonl` at once; the running minter, noticing the
   change to the token store or operator keys within 30 seconds, writes a matching event to its own
   log, so the container's log view shows it too (N19, N20).
+- Q: Should the minter itself serve under a sub-path such as `/mintmark/`, or leave that to the
+  reverse proxy? → A: Leave it to the proxy. The minter always serves at `/`; the operator guide
+  shows the one-line prefix strip for Caddy, Traefik and nginx. Product spec N22 changed first.
+- Q: How big should the audit file in `/data` be allowed to grow? → A: Split it so a flood cannot
+  erase real records (the operator's own option, after noting that plain rotation would let junk
+  push real records out). Events made with a valid token, admin changes and reloads go to
+  `/data/audit.jsonl`, never rotated. Attempts refused before a valid token is accepted (`401`,
+  and `429` from the per-address and concurrency limits) go to `/data/attempts.jsonl`, rotated at
+  10 MB with the newest 5 kept, under the same lock as the token store. Past the per-address
+  failure limit, one summary event per address per minute carries the count instead of one per
+  attempt, on stdout too. Product spec N18 and N20 changed first.
+- Q (follow-up): Should a stolen valid token's mint flood be guarded against filling the disk? →
+  A: Yes, by a warning only: past 100 MB, `audit_file_large` is logged once a day and shown on
+  `/readyz`; nothing is deleted.
+- Q (follow-up): How does a size or expiry warning reach the operator's monitors (Komodo, Gatus)?
+  → A: `/readyz` carries a stable `warnings` list of fixed codes (`audit_file_large`,
+  `tls_certificate_expiring`), empty when all is well, and stays `200` and ready while it is
+  non-empty. A warning never fails `mintmark healthcheck`, so Docker and Komodo keep showing the
+  container healthy and never restart it for one. The operator guide shows a second Gatus check on
+  `/readyz` with the condition `len([BODY].warnings) == 0`, which alerts on any warning, beside the
+  usual `[STATUS] == 200` check for readiness.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -406,7 +426,7 @@ each too-broad range.
   is, so it slows guessing. Requests without a token on the open endpoints count against none of
   them.
 - **FR-006**: The minter MUST bound header read time, total request time, idle connection time,
-  the number of concurrent requests and the number of open connections, at fixed values the plan
+  the number of concurrent requests (the request cap) and the number of open connections, at fixed values the plan
   sets and the reference documents. Requests over the concurrency cap MUST get `429` at once.
   These limits MUST also bound requests that Go's HTTP server answers itself (issue #25), and
   the fixed `http_error` log event MUST be limited in how often it is written, so a scanner sending
@@ -487,8 +507,9 @@ each too-broad range.
 
 - **FR-022**: `mintmark minter-status --server <url>` MUST compare the minter's reported policy and
   `.sops.yaml` with the local files (`--policy`, `--sops-config`, as the operator commands find
-  them), say which is out of date, and exit `0` when both match, `1` when either differs, and `2`
-  on a usage or connection error.
+  them), say which is out of date, and exit `0` when both match and the minter is ready, `1` when
+  either differs or the minter is not ready, and `2` on a usage or connection error or an answer
+  that does not parse.
 - **FR-023**: `mintmark rekey` MUST accept `--server <url>` and, after a re-key, run the same check
   and report the result in its closing reminder (F78 step 6).
 - **FR-024**: Both MUST refuse a plain `http://` address other than loopback without
@@ -558,15 +579,15 @@ each too-broad range.
   token.
 - **SC-004**: Every mint request made with a valid token produces exactly one audit event, and
   every administrative change one, across 100% of the success and failure paths tested; none carries a value (N2).
-- **SC-008**: A flood of 100,000 junk-token requests from one address adds no line to
-  `/data/audit.jsonl`, at most a few lines a minute to the attempts record, and never more than
-  60 MB of attempts files in total.
 - **SC-005**: `/healthz` and `/readyz` each answer in under 50 ms on a developer laptop, polled
   every minute without affecting minting (N16); `mintmark healthcheck` exits within 5 seconds.
 - **SC-006**: After a re-key, `minter-status` tells the operator whether the minter is up to date
   in one command, every time.
 - **SC-007**: Someone new, starting from the README, runs the kit's minter with native TLS, renews
   its certificate and reloads a new policy, all without a restart, in under 30 minutes.
+- **SC-008**: A flood of 100,000 junk-token requests from one address adds no line to
+  `/data/audit.jsonl`, at most a few lines a minute to the attempts record, and never more than
+  60 MB of attempts files in total.
 
 ## Assumptions
 
@@ -578,6 +599,9 @@ each too-broad range.
   `ReadHeaderTimeout` 5 s, `ReadTimeout` 15 s, `WriteTimeout` 30 s, `IdleTimeout` 60 s,
   `MaxHeaderBytes` 8 KiB are the starting point), sized so 32 secrets mint well inside them. Only
   the three rate limits are settings, as section 6.2 already shows.
+- **"Per client address" counts an IPv6 client by its /64**, the block one connection usually
+  holds, so a client cannot dodge the limit by choosing a fresh address per guess; IPv4 counts
+  each address (research R2). This refines N5's "per client address" without changing it.
 - **Rate limits are kept in memory**: a restart resets them. They are counted per minute with a
   standard, well-maintained rate-limiting package rather than hand-written counting.
 - **`X-Forwarded-Proto`** is recorded only for logging; the minter builds no absolute URLs, so it
