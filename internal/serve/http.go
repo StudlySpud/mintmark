@@ -1,0 +1,166 @@
+package serve
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/StudlySpud/mintmark/internal/config"
+	"github.com/StudlySpud/mintmark/internal/policy"
+)
+
+// Server is a started minter.
+type Server struct {
+	cfg      *config.Config
+	log      *Logger
+	key      *SigningKey
+	opts     Options
+	trust    *policy.Loaded // nil when not ready
+	notReady []string
+}
+
+// Fixed HTTP limits until milestone 5 makes them configurable (research R7).
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 15 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = 60 * time.Second
+	maxHeaderBytes    = 8 << 10
+	shutdownGrace     = 10 * time.Second
+)
+
+// Ready reports whether the minter loaded its trust.
+func (s *Server) Ready() bool { return s.trust != nil }
+
+// serve answers HTTP on l until ctx ends, then lets in-flight requests finish.
+func (s *Server) serve(ctx context.Context, l net.Listener) int {
+	srv := &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(l) }()
+	select {
+	case err := <-errc:
+		s.log.Log(config.LevelError, "shutdown", F("reason", fmt.Sprintf("the server stopped: %v", err)))
+		return ExitFatal
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	err := srv.Shutdown(sctx)
+	if s.trust != nil {
+		_ = s.trust.Close()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		s.log.Warn("shutdown", F("reason", "in-flight requests did not finish within 10 s"))
+		return ExitOK
+	}
+	s.log.Info("shutdown", F("reason", "stopped by signal"))
+	return ExitOK
+}
+
+// routes maps each routed path to its one method.
+var routes = map[string]string{
+	"/v1/mint":        http.MethodPost,
+	"/v1/signing-key": http.MethodGet,
+}
+
+// ServeHTTP routes exactly the milestone's endpoints (contract mint-api.md): anything else is
+// 404, a routed path with another method 405 with Allow, both with an empty body. Every response
+// says Cache-Control: no-store, and none names the server (N9).
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	method, ok := routes[r.URL.Path]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if r.Method != method {
+		w.Header().Set("Allow", method)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	switch r.URL.Path {
+	case "/v1/signing-key":
+		s.signingKey(w)
+	case "/v1/mint":
+		s.mint(w, r)
+	}
+}
+
+// signingKey answers GET /v1/signing-key: the minter's name and public key, even when not ready.
+func (s *Server) signingKey(w http.ResponseWriter) {
+	writeJSON(w, http.StatusOK, struct {
+		Name           string `json:"name"`
+		PublicKey      string `json:"public_key"`
+		Fingerprint    string `json:"fingerprint"`
+		AllowedSigners string `json:"allowed_signers"`
+	}{s.cfg.Name, s.key.Line(), s.key.Fingerprint(), s.key.AllowedSigners(s.cfg.Name)})
+}
+
+// tokenGrammar is the API token's form (contract mint-api.md, step 1).
+var tokenGrammar = regexp.MustCompile(`^mmk_tok_[A-Za-z0-9]{6}_[A-Za-z0-9_-]{43}$`)
+
+// bearer returns the token of exactly one "Authorization: Bearer <token>" header in the token's
+// grammar, or false.
+func bearer(r *http.Request) (string, bool) {
+	hs := r.Header.Values("Authorization")
+	if len(hs) != 1 || len(hs[0]) < 7 || hs[0][:7] != "Bearer " {
+		return "", false
+	}
+	tok := hs[0][7:]
+	return tok, tokenGrammar.MatchString(tok)
+}
+
+// mint answers POST /v1/mint. In this phase there is no token store yet (Phase 5): a request
+// without a well-formed bearer token is 401; any other is 503, ready or not, since no token can
+// be checked. Phase 5 puts the token lookup first, so an unknown token is 401 too.
+func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
+	id := requestID()
+	if _, ok := bearer(r); !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token", id)
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log", id)
+}
+
+// writeError writes a section 5.4 error.
+func writeError(w http.ResponseWriter, status int, code, detail, id string) {
+	writeJSON(w, status, struct {
+		Error     string `json:"error"`
+		Detail    string `json:"detail"`
+		RequestID string `json:"request_id"`
+	}{code, detail, id})
+}
+
+// writeJSON writes v as the response body, ending with one newline.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		status, b = http.StatusInternalServerError, []byte(`{"error":"internal","detail":"internal error"}`)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(b, '\n'))
+}
+
+// requestID is a random UUID version 4.
+func requestID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

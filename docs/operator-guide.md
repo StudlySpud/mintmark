@@ -353,6 +353,30 @@ repository's history that you made that change. An approval you cannot vouch for
 deleted; the change it approved then needs a fresh `mintmark accept` if it has not yet reached
 every host.
 
+### When a policy's serial was set far too high
+
+Each signed policy must have a greater `serial` than the last, in CI and at every minter (F86).
+A policy signed with a huge `serial`, by a stolen key or by a typo before signing, would make
+every later policy need a greater one, up to the largest allowed, 9007199254740991. To start the
+count again:
+
+1. **In the repository**, CI compares the policy with the base branch's. Remove
+   `.mintmark/policy.yaml` and its `.sig` in a change of their own. CI fails it, because a trust
+   file is deleted: review it and merge it deliberately. Where a branch rule lets no one merge a
+   failing change, a repository administrator lifts that rule for this one merge and restores it
+   straight after.
+2. **Add the policy back** in the next change, signed with a key that is still trusted, with
+   `serial: 1` or any number (remove the `serial` line and `mintmark sign` sets 1). With no policy
+   in the base, CI treats it as first setup and accepts any `serial`.
+3. **On each minter**, stop it and remove `policy-state.json` from its data directory, the record
+   of the greatest `serial` it has loaded. The image has no shell, so remove the file from the
+   host's copy of the data volume, or from a throwaway container that mounts the same volume.
+   Start the minter again: it logs `policy_serial_first` with the policy's `serial` and hash.
+   Check both against the repository (`sha256sum .mintmark/policy.yaml`) before you rely on it.
+
+Never remove the record to get past a refusal you do not understand: a refused lower `serial`
+is the minter telling you an older policy was deployed.
+
 ## Adding or replacing the master key
 
 **When:** adding an offline master age key as an operator recipient, or replacing one.

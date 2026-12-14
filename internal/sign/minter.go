@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -62,6 +63,11 @@ func SignAs(ctx context.Context, keyPath, namespace string, msg []byte) ([]byte,
 func run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "ssh-keygen", args...)
 	cmd.WaitDelay = waitDelay
+	// A minimal environment, with no agent socket, and a session of its own, so it has no
+	// controlling terminal: a key with a passphrase fails at once rather than prompting
+	// (Phase 2 review L1).
+	cmd.Env = minimalEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -80,6 +86,17 @@ func run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("ssh-keygen failed: %v: %s", err, msg)
 	}
 	return stdout.Bytes(), nil
+}
+
+// minimalEnv is the environment the minter's ssh-keygen runs with: PATH and HOME only.
+func minimalEnv() []string {
+	var env []string
+	for _, k := range []string{"PATH", "HOME"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
 }
 
 // capped keeps the first max bytes written to it and discards the rest.

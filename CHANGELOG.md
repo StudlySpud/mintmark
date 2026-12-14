@@ -28,3 +28,6 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark sign` and `mintmark rekey` set the policy's `serial` and `sops_config_sha256` whenever they sign it; `sign` refuses `.sops.yaml` without the policy.
 - `mintmark verify --repository <owner/name>`, required with `--base`: refuses a policy signed for another repository. CI passes `"$GITHUB_REPOSITORY"`.
 - `mintmark.yaml` requires `repository`, the repository whose signed policy the minter serves.
+- `mintmark serve`: the minter. It checks its configuration, data directory and signing key at startup (generating the key on first start), refuses native TLS until it can reload it, makes itself non-dumpable with no core files, and stays up but not ready, logging why, until it has an operator key and a validly signed policy and `.sops.yaml` with a serial no lower than the last it loaded. It answers `GET /v1/signing-key`; `POST /v1/mint` is routed and arrives with tokens.
+- `mintmark signing-key show`: prints the minter's name, public key, fingerprint and `allowed_signers` line from the public key.
+- `mintmark` with no command prints the commands and starts nothing.
