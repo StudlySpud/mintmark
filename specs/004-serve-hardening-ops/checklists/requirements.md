@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,9 +31,9 @@
 
 ## Notes
 
-- Three [NEEDS CLARIFICATION] markers (reload trigger, where admin-command audit events go, a
-  too-broad `trusted_proxies` range) and two open points (path prefix, audit file growth) go to
-  `/speckit-clarify`, one question at a time to the operator.
+- The three [NEEDS CLARIFICATION] markers and two open points were resolved by `/speckit-clarify`
+  on 2026-12-14 (too-broad `trusted_proxies`, reload trigger, admin-command audit, path prefix,
+  audit file growth). One proposal awaits the operator: a size warning on `/data/audit.jsonl`.
 - As in milestones 2 to 4, the spec names the product's own commands, endpoints and file formats,
   which are the user-facing product here. Go's standard TLS library is named because invariant 2's
   one exception (N22, constitution 3.0.0) is defined by it.

@@ -1850,7 +1850,8 @@ Two kinds of problem, handled differently:
 
 - **N17 (must).** Logs go to **stdout** as JSON lines, one event per line, so any container
   platform's log view (Komodo, `docker logs`, a log shipper) shows them without configuration.
-- **N18 (must).** Every mint request, successful or not, produces exactly one **audit** event:
+- **N18 (must).** Every mint request made with a valid token, successful or not, produces exactly
+  one **audit** event:
 
   ```json
   {"ts":"2026-12-03T04:05:06Z","level":"info","event":"mint","outcome":"minted",
@@ -1863,10 +1864,22 @@ Two kinds of problem, handled differently:
 
   `outcome` is one of `minted`, `validated` (dry run), `refused` (with the error code) or
   `failed`.
+
+  A request refused **before a valid token is accepted** (`401`, or a `429` from the
+  per-address or concurrency limits) is a **refused attempt**, recorded separately so that
+  anyone on the network cannot flood the audit record. Each client address's first few refused
+  attempts in a minute (as many as `auth_failures_per_ip_per_minute`) are recorded one by one;
+  after that, one summary event per address per minute gives the count, so a flood of junk
+  tokens writes a few lines a minute, not one per request.
 - **N19 (must).** Token administration (create, revoke), operator-key changes, configuration
   reloads and rejected policies are audit events too.
 - **N20 (should).** Audit events are also appended to `/data/audit.jsonl`, so a record survives a
-  container being recreated even where stdout logs are not kept.
+  container being recreated even where stdout logs are not kept. That file is **never rotated or
+  trimmed by the minter**: only a valid token or the operator can add to it, so outsiders cannot
+  push real records out, and normal use adds well under 1 MB a year. Refused attempts go to
+  `/data/attempts.jsonl` instead, which is capped: at 10 MB it is renamed `attempts.jsonl.1`
+  and so on, and only the newest 5 are kept. Both files are shared with the admin commands and
+  written under a lock.
 
 ### 7.4 Deployment
 
@@ -2690,7 +2703,10 @@ own changes are in `CHANGELOG.md`.
   `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
   phase 8 review. A `trusted_proxies` range wider than /8 (IPv4) or /16 (IPv6) is refused, with
   no override (section 14, issue #24); the path prefix of N22 is left to the reverse proxy, so the
-  minter always serves at `/` (N22). Decided while specifying milestone 5. The 7.4 compose entry's `healthcheck` is marked as arriving with
+  minter always serves at `/` (N22). The audit record is split so a flood cannot erase it:
+  events made with a valid token and admin changes go to `/data/audit.jsonl`, never rotated;
+  refused attempts before a valid token go to a capped, rotating `/data/attempts.jsonl`, and a
+  flood is summarised once a minute per address (N18, N20). Decided while specifying milestone 5. The 7.4 compose entry's `healthcheck` is marked as arriving with
   `mintmark healthcheck` in milestone 5 (N15). A forbidden secret replaced in one change, at
   its old path or under another host with the same name, is judged as its
   rotation, and a rotation never turns `forbidden` into `allowed` (F46, F47). Found walking the

@@ -196,10 +196,12 @@ healthcheck` in the container in each state, with plain HTTP and with native TLS
 ### User Story 5 - Every mint and every administrative change leaves an audit record (Priority: P1)
 
 The operator wants to know which agent minted what, when, and what was refused. Each mint
-request, successful or not, produces exactly one audit event on stdout and in `/data/audit.jsonl`,
-with names and hashes and never a value. Token creation and revocation, operator-key changes,
-reloads and rejected policies are audit events too. When the container is recreated, the audit
-file survives in `/data`.
+request made with a valid token, successful or not, produces exactly one audit event on stdout and
+in `/data/audit.jsonl`, with names and hashes and never a value. Token creation and revocation,
+operator-key changes, reloads and rejected policies are audit events too. When the container is
+recreated, the audit file survives in `/data`. When a scanner floods the minter with junk tokens,
+its attempts go to a separate, capped file and are summarised once a minute, so the real record is
+never pushed out and the disk never fills.
 
 **Why this priority**: N17 to N19 are musts; an audit trail is how a misused token is noticed.
 
@@ -209,9 +211,10 @@ and that no generated value appears in either at any log level.
 
 **Acceptance Scenarios**:
 
-1. **Given** any mint request that reaches the minter's handlers, **Then** exactly one `mint`
-   audit event is written, with `outcome` `minted`, `validated`, `refused` (with the error code,
-   `rate_limited` included) or `failed`, in the shape of N18 (N18).
+1. **Given** any mint request made with a valid token, **Then** exactly one `mint` audit event is
+   written to stdout and `/data/audit.jsonl`, with `outcome` `minted`, `validated`, `refused`
+   (with the error code, the per-token and global `rate_limited` included) or `failed`, in the
+   shape of N18 (N18).
 2. **Given** `token create`, `rotate` or `revoke`, or `operator-key add` or `remove`, **Then** an
    audit event records who (token id and name, operator key name and fingerprint) and what, never a
    token or its hash, appended by the command itself to `/data/audit.jsonl` (N19, N20).
@@ -224,6 +227,13 @@ and that no generated value appears in either at any log level.
    still in `/data/audit.jsonl`, one JSON object per line (N20).
 5. **Given** the audit file cannot be written (disk full, permissions), **Then** the event still
    goes to stdout, the failure is logged once, and minting continues.
+6. **Given** a request on a token route refused before a valid token is accepted (`401`, or `429`
+   from the per-address or concurrency limit), **Then** it is recorded as a refused attempt in
+   `/data/attempts.jsonl` and on stdout, never in `/data/audit.jsonl` (N18, N20).
+7. **Given** one address sending thousands of junk tokens a minute, **Then** its first attempts
+   up to `auth_failures_per_ip_per_minute` are recorded one by one, and after that one summary
+   event per address per minute gives the count; `/data/audit.jsonl` gains nothing from it, and
+   `/data/attempts.jsonl` never exceeds 10 MB, with at most 5 older files kept (N18, N20).
 
 ---
 
@@ -343,7 +353,16 @@ each too-broad range.
   limit, and every address is parsed strictly.
 - `/healthz`, `/readyz`, `/v1/signing-key` and `/v1/openapi.json` need no token, so they are not
   counted by the token limits; the concurrency cap and timeouts still bound them.
-- The audit file grows without limit if nothing trims it. [Settled by `/speckit-clarify`.]
+- `/data/audit.jsonl` is never rotated, so only a valid token or the operator can grow it; the
+  per-token and global rate limits bound how fast. Normal use adds well under 1 MB a year.
+- A stolen valid token can still grow `/data/audit.jsonl`, but only as fast as the rate limits
+  allow: at the defaults, about 250 MB a day for one token mint-flooding 32-secret requests, and
+  about 1 GB a day at the global limit. Such a flood is loud in the log, and revoking the token
+  stops it. Proposed guard, pending the operator's confirmation: once the file passes 100 MB the
+  minter logs a warning once a day and `/readyz` shows its size, while readiness stays `200` and
+  nothing is ever deleted.
+- A summary event must still say which address flooded, how many attempts, and over which minute,
+  so a flood is visible without one line per attempt.
 - `mintmark healthcheck` in a container whose minter listens on all interfaces calls the loopback
   address; with TLS it checks the configured certificate, not a name, so a certificate for
   `mint.example.com` still passes.
@@ -420,17 +439,22 @@ each too-broad range.
 
 - **FR-015**: Every log line MUST be one JSON object on stdout (N17), and no line, at any level,
   may carry a generated value, a token, a token hash, a request body or a private key (N2).
-- **FR-016**: Every mint request reaching the handlers MUST produce exactly one `mint` audit event
-  in the shape of N18, including refusals before authentication (`unauthorized`, `rate_limited`),
-  where token fields are absent.
+- **FR-016**: Every mint request made with a valid token MUST produce exactly one `mint` audit
+  event in the shape of N18. A request on a token route refused before a valid token is accepted
+  MUST be a refused-attempt event instead: one by one up to the address's
+  `auth_failures_per_ip_per_minute` in a minute, then one summary event per address per minute with
+  the count, the minute and the outcome codes; the same applies on stdout (N18).
 - **FR-017**: Token administration, operator-key changes, reloads and rejected policies MUST be
   audit events (N19). An admin command MUST append its own event to `/data/audit.jsonl`; the
   running minter MUST notice the change to the token store or operator keys within 30 seconds and
   write a matching event to stdout (not to the file again), so the change appears in the
   container's log. The event carries ids, names, hosts and fingerprints, never a token or hash.
-- **FR-018**: Every audit event MUST also be appended to `/data/audit.jsonl`, mode 0600, one event
-  per line, safe against the minter and an admin command writing at once (N20). Failure to write
-  it MUST NOT stop minting; it is logged.
+- **FR-018**: Every audit event MUST also be appended to `/data/audit.jsonl`, and every
+  refused-attempt event to `/data/attempts.jsonl`, both mode 0600, one event per line, under the
+  same lock discipline as the token store so the minter and an admin command can write at once
+  (N20). `/data/audit.jsonl` MUST never be rotated or trimmed by Mintmark. `/data/attempts.jsonl`
+  MUST be rotated when it reaches 10 MB (`attempts.jsonl.1` to `.5`, the oldest deleted). Failure
+  to write either file MUST NOT stop minting; it is logged once.
 
 **Discovery (4.7)**
 
@@ -487,8 +511,11 @@ each too-broad range.
   `trusted_proxies`, and is now reloadable in part. Unsigned (F38).
 - **TLS pair**: the minter's certificate and private key, the one private key Mintmark code loads
   (N22).
-- **Audit event**: one JSON object per mint request or administrative change (N18, N19), on stdout
-  and in `/data/audit.jsonl`.
+- **Audit event**: one JSON object per mint request made with a valid token, or per
+  administrative change (N18, N19), on stdout and in `/data/audit.jsonl`, which is never rotated.
+- **Refused attempt**: a request refused before a valid token is accepted, recorded singly or, in
+  a flood, as a per-address summary each minute, on stdout and in the capped, rotating
+  `/data/attempts.jsonl`.
 - **Readiness report**: the `/readyz` body: each check, and the loaded trust files' serial, hashes
   and signers (N14, F82).
 - **Client address**: the peer, or the forwarded address from a trusted proxy (N5, N22).
@@ -504,8 +531,11 @@ each too-broad range.
 - **SC-003**: Under a flood of guessed tokens from one address, a legitimate agent on another
   address keeps minting with no failed request; one token over its limit never slows another
   token.
-- **SC-004**: Every mint request produces exactly one audit event, and every administrative change
-  one, across 100% of the success and failure paths tested; none carries a value (N2).
+- **SC-004**: Every mint request made with a valid token produces exactly one audit event, and
+  every administrative change one, across 100% of the success and failure paths tested; none carries a value (N2).
+- **SC-008**: A flood of 100,000 junk-token requests from one address adds no line to
+  `/data/audit.jsonl`, at most a few lines a minute to the attempts record, and never more than
+  60 MB of attempts files in total.
 - **SC-005**: `/healthz` and `/readyz` each answer in under 50 ms on a developer laptop, polled
   every minute without affecting minting (N16); `mintmark healthcheck` exits within 5 seconds.
 - **SC-006**: After a re-key, `minter-status` tells the operator whether the minter is up to date
