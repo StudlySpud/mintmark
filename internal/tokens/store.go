@@ -89,10 +89,12 @@ func (s *Store) ByID(id string) *Token {
 	return nil
 }
 
-// ByName returns the token with the name, or nil. Names stay taken for ever (F19).
-func (s *Store) ByName(name string) *Token {
+// Current returns the token holding the name, the one not revoked, or nil. A name is held by
+// at most one token that is not revoked; once that token is revoked, the name can be issued
+// again, and the token id tells the two apart in receipts and logs (F19).
+func (s *Store) Current(name string) *Token {
 	for i := range s.Tokens {
-		if s.Tokens[i].Name == name {
+		if s.Tokens[i].Name == name && s.Tokens[i].Revoked == nil {
 			return &s.Tokens[i]
 		}
 	}
@@ -152,8 +154,8 @@ func (s *Store) Marshal() []byte {
 }
 
 // Parse reads tokens.json strictly: exactly its fields at every level, no duplicate key at any
-// depth, every value in bounds, ids and names unique. An error names the place and the rule,
-// never a value from the file.
+// depth, every value in bounds, ids unique, and each name held by at most one token not
+// revoked. An error names the place and the rule, never a value from the file.
 func Parse(data []byte) (*Store, error) {
 	if err := noDuplicateKeys(data); err != nil {
 		return nil, err
@@ -175,7 +177,7 @@ func Parse(data []byte) (*Store, error) {
 		return nil, errors.New("tokens: must be an array")
 	}
 	s := &Store{Tokens: make([]Token, 0, len(raws))}
-	ids, names := map[string]bool{}, map[string]bool{}
+	ids, held := map[string]bool{}, map[string]bool{}
 	for i, raw := range raws {
 		at := fmt.Sprintf("tokens[%d]", i)
 		t, err := parseToken(raw, at)
@@ -185,10 +187,13 @@ func Parse(data []byte) (*Store, error) {
 		if ids[t.ID] {
 			return nil, fmt.Errorf("%s.id: duplicate id", at)
 		}
-		if names[t.Name] {
-			return nil, fmt.Errorf("%s.name: duplicate name", at)
+		if t.Revoked == nil {
+			if held[t.Name] {
+				return nil, fmt.Errorf("%s.name: a second token not revoked has this name", at)
+			}
+			held[t.Name] = true
 		}
-		ids[t.ID], names[t.Name] = true, true
+		ids[t.ID] = true
 		s.Tokens = append(s.Tokens, t)
 	}
 	return s, nil

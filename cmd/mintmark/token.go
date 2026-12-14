@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/serve"
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
@@ -27,17 +28,28 @@ func init() {
 const tokenUsage = `usage: mintmark token create --name <name> --hosts <h1,h2,...> [--expires <n>d|<n>h | --no-expiry]
                            [--config <file>] [--policy <file>] [--sops-config <file>] [--data-dir <dir>]
        mintmark token list [--json] [--data-dir <dir>]
+       mintmark token rotate [--expires <n>d|<n>h | --no-expiry] [--config <file>] [--policy <file>]
+                           [--sops-config <file>] [--data-dir <dir>] <name>
        mintmark token revoke [--data-dir <dir>] <id>
        mintmark token revoke --all [--yes] [--data-dir <dir>]
 
 Manages the minter's API tokens in its data directory (product spec 4.4). Runbooks:
-docs/operator-guide.md, "Issuing a token" and "Revoking a token".`
+docs/operator-guide.md, "Issuing a token", "Rotating a token" and "Revoking a token".`
+
+const tokenRotateUsage = `usage: mintmark token rotate [--expires <n>d|<n>h | --no-expiry] [--config <file>] [--policy <file>]
+                           [--sops-config <file>] [--data-dir <dir>] <name>
+
+Replaces the token holding <name> in one step: a new token with the same name and hosts, each
+still in the validly signed policy, and the old one revoked (F25). The new token is printed once,
+as by create; its new id tells it apart from the old in receipts and logs. --expires is 1h to
+3650d, default 365d. Runbook: docs/operator-guide.md, "Rotating a token".`
 
 const tokenCreateUsage = `usage: mintmark token create --name <name> --hosts <h1,h2,...> [--expires <n>d|<n>h | --no-expiry]
                            [--config <file>] [--policy <file>] [--sops-config <file>] [--data-dir <dir>]
 
 Creates a token that may mint for the named hosts, each of which must be in the validly signed
-policy, loaded as mintmark serve loads it (F22). --name is unique for ever (F19). --expires is
+policy, loaded as mintmark serve loads it (F22). --name is held by one token at a time: it can
+be issued again once its token is revoked, or replaced with rotate (F19). --expires is
 1h to 3650d, default 365d (F23). The token is printed once and only its hash is kept (F21):
 when standard output is not a terminal, it gets the token alone and the rest goes to standard
 error. --config, --policy, --sops-config and --data-dir default as for mintmark serve. Runbook:
@@ -67,7 +79,7 @@ var expiresForm = regexp.MustCompile(`^([1-9][0-9]{0,6})([dh])$`)
 
 func runToken(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return usageError(stderr, "mintmark token", tokenUsage, "name a subcommand: create, list or revoke")
+		return usageError(stderr, "mintmark token", tokenUsage, "name a subcommand: create, list, rotate or revoke")
 	}
 	switch args[0] {
 	case "-h", "--help":
@@ -77,10 +89,12 @@ func runToken(args []string, stdout, stderr io.Writer) int {
 		return runTokenCreate(args[1:], stdout, stderr)
 	case "list":
 		return runTokenList(args[1:], stdout, stderr)
+	case "rotate":
+		return runTokenRotate(args[1:], stdout, stderr)
 	case "revoke":
 		return runTokenRevoke(args[1:], stdout, stderr)
 	}
-	return usageError(stderr, "mintmark token", tokenUsage, "unknown subcommand; use create, list or revoke")
+	return usageError(stderr, "mintmark token", tokenUsage, "unknown subcommand; use create, list, rotate or revoke")
 }
 
 // parseExpiry reads --expires: <n>d or <n>h, 1 hour to 3,650 days.
@@ -119,25 +133,128 @@ func checkOwner(dataDir string, euid int) error {
 		"files written now would be unreadable to the minter. Run as that user (docker exec without -u)", euid, dataDir, st.Uid)
 }
 
-// errNameTaken is a --name already used by any token, active or not.
-type errNameTaken struct{ id string }
+// errNameHeld is a --name held by a token that is not revoked.
+type errNameHeld struct{ name, id string }
 
-func (e errNameTaken) Error() string {
-	return fmt.Sprintf("the name is already used by %s; a name is never reused, even after revocation or expiry (F19): choose another", e.id)
+func (e errNameHeld) Error() string {
+	return fmt.Sprintf("the name is held by %s, which is not revoked: replace it with mintmark token rotate %s, or revoke it first", e.id, e.name)
+}
+
+// expiryFlags are --expires and --no-expiry, shared by create and rotate.
+type expiryFlags struct {
+	expires  onceString
+	noExpiry onceBool
+}
+
+func (x *expiryFlags) register(fs *flag.FlagSet) {
+	fs.Var(&x.expires, "expires", "lifetime, <n>d or <n>h")
+	fs.Var(&x.noExpiry, "no-expiry", "never expires")
+}
+
+// expiry gives the token's expiry from now, nil for never, or a usage problem.
+func (x *expiryFlags) expiry(now time.Time) (*time.Time, string) {
+	life := defaultExpiry
+	switch {
+	case x.expires.set && x.noExpiry.set:
+		return nil, "give --expires or --no-expiry, not both"
+	case x.noExpiry.value:
+		return nil, ""
+	case x.expires.set:
+		d, ok := parseExpiry(x.expires.value)
+		if !ok {
+			return nil, "--expires must be <n>d or <n>h, from 1h to 3650d"
+		}
+		life = d
+	}
+	exp := now.Add(life)
+	return &exp, ""
+}
+
+// policyFlags are the flags that find the minter's trust, as serve's.
+type policyFlags struct{ cfg, pol, sops, data onceString }
+
+func (p *policyFlags) register(fs *flag.FlagSet) {
+	fs.Var(&p.cfg, "config", "mintmark.yaml")
+	fs.Var(&p.pol, "policy", "the signed policy")
+	fs.Var(&p.sops, "sops-config", ".sops.yaml")
+	fs.Var(&p.data, "data-dir", "the data directory")
+}
+
+// loadPolicy checks the user and loads the policy as the minter would. On failure it has
+// printed why and returns the exit code.
+func (p *policyFlags) loadPolicy(cmd string, stderr io.Writer) (dataDir string, loaded *policy.Loaded, code int) {
+	dataDir = orDefault(p.data, serve.DefaultDataDir)
+	if err := checkOwner(dataDir, geteuid()); err != nil {
+		fmt.Fprintf(stderr, "%s: %v. Nothing was changed.\n", cmd, err)
+		return "", nil, exitFailed
+	}
+	o := serve.Options{Config: orDefault(p.cfg, configDefault()), Policy: orDefault(p.pol, serve.DefaultPolicy),
+		SopsConfig: p.sops.value, DataDir: dataDir}
+	loaded, reasons, err := serve.LoadForTokens(o)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
+		return "", nil, exitCannotRun
+	}
+	if loaded == nil {
+		fmt.Fprintf(stderr, "%s: no validly signed policy, so the hosts cannot be checked (F22). Nothing was changed.\n", cmd)
+		for _, r := range reasons {
+			fmt.Fprintf(stderr, "  %s\n", r)
+		}
+		return "", nil, exitFailed
+	}
+	return dataDir, loaded, exitOK
+}
+
+// notInPolicy returns the first host the policy does not name, or "".
+func notInPolicy(p *policy.Loaded, hosts []string) string {
+	for _, h := range hosts {
+		if p.Policy.Host(h) == nil {
+			return h
+		}
+	}
+	return ""
+}
+
+// newToken adds a new token to the store and returns it with its secret.
+func newToken(s *tokens.Store, name string, hosts []string, expires func(time.Time) *time.Time) (tokens.Token, string, error) {
+	for {
+		id, tok, hash, err := tokens.New()
+		if err != nil {
+			return tokens.Token{}, "", err
+		}
+		if s.ByID(id) != nil {
+			continue
+		}
+		now := tokens.Time(time.Now())
+		t := tokens.Token{ID: id, Name: name, SHA256: hash, Hosts: hosts, Created: now, Expires: expires(now)}
+		s.Tokens = append(s.Tokens, t)
+		return t, tok, nil
+	}
+}
+
+// showNewToken prints a new token once: alone on stdout when it is not a terminal, the rest on
+// stderr (contract token-commands.md).
+func showNewToken(stdout, stderr io.Writer, t tokens.Token, secret, extra string) {
+	rest := stdout
+	if !isTerminal(stdout) {
+		fmt.Fprintln(stdout, secret)
+		rest = stderr
+	} else {
+		fmt.Fprintf(stdout, "token: %s\n", secret)
+	}
+	fmt.Fprintf(rest, "id: %s\nname: %s\nhosts: %s\nexpires: %s\n%sThis token is shown once. Store it now.\n",
+		t.ID, t.Name, strings.Join(t.Hosts, ", "), expiryText(t.Expires), extra)
 }
 
 func runTokenCreate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark token create", flag.ContinueOnError)
-	var name, hosts, expires, cfg, pol, sops, data onceString
-	var noExpiry onceBool
+	var name, hosts onceString
+	var exp expiryFlags
+	var pf policyFlags
 	fs.Var(&name, "name", "the token's name")
 	fs.Var(&hosts, "hosts", "comma-separated hosts it may mint for")
-	fs.Var(&expires, "expires", "lifetime, <n>d or <n>h")
-	fs.Var(&noExpiry, "no-expiry", "never expires")
-	fs.Var(&cfg, "config", "mintmark.yaml")
-	fs.Var(&pol, "policy", "the signed policy")
-	fs.Var(&sops, "sops-config", ".sops.yaml")
-	fs.Var(&data, "data-dir", "the data directory")
+	exp.register(fs)
+	pf.register(fs)
 	rest, code, ok := parseFlags(fs, args, tokenCreateUsage, stdout, stderr)
 	if !ok {
 		return code
@@ -155,81 +272,84 @@ func runTokenCreate(args []string, stdout, stderr io.Writer) int {
 	if err := tokens.CheckHosts(hostList); err != nil {
 		return usageError(stderr, fs.Name(), tokenCreateUsage, "--hosts: %v", err)
 	}
-	life := defaultExpiry
-	switch {
-	case expires.set && noExpiry.set:
-		return usageError(stderr, fs.Name(), tokenCreateUsage, "give --expires or --no-expiry, not both")
-	case expires.set:
-		d, ok := parseExpiry(expires.value)
-		if !ok {
-			return usageError(stderr, fs.Name(), tokenCreateUsage, "--expires must be <n>d or <n>h, from 1h to 3650d")
-		}
-		life = d
+	if _, problem := exp.expiry(time.Now()); problem != "" {
+		return usageError(stderr, fs.Name(), tokenCreateUsage, "%s", problem)
 	}
-	dataDir := orDefault(data, serve.DefaultDataDir)
-	if err := checkOwner(dataDir, geteuid()); err != nil {
-		fmt.Fprintf(stderr, "%s: %v. Nothing was created.\n", fs.Name(), err)
-		return exitFailed
-	}
-	o := serve.Options{Config: orDefault(cfg, configDefault()), Policy: orDefault(pol, serve.DefaultPolicy),
-		SopsConfig: sops.value, DataDir: dataDir}
-	loaded, reasons, err := serve.LoadForTokens(o)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
-		return exitCannotRun
-	}
+	dataDir, loaded, code := pf.loadPolicy(fs.Name(), stderr)
 	if loaded == nil {
-		fmt.Fprintf(stderr, "%s: no validly signed policy, so the hosts cannot be checked (F22). Nothing was created.\n", fs.Name())
-		for _, r := range reasons {
-			fmt.Fprintf(stderr, "  %s\n", r)
-		}
-		return exitFailed
+		return code
 	}
 	defer loaded.Close()
-	for _, h := range hostList {
-		if loaded.Policy.Host(h) == nil {
-			fmt.Fprintf(stderr, "%s: host %s is not in the signed policy; sign the policy change first. Nothing was created.\n", fs.Name(), h)
-			return exitFailed
-		}
+	if h := notInPolicy(loaded, hostList); h != "" {
+		fmt.Fprintf(stderr, "%s: host %s is not in the signed policy; sign the policy change first. Nothing was created.\n", fs.Name(), h)
+		return exitFailed
 	}
 	var t tokens.Token
 	var secret string
-	err = tokens.Update(dataDir, func(s *tokens.Store) error {
-		if old := s.ByName(name.value); old != nil {
-			return errNameTaken{old.ID}
+	err := tokens.Update(dataDir, func(s *tokens.Store) error {
+		if cur := s.Current(name.value); cur != nil {
+			return errNameHeld{name.value, cur.ID}
 		}
-		for {
-			id, tok, hash, err := tokens.New()
-			if err != nil {
-				return err
-			}
-			if s.ByID(id) != nil {
-				continue
-			}
-			now := tokens.Time(time.Now())
-			t = tokens.Token{ID: id, Name: name.value, SHA256: hash, Hosts: hostList, Created: now}
-			if !noExpiry.value {
-				exp := now.Add(life)
-				t.Expires = &exp
-			}
-			secret = tok
-			s.Tokens = append(s.Tokens, t)
-			return nil
-		}
+		var err error
+		t, secret, err = newToken(s, name.value, hostList, func(now time.Time) *time.Time { e, _ := exp.expiry(now); return e })
+		return err
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v. Nothing was created.\n", fs.Name(), err)
 		return exitFailed
 	}
-	rest2 := stdout
-	if !isTerminal(stdout) {
-		fmt.Fprintln(stdout, secret)
-		rest2 = stderr
-	} else {
-		fmt.Fprintf(stdout, "token: %s\n", secret)
+	showNewToken(stdout, stderr, t, secret, "")
+	return exitOK
+}
+
+func runTokenRotate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mintmark token rotate", flag.ContinueOnError)
+	var exp expiryFlags
+	var pf policyFlags
+	exp.register(fs)
+	pf.register(fs)
+	rest, code, ok := parseFlags(fs, args, tokenRotateUsage, stdout, stderr)
+	if !ok {
+		return code
 	}
-	fmt.Fprintf(rest2, "id: %s\nname: %s\nhosts: %s\nexpires: %s\nThis token is shown once. Store it now.\n",
-		t.ID, t.Name, strings.Join(t.Hosts, ", "), expiryText(t.Expires))
+	if len(rest) != 1 {
+		return usageError(stderr, fs.Name(), tokenRotateUsage, "name exactly one token name to rotate")
+	}
+	name := rest[0]
+	if !tokens.NameGrammar.MatchString(name) {
+		return usageError(stderr, fs.Name(), tokenRotateUsage, "a token name must match %s, as token list shows", tokens.NameGrammar)
+	}
+	if _, problem := exp.expiry(time.Now()); problem != "" {
+		return usageError(stderr, fs.Name(), tokenRotateUsage, "%s", problem)
+	}
+	dataDir, loaded, code := pf.loadPolicy(fs.Name(), stderr)
+	if loaded == nil {
+		return code
+	}
+	defer loaded.Close()
+	var t tokens.Token
+	var secret, oldID string
+	err := tokens.Update(dataDir, func(s *tokens.Store) error {
+		cur := s.Current(name)
+		if cur == nil {
+			return fmt.Errorf("no token that is not revoked has the name %s: issue one with mintmark token create", name)
+		}
+		oldID = cur.ID
+		hosts := append([]string(nil), cur.Hosts...)
+		if h := notInPolicy(loaded, hosts); h != "" {
+			return fmt.Errorf("host %s of %s is no longer in the signed policy: create a token for the hosts you need with mintmark token create, then revoke %s", h, oldID, oldID)
+		}
+		at := tokens.Time(time.Now())
+		cur.Revoked = &at // before the append, which may move the slice
+		var err error
+		t, secret, err = newToken(s, name, hosts, func(now time.Time) *time.Time { e, _ := exp.expiry(now); return e })
+		return err
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v. Nothing was changed.\n", fs.Name(), err)
+		return exitFailed
+	}
+	showNewToken(stdout, stderr, t, secret, fmt.Sprintf("replaces: %s, now revoked; a running minter refuses it from its next request\n", oldID))
 	return exitOK
 }
 

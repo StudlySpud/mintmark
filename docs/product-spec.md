@@ -363,6 +363,7 @@ receipt closes this gap.
   minted_for: app-host-02
   rotation: allowed
   requester: agent-cloud
+  requester_id: tok_7Q2mX4
   minted_by: mint-01
   request_id: 0b7d6c1e-...-3f2a
   minted_at: 2026-12-03T04:05:06Z
@@ -633,10 +634,11 @@ Git host's settings, so those are where the roots of trust sit.
   `token list` shows, for every token: its id, its **name** (who it was issued to), permitted
   hosts, created, expires, last used, and whether it is revoked. Never the token itself.
 
-  A token's name matches `^[a-z0-9][a-z0-9-]{0,62}$` and is **unique among every token ever
-  created**, revoked ones included, so a name always means one credential. It is what a
-  receipt's `requester` records (F11); the receipt's `request_id` leads to the token's id
-  through the audit log.
+  A token's name matches `^[a-z0-9][a-z0-9-]{0,62}$` and says who the token is for. It is held
+  by **one token at a time**: a name can be issued again once its token is revoked, or replaced
+  in one step with `token rotate` (F25). The token's **id** is unique for ever, so the pair always
+  means one credential: a receipt records both, `requester` (the name) and `requester_id` (the
+  id) (F11), and so do the audit events (N18).
 
 - **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a short public identifier used in
   logs; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
@@ -657,8 +659,10 @@ Git host's settings, so those are where the roots of trust sit.
   stopping the container, it survives the container being redeployed or restarted by a
   deployment tool, and it needs no extra feature.
 - **F25 (should).** One token per requester (each agent environment, each person, each script),
-  so the audit log says who asked. Rotating a token is: create the new one, switch the requester
-  over, revoke the old one.
+  so the audit log says who asked. `token rotate <name>` replaces a token in one step: a new
+  token with the same name and hosts (each still in the signed policy), and the old one revoked,
+  so receipts keep the requester's name and their `requester_id` tells the two apart. Then
+  switch the requester over to the new token.
 - **F26 (should).** `token list` shows each token's last-used time, so unused tokens can be
   found and revoked.
 
@@ -2630,7 +2634,10 @@ own changes are in `CHANGELOG.md`.
   `policy check`, so a
   policy signed for one repository cannot be copied into another; the F86 keys are required
   from the start, with no path for a policy without them, since nothing was deployed (F86, 6.2,
-  6.3). Decided while building milestone 4.
+  6.3). Decided while building milestone 4. A token name is held by one token at a time rather
+  than reserved for ever; `token rotate` replaces a token under the same name; receipts gain
+  `requester_id`, the token's id, which stays unique for ever (F11, F19, F25). Nothing was
+  deployed, so the receipt format changes in place. Decided while building milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

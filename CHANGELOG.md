@@ -29,7 +29,7 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark verify --repository <owner/name>`, required with `--base`: refuses a policy signed for another repository. CI passes `"$GITHUB_REPOSITORY"`.
 - `mintmark.yaml` requires `repository`, the repository whose signed policy the minter serves.
 - `mintmark serve`: the minter. It checks its configuration, data directory and signing key at startup (generating the key on first start), refuses native TLS until it can reload it, makes itself non-dumpable with no core files, and stays up but not ready, logging why, until it has an operator key and a validly signed policy and `.sops.yaml` with a serial no lower than the last it loaded. It answers `GET /v1/signing-key`; `POST /v1/mint` is routed and arrives with tokens.
-- `mintmark token create|list|revoke`: API tokens, kept only as hashes in the data directory. `create` refuses hosts not in the signed policy; names are never reused; `revoke --all` is the emergency stop.
+- `mintmark token create|list|rotate|revoke`: API tokens, kept only as hashes in the data directory. `create` refuses hosts not in the signed policy; a name is held by one token at a time; `rotate` replaces a token under the same name in one step; `revoke --all` is the emergency stop.
 - `mintmark serve` authenticates `POST /v1/mint` with a token, the same `401` for every failure, rereads the token store on each request so a revocation applies at once, and records each token's last use.
 - `mintmark signing-key show`: prints the minter's name, public key, fingerprint and `allowed_signers` line from the public key.
 - `mintmark` with no command prints the commands and starts nothing.

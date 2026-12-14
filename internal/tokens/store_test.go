@@ -92,7 +92,7 @@ func TestStore_ParseStrict(t *testing.T) {
 		{"expires before created", storeJSON(tokJSON(map[string]string{"expires": `"2026-12-14T01:40:00Z"`})), "after created"},
 		{"revoked bad", storeJSON(tokJSON(map[string]string{"revoked": `1`})), "wrong type"},
 		{"duplicate id", storeJSON(tokJSON(nil), tokJSON(map[string]string{"name": `"other"`})), "tokens[1].id: duplicate id"},
-		{"duplicate name", storeJSON(tokJSON(nil), tokJSON(map[string]string{"id": `"tok_BBBBBB"`})), "tokens[1].name: duplicate name"},
+		{"name held twice", storeJSON(tokJSON(nil), tokJSON(map[string]string{"id": `"tok_BBBBBB"`})), "tokens[1].name: a second token not revoked"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.data))
@@ -108,6 +108,21 @@ func TestStore_ParseStrict(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestStore_NameReusedAfterRevocation: a revoked token frees its name (F19 as revised); the
+// store tells the tokens apart by id.
+func TestStore_NameReusedAfterRevocation(t *testing.T) {
+	s, err := Parse([]byte(storeJSON(
+		tokJSON(map[string]string{"revoked": `"2026-12-15T00:00:00Z"`}),
+		tokJSON(map[string]string{"id": `"tok_BBBBBB"`, "sha256": `"` + hashB + `"`}),
+	)))
+	if err != nil {
+		t.Fatalf("a name reused after revocation was refused: %v", err)
+	}
+	if c := s.Current("agent-cloud"); c == nil || c.ID != "tok_BBBBBB" {
+		t.Fatalf("Current = %+v, want the token not revoked", c)
 	}
 }
 

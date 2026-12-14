@@ -77,29 +77,94 @@ func createdID(t *testing.T, r result) string {
 	return m[1]
 }
 
-// TestTokenCreate_F19_NameUniqueForever: US3 scenario 1. A name is taken for ever: by an active
-// token, a revoked one, or an expired one.
-func TestTokenCreate_F19_NameUniqueForever(t *testing.T) {
+// TestTokenCreate_F19_NameHeldUntilRevoked: US3 scenario 1, F19 as revised (Richard,
+// 2026-12-14). A name is held by one token that is not revoked; once that token is revoked the
+// name can be issued again, under a new id.
+func TestTokenCreate_F19_NameHeldUntilRevoked(t *testing.T) {
 	e := newTokenEnv(t)
 	r := e.create(t, "--name", "agent-cloud", "--hosts", "app-host-01,app-host-02")
 	wantCode(t, r, 0, "create")
 	wantOut(t, r, "create", "name: agent-cloud", "hosts: app-host-01, app-host-02", "This token is shown once. Store it now.")
 	tok := strings.TrimSpace(r.stdout)
+	first := createdID(t, r)
 	s := e.store(t)
-	if len(s.Tokens) != 1 || s.Tokens[0].ID != createdID(t, r) || s.Tokens[0].SHA256 != tokens.Hash(tok) {
+	if len(s.Tokens) != 1 || s.Tokens[0].ID != first || s.Tokens[0].SHA256 != tokens.Hash(tok) {
 		t.Fatalf("store: %+v", s.Tokens)
 	}
 	r = e.create(t, "--name", "agent-cloud", "--hosts", "app-host-01")
-	wantCode(t, r, 1, "same name")
-	wantOut(t, r, "same name", "already used by "+s.Tokens[0].ID, "Nothing was created")
-	wantCode(t, mm(t, "token", "revoke", "--data-dir", e.data, s.Tokens[0].ID), 0, "revoke")
-	r = e.create(t, "--name", "agent-cloud", "--hosts", "app-host-01")
-	wantCode(t, r, 1, "name of a revoked token")
+	wantCode(t, r, 1, "name held")
+	wantOut(t, r, "name held", "held by "+first, "token rotate agent-cloud", "Nothing was created")
 	if n := len(e.store(t).Tokens); n != 1 {
 		t.Fatalf("%d tokens, want 1: a refused create wrote one", n)
 	}
+	wantCode(t, mm(t, "token", "revoke", "--data-dir", e.data, first), 0, "revoke")
+	r = e.create(t, "--name", "agent-cloud", "--hosts", "app-host-01")
+	wantCode(t, r, 0, "name of a revoked token")
+	if second := createdID(t, r); second == first {
+		t.Fatal("the new token reused the old id")
+	}
 	for _, bad := range []string{"", "Agent", "-agent", "agent_cloud", strings.Repeat("a", 64)} {
 		wantCode(t, e.create(t, "--name", bad, "--hosts", "app-host-01"), 2, "name "+bad)
+	}
+}
+
+// rotate runs token rotate; on success the new token goes to the leak checks.
+func (e *tokenEnv) rotate(t *testing.T, args ...string) result {
+	t.Helper()
+	r := mm(t, append([]string{"token", "rotate", "--config", e.config, "--policy", e.repo.Path(".mintmark/policy.yaml"),
+		"--sops-config", e.repo.Path(".sops.yaml"), "--data-dir", e.data}, args...)...)
+	if r.code == 0 {
+		tok := strings.TrimSpace(r.stdout)
+		if !tokens.Grammar.MatchString(tok) {
+			t.Fatalf("token rotate: stdout is not the token alone (%d bytes)", len(r.stdout))
+		}
+		testkit.RegisterValue(t, tok)
+	}
+	testkit.CheckNoLeak(t, []byte(r.stderr))
+	return r
+}
+
+// TestTokenRotate_F25: rotate replaces a token in one step: a new token with the same name and
+// hosts, a new id, and the old one revoked. It refuses a name no token holds, and hosts the
+// policy no longer names.
+func TestTokenRotate_F25(t *testing.T) {
+	e := newTokenEnv(t)
+	r := e.create(t, "--name", "agent-cloud", "--hosts", "app-host-01,lab-host", "--no-expiry")
+	wantCode(t, r, 0, "create")
+	oldID, oldTok := createdID(t, r), strings.TrimSpace(r.stdout)
+	r = e.rotate(t, "--expires", "30d", "agent-cloud")
+	wantCode(t, r, 0, "rotate")
+	wantOut(t, r, "rotate", "name: agent-cloud", "hosts: app-host-01, lab-host", "replaces: "+oldID+", now revoked")
+	newID, newTok := createdID(t, r), strings.TrimSpace(r.stdout)
+	if newID == oldID || newTok == oldTok {
+		t.Fatal("rotate kept the old id or token")
+	}
+	s := e.store(t)
+	old, cur := s.ByID(oldID), s.ByID(newID)
+	if old.Revoked == nil || cur.Revoked != nil || s.Current("agent-cloud").ID != newID {
+		t.Fatalf("after rotate: old %+v, new %+v", old, cur)
+	}
+	if cur.Expires == nil || cur.Expires.Sub(cur.Created) != 30*24*time.Hour || cur.SHA256 != tokens.Hash(newTok) {
+		t.Fatalf("new token: %+v", cur)
+	}
+	before := mustReadFile(t, filepath.Join(e.data, tokens.StoreFile))
+	r = e.rotate(t, "agent-other")
+	wantCode(t, r, 1, "no such name")
+	wantOut(t, r, "no such name", "token create", "Nothing was changed")
+	wantCode(t, e.rotate(t, "Agent"), 2, "bad name")
+	wantCode(t, e.rotate(t), 2, "no name")
+	wantCode(t, e.rotate(t, "--expires", "1h", "--no-expiry", "agent-cloud"), 2, "both expiries")
+	if string(mustReadFile(t, filepath.Join(e.data, tokens.StoreFile))) != string(before) {
+		t.Fatal("a refused rotate changed the store")
+	}
+	// A host dropped from the policy: rotate refuses rather than narrow the token silently.
+	e.repo.WritePolicy(strings.Replace(e.repo.policy(), "  lab-host:\n    recipients:\n      - "+e.repo.lab+"\n      - "+e.repo.op+"\n", "", 1))
+	testkit.SignFile(t, e.repo.Repo, ".mintmark/policy.yaml", e.op.Signer(), testkit.NSPolicy)
+	r = e.rotate(t, "agent-cloud")
+	wantCode(t, r, 1, "host gone")
+	wantOut(t, r, "host gone", "host lab-host of "+newID+" is no longer in the signed policy")
+	if string(mustReadFile(t, filepath.Join(e.data, tokens.StoreFile))) != string(before) {
+		t.Fatal("a refused rotate changed the store")
 	}
 }
 
@@ -150,7 +215,7 @@ func TestTokenCreate_F22_NoValidPolicyRefused(t *testing.T) {
 			state, _ := os.ReadFile(filepath.Join(e.data, "policy-state.json"))
 			r := e.create(t, "--name", "agent", "--hosts", "app-host-01")
 			wantCode(t, r, 1, c.name)
-			wantOut(t, r, c.name, "no validly signed policy", c.want, "Nothing was created")
+			wantOut(t, r, c.name, "no validly signed policy", c.want, "Nothing was changed")
 			if _, err := os.Stat(filepath.Join(e.data, tokens.StoreFile)); err == nil {
 				t.Error("tokens.json written")
 			}

@@ -30,6 +30,7 @@ deploy hosts in milestone 6; where a runbook mentions them, it says what will ha
 - [Revoking a compromised operator key](#revoking-a-compromised-operator-key)
 - [Adding or replacing the master key](#adding-or-replacing-the-master-key)
 - [Issuing a token](#issuing-a-token)
+- [Rotating a token](#rotating-a-token)
 - [Revoking a token](#revoking-a-token)
 - [Recovering an unreadable token store](#recovering-an-unreadable-token-store)
 - [Moving a service](#moving-a-service)
@@ -420,8 +421,10 @@ that names every host the token is for.
    docker exec -it mintmark mintmark token create --name agent-cloud --hosts app-host-01,app-host-02
    ```
 
-   `--name` is lower-case letters, digits and dashes, and is never reused, even after the token
-   is revoked or expires. Each host must be in the signed policy the minter loads; if one is not,
+   `--name` is lower-case letters, digits and dashes, and says who the token is for. One token
+   holds a name at a time: to replace a token, rotate it ([Rotating a token](#rotating-a-token)).
+   Each token also gets an id (`tok_7Q2mX4`), never reused, which receipts and logs record with
+   the name. Each host must be in the signed policy the minter loads; if one is not,
    sign the policy change first. The token lasts 365 days unless you give `--expires 30d` (1h to
    3650d) or `--no-expiry`. The flags `--config`, `--policy`, `--sops-config` and `--data-dir`
    default as for `mintmark serve`.
@@ -441,6 +444,29 @@ user cannot be read by the minter, and `token create` refuses to run that way.
 **If it fails:** "is not in the signed policy" means the host must be added to the policy, signed
 and deployed first ([Adding a host](#adding-a-host)). "no validly signed policy" gives the
 minter's own reason, the same one its `not_ready` log line names.
+
+## Rotating a token
+
+**When:** a token is due to expire, may have been seen by someone it should not have, or you
+replace tokens on a schedule.
+
+1. **Rotate it** on the minter, by name:
+
+   ```bash
+   docker exec -it mintmark mintmark token rotate agent-cloud
+   ```
+
+   In one step this issues a new token with the same name and hosts, and revokes the old one. The
+   new token is printed once, as by `create`, with `replaces: tok_…, now revoked`. Each host must
+   still be in the signed policy; if one is not, create a token for the hosts you need and
+   revoke the old one. `--expires` and `--no-expiry` work as for `create`.
+
+2. **Put the new token where the agent reads it.** The old token is refused from the minter's
+   next request, so do this straight away; an agent mid-task gets a `401` until it has the new one.
+
+**How to tell it worked:** `docker exec mintmark mintmark token list` shows the old id `revoked`
+and the new id `active`, under the same name. Receipts minted with each record the name and
+their own id (`requester_id`), so you can always tell which token asked.
 
 ## Revoking a token
 
@@ -480,8 +506,8 @@ Run these as the minter's own user, with `docker exec` and no `-u`: files writte
 **How to tell it worked:** `token list` shows `revoked`; a mint with the token gets the same `401`
 as any wrong token, and the minter's log names the token's id with the reason `token revoked`.
 
-A revoked token stays in the list for ever, so its name stays taken and its history stays
-readable.
+A revoked token stays in the list for ever, with its id, so its history stays readable. Its name
+is free again: issue a new token under it when you need one.
 
 ## Recovering an unreadable token store
 
@@ -529,10 +555,9 @@ Mintmark, can recover a token from its hash. Start a new store instead:
    `docker exec mintmark mv /data/tokens.json /data/tokens.json.broken`. The minter reads a
    missing store as an empty one on the next request: it is ready again, and every old token is
    refused with `401`.
-2. **Issue a new token for each agent** ([Issuing a token](#issuing-a-token)), with a new name
-   (`agent-cloud-2` for `agent-cloud`), and replace the token wherever the agent reads it. Never
-   reuse an old name: receipts record the name of the token that asked, so a name must always
-   mean one credential (F19), and the old names are still in `tokens.json.broken`.
+2. **Issue a new token for each agent** ([Issuing a token](#issuing-a-token)), under the same
+   name as before if you like, and replace the token wherever the agent reads it. The new tokens
+   have new ids, so receipts made with the old and new tokens stay distinct.
 
 Every old token stops working the moment the file is moved aside, so this is also a safe
 emergency stop when `revoke --all` itself cannot run.

@@ -141,7 +141,7 @@ of work).
 
 - [X] T034 [P] [US3] Write store tests in `internal/tokens/store_test.go`: strict parse of `tokens.json` and `token-usage.json` (unknown field, duplicate id or name), atomic write, a broken file never rewritten, concurrent `create`/`revoke` under flock (data-model.md Token.id, Token.name, Token.sha256, Token.hosts, Token.expires, Token.revoked)
 - [X] T035 [P] [US3] Write `TestToken_F20_Format`, `TestToken_F21_OnlyHashStored`, `TestToken_N4_ConstantTimeAndDummyCompare` and `FuzzTokenParse` in `internal/tokens/token_test.go`
-- [X] T036 [P] [US3] Write command tests in `cmd/mintmark/token_test.go`: `TestTokenCreate_F19_NameUniqueForever`, `TestTokenCreate_F22_UnknownHostRefused`, `TestTokenCreate_F22_NoValidPolicyRefused`, `TestTokenCreate_F23_DefaultAndNoExpiry`, `TestTokenList_F26_NeverShowsTokenOrHash`, `TestTokenRevoke_F24_All` (US3/AC1 to AC4, AC7)
+- [X] T036 [P] [US3] Write command tests in `cmd/mintmark/token_test.go`: `TestTokenCreate_F19_NameHeldUntilRevoked`, `TestTokenCreate_F22_UnknownHostRefused`, `TestTokenCreate_F22_NoValidPolicyRefused`, `TestTokenCreate_F23_DefaultAndNoExpiry`, `TestTokenList_F26_NeverShowsTokenOrHash`, `TestTokenRevoke_F24_All` (US3/AC1 to AC4, AC7)
 - [X] T037 [P] [US3] Write `TestServe_F24_RevokeNextRequest`, `TestServe_F24_RevokeAllSurvivesRestart`, `TestServe_F23_Expired`, `TestServe_5_4_OneUnauthorizedForAll`, `TestServe_F26_LastUsedWritten` and `TestServe_TokenStoreUnreadableNotReady` (store made unreadable while running: next mint `503`, logged; readable again: served) in `internal/serve/auth_test.go` (US3/AC5, AC6; US2/AC1)
 
 ### Implementation for User Story 3
@@ -149,6 +149,7 @@ of work).
 - [X] T038 [US3] Implement the token grammar, generation and constant-time check (research R3) in `internal/tokens/token.go`
 - [X] T039 [US3] Implement the store (flock, atomic write, reread on `stat` change, usage file) in `internal/tokens/store.go`
 - [X] T040 [US3] Add `mintmark token create|list|revoke` per contract `token-commands.md`, `create` loading the policy through `policy.Load` with the config's `repository` (research R11, F86), in `cmd/mintmark/token.go`
+- [X] T041b [US3] Names reusable once revoked, and `mintmark token rotate <name>` (F19, F25 as revised 2026-12-14; contract `token-commands.md`), tested by `TestTokenRotate_F25` in `cmd/mintmark/token_test.go`
 - [X] T041 [US3] Add authentication and the usage recorder (data-model.md Token.last_used) to `serve`, in the order of contract `mint-api.md`, in `internal/serve/auth.go`
 
 **Checkpoint**: tokens authenticate; revocation and the emergency stop work against a running minter.
@@ -165,7 +166,8 @@ of work).
 
 - [ ] T042 [P] [US1] Write `TestMint_F4_OneFilePerSecret`, `TestMint_F3_DecryptsToRequestedTypeAndSize` and `TestMint_F10_FreshValues` in `internal/serve/mint_test.go` (US1/AC1, AC3, AC6)
 - [ ] T043 [P] [US1] Write `TestMint_F14_VerifyPasses` and `TestMint_F59_VerifyBasePasses` in `internal/serve/mint_verify_test.go`: files written into a `testkit.Repo`, `testkit.Verify` both ways (US1/AC2)
-- [ ] T044 [P] [US1] Write `TestMint_F11_ReceiptFormatAndSignature` (exact fields, `requester` = token name, `minted_by` = config name, `ssh-keygen -Y verify`) in `internal/serve/mint_test.go` (US1/AC4)
+- [ ] T043a [US1] Add `requester_id` (the token's id, `^tok_[A-Za-z0-9]{6}$`, required, after `requester`) to the `mintmark/v1` receipt grammar in `internal/receipt`, the verifier, `testkit.Mint` and every receipt fixture, and to `docs/reference/` (F11 as revised 2026-12-14; no compatibility path, nothing was deployed)
+- [ ] T044 [P] [US1] Write `TestMint_F11_ReceiptFormatAndSignature` (exact fields, `requester` = token name, `requester_id` = token id, `minted_by` = config name, `ssh-keygen -Y verify`) in `internal/serve/mint_test.go` (US1/AC4)
 - [ ] T045 [P] [US1] Write `TestMint_N12_SopsCompatibility` (decrypt with every key to exact bytes; same `sops_` metadata keys in the same order as `sops encrypt --input-type dotenv`), `TestMint_N12_PostQuantum` and `TestMint_F5_PartialEncryptionRulesIgnored` in `internal/mint/sops_compat_test.go` (US1/AC5, FR-024)
 - [ ] T046 [P] [US1] Write `TestMint_F8_NoValueAnywhere` (every log level, data directory scanned after mints) in `internal/serve/leak_test.go` (US1/AC7)
 

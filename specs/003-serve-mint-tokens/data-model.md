@@ -46,16 +46,17 @@ startup; a ready minter stays ready until it stops (reload in milestone 5).
 | Field | Rule |
 |---|---|
 | `id` | `tok_` + 6 alphanumerics, unique, public, in logs |
-| `name` | `^[a-z0-9][a-z0-9-]{0,62}$`, unique for ever (F19) |
+| `name` | `^[a-z0-9][a-z0-9-]{0,62}$`, held by at most one token that is not revoked (F19) |
 | `sha256` | of the whole token; the token itself is never stored (F21) |
 | `hosts` | 1 to 256 names, each in the signed policy at creation (F22) |
 | `created`, `expires` (or none), `revoked` (or none) | RFC 3339 UTC |
 | `last_used` | in `token-usage.json`, at most a minute stale (F26) |
 
 States: **active** → **revoked** (by `revoke` or `revoke --all`, final); **active** →
-**expired** (by time, final). A revoked or expired token is kept for ever, so its name stays
-taken. Only active tokens authenticate. A host later removed from the policy leaves the token
-active but unable to mint for it (F27).
+**expired** (by time, final). A revoked or expired token is kept for ever, with its id. A name
+is free again once its token is revoked; an expired token holds it until revoked or rotated.
+Only active tokens authenticate. A host later removed from the policy leaves the token active
+but unable to mint for it (F27).
 
 ## Signing key
 

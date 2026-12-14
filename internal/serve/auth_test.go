@@ -345,3 +345,27 @@ func writeReplaceMode(t *testing.T, path string, data []byte, mode os.FileMode) 
 		t.Fatal(err)
 	}
 }
+
+// TestServe_F25_RotateNextRequest: after token rotate, a running minter refuses the old token
+// from the next request and accepts the new one, under the same name.
+func TestServe_F25_RotateNextRequest(t *testing.T) {
+	f := newFixture(t)
+	m := f.start()
+	old := f.createToken("agent-cloud", "--hosts", "app-host-01")
+	if !authenticated(t, m, old) {
+		t.Fatal("new token refused")
+	}
+	res := testkit.Run(t, f.data, "token", "rotate", "--config", f.configFile(), "--policy", f.repo.Path(".mintmark/policy.yaml"),
+		"--sops-config", f.repo.Path(".sops.yaml"), "--data-dir", f.data, "agent-cloud")
+	fresh := strings.TrimSpace(string(res.Stdout))
+	if res.Code != 0 || !tokens.Grammar.MatchString(fresh) {
+		t.Fatalf("rotate: exit %d\n%s", res.Code, res.Stderr)
+	}
+	testkit.RegisterValue(t, fresh)
+	if authenticated(t, m, old) {
+		t.Fatal("the rotated-out token was accepted")
+	}
+	if !authenticated(t, m, fresh) {
+		t.Fatal("the new token was refused")
+	}
+}

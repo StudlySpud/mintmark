@@ -162,8 +162,11 @@ check each token's effect on `POST /v1/mint`, including a revocation while the m
    app-host-01,app-host-02` runs, **Then** it prints a token of the form `mmk_<id>_<secret>` once,
    with its id, hosts and expiry (365 days by default), and stores only its SHA-256 hash with its
    metadata (F20, F21, F23).
-2. **Given** a name already used by any token, revoked ones included, or a name failing
-   `^[a-z0-9][a-z0-9-]{0,62}$`, **When** `token create` runs, **Then** it refuses (F19).
+2. **Given** a name held by a token that is not revoked, or a name failing
+   `^[a-z0-9][a-z0-9-]{0,62}$`, **When** `token create` runs, **Then** it refuses; once that token
+   is revoked the name can be issued again, under a new id (F19). **When** `token rotate <name>`
+   runs, **Then** a new token with the same name and hosts is issued and the old one revoked in
+   one step (F25).
 3. **Given** `--no-expiry`, **When** `token create` runs, **Then** the token never expires and
    `token list` shows it as such; without it, a token past its expiry is refused (F23).
 4. **Given** tokens in several states, **When** `token list` runs, **Then** it shows each token's
