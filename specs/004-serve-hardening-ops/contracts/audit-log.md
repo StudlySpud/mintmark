@@ -1,0 +1,57 @@
+# Contract: logs, the audit file and the attempts file
+
+Every line on stdout and in either file is one JSON object: `ts` (RFC 3339, UTC, seconds),
+`level`, `event`, then the event's fields in the order listed (N17). No value, token, token hash,
+request body, header value or private key, at any level (N2).
+
+## Where each event goes
+
+| Event | stdout | `audit.jsonl` | `attempts.jsonl` |
+|---|---|---|---|
+| `mint` (request with a valid token, every outcome) | yes | yes | |
+| `token_created`, `token_rotated`, `token_revoked`, `tokens_revoked_all` | minter's echo, `source: seen_by_minter` | the command's own | |
+| `operator_key_added`, `operator_key_removed` | minter's echo | the command's own | |
+| `config_reload`, `policy_rejected`, `tls_reloaded`, `tls_reload_refused` | yes | yes | |
+| `audit_file_large` (once a day while over 100 MB) | yes | yes | |
+| `attempt`, `attempts_summary` | yes | | yes |
+| everything else (`ready`, `not_ready`, `http_error`, `tls_loaded`, `tls_certificate_expiring`, ...) | yes | | |
+
+## Shapes
+
+`mint`: N18's fields, plus `scheme` when a trusted proxy sent `X-Forwarded-Proto`.
+
+`attempt`:
+
+```json
+{"ts":"…","level":"warn","event":"attempt","request_id":"…","client":"203.0.113.9",
+ "path":"/v1/mint","error":"unauthorized","reason":"unknown token id"}
+```
+
+`attempts_summary` (after the first `auth_failures_per_ip_per_minute` in a minute):
+
+```json
+{"ts":"…","level":"warn","event":"attempts_summary","client":"2001:db8:1:2::/64",
+ "minute":"2026-12-14T19:31:00Z","count":4512,"errors":{"unauthorized":4400,"rate_limited":112}}
+```
+
+`client` is the address, or the /64 for IPv6, or `other` when more than 10,000 addresses were
+seen in the minute. `path` is one of the routed paths, or `other`.
+
+Admin events carry: `token_id`, `token_name`, `hosts`, `expires` (create, rotate with
+`replaced_token_id`); `token_id`, `token_name` (revoke); `count` (revoke all); `key_name`,
+`fingerprint` (operator keys); and `source`: `command` in the file, `seen_by_minter` on stdout.
+
+`config_reload`: `outcome` (`applied`, `refused`, `needs_restart`), `files` changed, and for
+trust: `serial`, `policy_sha256`, `sops_config_sha256`, signers; for refusals `reason`.
+`policy_rejected`: `reasons` (milestone 4's not-ready reasons), the hashes of the rejected files.
+
+## Files
+
+- Both mode 0600 in the data directory; appends and rotation under an exclusive `flock` on
+  `audit.lock`.
+- `audit.jsonl` is never rotated or trimmed by Mintmark. The operator may move it aside; the next
+  append creates a new one.
+- `attempts.jsonl` rotates before an append that finds it at 10,485,760 bytes or more: `.4`→`.5`,
+  … `.1`→`.2`, file→`.1`; the old `.5` is deleted.
+- A failed write is logged once as `audit_write_failed` (stdout, with the file name and the error
+  kind) until a write succeeds; minting continues.

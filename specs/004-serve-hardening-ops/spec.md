@@ -358,7 +358,9 @@ each too-broad range.
 - `X-Forwarded-For` holding many addresses, or several such headers: bounded by the 8 KiB header
   limit, and every address is parsed strictly.
 - `/healthz`, `/readyz`, `/v1/signing-key` and `/v1/openapi.json` need no token, so they are not
-  counted by the token limits; the concurrency cap and timeouts still bound them.
+  counted by the token limits; the connection cap and timeouts still bound them, and the
+  signing-key and OpenAPI endpoints also take a request slot. `/healthz` and `/readyz` take no
+  request slot, so a monitor sees readiness while mints fill the cap.
 - `/data/audit.jsonl` is never rotated, so only a valid token or the operator can grow it; the
   per-token and global rate limits bound how fast. Normal use adds well under 1 MB a year.
 - A stolen valid token can still grow `/data/audit.jsonl`, but only as fast as the rate limits
