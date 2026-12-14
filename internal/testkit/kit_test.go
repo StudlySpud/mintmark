@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -53,9 +54,18 @@ func TestKit_US7_1_Setup(t *testing.T) {
 	if !ok {
 		t.Fatalf("setup.sh failed:\n%s", out)
 	}
-	CheckNoLeak(t, []byte(out), nil)
+	tok, err := os.ReadFile(filepath.Join(dir, "minter", "token"))
+	if err != nil || !regexpToken.MatchString(strings.TrimSpace(string(tok))) {
+		t.Fatalf("minter/token: %v, %d bytes, not one token", err, len(tok))
+	}
+	RegisterValue(t, strings.TrimSpace(string(tok)))
+	CheckNoLeak(t, []byte(out), nil) // the token is not in setup.sh's output
+	if b, _ := os.ReadFile(filepath.Join(dir, "compose.yaml")); strings.Contains(string(b), "@SRC@") || !strings.Contains(string(b), "memswap_limit: 256m") {
+		t.Errorf("compose.yaml not filled in:\n%s", b)
+	}
 	repo := filepath.Join(dir, "repo")
-	for _, f := range []string{".mintmark-local-kit", "env.sh", "data/operator_signers",
+	for _, f := range []string{".mintmark-local-kit", "env.sh", "minter/data/operator_signers", "minter/data/tokens.json",
+		"minter/mintmark.yaml", "minter/mintmark.compose.yaml", "minter/token", "minter.sh", "container.sh", "compose.yaml",
 		"keys/operator", "keys/operator.pub", "keys/minter-signing.pub", "keys/master.age",
 		"hosts/app-host-01/operator_signers", "repo/.mintmark/policy.yaml.sig", "repo/.sops.yaml.sig",
 		"repo/.mintmark/allowed_signers", "repo/.mintmark/operator_signers", "repo/.gitignore", "repo/.gitattributes",
@@ -70,7 +80,7 @@ func TestKit_US7_1_Setup(t *testing.T) {
 	if res := Verify(t, repo); res.Code != 0 {
 		t.Errorf("verify in the kit's repository: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
 	}
-	res := Run(t, repo, "policy", "check", "--data-dir", filepath.Join(dir, "data"))
+	res := Run(t, repo, "policy", "check", "--data-dir", filepath.Join(dir, "minter", "data"))
 	if res.Code != 0 || !strings.Contains(string(res.Stdout), "policy.yaml.sig: valid") || !strings.Contains(string(res.Stdout), "0 errors, 0 warnings") {
 		t.Errorf("policy check --data-dir: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
 	}
@@ -229,3 +239,5 @@ func TestKit_US7_3_Runbooks(t *testing.T) {
 		t.Error("the rebuilt host's new key decrypts nothing")
 	}
 }
+
+var regexpToken = regexp.MustCompile(`^mmk_tok_[A-Za-z0-9]{22}_[A-Za-z0-9_-]{43}$`)

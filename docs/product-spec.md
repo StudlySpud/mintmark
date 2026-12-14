@@ -1903,6 +1903,7 @@ services:
     ulimits: { core: 0 }                        # no crash dumps (N8)
     mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
     memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]  # the private copy of .sops.yaml
     ports:
       - "8080:8080"
     volumes:
@@ -2667,7 +2668,9 @@ own changes are in `CHANGELOG.md`.
   rule its requester-chosen path matches first; the minter and `verify` both enforce it (F28).
   Found in the milestone 4 phase 6 review. Wiping plaintext from memory is best effort, with
   no test (F8); the reference deployment gives the minter a memory limit with no swap (N8, 7.4,
-  N25). Decided by the operator in the same review.
+  N25). Decided by the operator in the same review. The reference compose entry gains a small
+  `tmpfs` at `/tmp`, which the read-only minter needs for its private copy of `.sops.yaml`
+  (found building the milestone 4 test kit's container).
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

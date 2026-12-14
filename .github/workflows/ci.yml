@@ -143,3 +143,56 @@ jobs:
           [ -n "$(suid "$base")" ] || { echo "control: find saw no setuid files in $base"; exit 1; }
           left=$(suid mintmark:ci)
           [ -z "$left" ] || { echo "setuid or setgid files remain:"; echo "$left"; exit 1; }
+
+      # The test kit's minter in its hardened container (compose.yaml, section 7.4): set up as the
+      # operator guide says, it mints with its token, and the files pass verify --base. Then what
+      # the kernel enforces is read inside the running container, not only what compose asked
+      # for: no core dumps, and no swap (N8, FR-018).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install pinned tools and mintmark
+        run: |
+          scripts/install-tools.sh --prefix "$HOME/.local/bin"
+          go build -o "$HOME/.local/bin/mintmark" ./cmd/mintmark
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: The kit's container mints, and its files verify
+        run: |
+          set -eu
+          kit="$RUNNER_TEMP/kit"
+          examples/local/setup.sh "$kit"
+          "$kit/container.sh" up
+          cd "$kit/repo"
+          git checkout -q -b mint-in-container
+          curl -fsS -H "Authorization: Bearer $(cat "$kit/minter/container-token")" \
+            -H 'Content-Type: application/json' http://127.0.0.1:8788/v1/mint \
+            -d '{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_JWT_SECRET","type":"base64","bytes":32,"rotation":"allowed"}]}' \
+            > "$RUNNER_TEMP/minted.json"
+          n=$(jq '.files | length' "$RUNNER_TEMP/minted.json")
+          [ "$n" = 1 ] || { echo "minted $n files, want 1"; exit 1; }
+          for i in $(seq 0 $((n - 1))); do
+            p=$(jq -r ".files[$i].path" "$RUNNER_TEMP/minted.json")
+            mkdir -p "$(dirname "$p")"
+            jq -j ".files[$i].file" "$RUNNER_TEMP/minted.json" > "$p"
+            jq -j ".files[$i].receipt" "$RUNNER_TEMP/minted.json" > "$p.mint"
+          done
+          rm -f "$RUNNER_TEMP/minted.json"
+          git add -A && git -c user.name=ci -c user.email=ci@example.com commit -q -m "Mint in the container"
+          mintmark verify --base main --repository local/infra
+
+      - name: The running container has no core dumps and no swap
+        run: |
+          set -eu
+          kit="$RUNNER_TEMP/kit"
+          inside() { docker compose --project-directory "$kit" -f "$kit/compose.yaml" exec -T mintmark "$@"; }
+          core=$(inside /usr/bin/cat /proc/1/limits | sed -n 's/^Max core file size *\([^ ]*\) *\([^ ]*\).*/\1 \2/p')
+          [ "$core" = "0 0" ] || { echo "core limit is '$core', want 0 0"; exit 1; }
+          swap=$(inside /usr/bin/cat /sys/fs/cgroup/memory.swap.max)
+          [ "$swap" = 0 ] || { echo "memory.swap.max is '$swap', want 0: swap is not off"; exit 1; }
+          mem=$(inside /usr/bin/cat /sys/fs/cgroup/memory.max)
+          [ "$mem" = 268435456 ] || { echo "memory.max is '$mem', want 268435456 (256m)"; exit 1; }
+          [ "$(inside /usr/bin/id -u)" = 65532 ] || { echo "the container does not run as 65532"; exit 1; }
+          "$kit/container.sh" logs | grep -q '"event":"ready"' || { echo "the container never logged ready"; exit 1; }
+          "$kit/container.sh" down

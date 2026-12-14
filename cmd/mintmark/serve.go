@@ -29,7 +29,8 @@ key and a validly signed policy and .sops.yaml, and logs why. Runbook: docs/oper
 const signingKeyUsage = `usage: mintmark signing-key show [--config <file>] [--data-dir <dir>]
 
 Prints the minter's name, public key, fingerprint and the allowed_signers line to pin, from the
-public key only (F33). Generates nothing. Runbook: docs/operator-guide.md, "First setup".`
+public key only (F33). Generates nothing. Runbooks: docs/operator-guide.md, "First setup" and
+"Replacing the minter's signing key".`
 
 // configDefault is serve's configuration path when --config is not given.
 func configDefault() string {

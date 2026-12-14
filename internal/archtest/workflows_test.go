@@ -59,7 +59,8 @@ func TestWorkflows_ActionsPinnedByCommit_FR022(t *testing.T) {
 // TestWorkflows_CIRunsEverything_FR021: CI runs on every push and pull request and weekly, as
 // four jobs: build (pinned Go, gofmt, build, vet), test (the pinned tools, the race-enabled
 // tests, with history for verify --base), vulncheck (govulncheck) and image (the Dockerfile,
-// research R9 of milestone 4; it builds with the Go the Dockerfile pins, not setup-go). Each job is checked for its
+// research R9 of milestone 4; the image itself builds with the Go the Dockerfile pins, and the
+// job's setup-go builds the mintmark that sets up the test kit whose container it then runs). Each job is checked for its
 // own steps, so moving a step to another job, or dropping a job, fails (N10).
 func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 	raw := readFile(t, ".github/workflows/ci.yml")
@@ -90,9 +91,10 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./..."},
 		"test":      {"scripts/install-tools.sh", "go test -race ./..."},
 		"vulncheck": {"scripts/install-tools.sh", "govulncheck ./..."},
-		"image":     {"docker build"},
+		"image": {"docker build", "examples/local/setup.sh", "container.sh\" up", "mintmark verify --base",
+			"memory.swap.max", "Max core file size"},
 	}
-	noGo := map[string]bool{"image": true}
+	noGo := map[string]bool{}
 	for name := range wf.Jobs {
 		if want[name] == nil {
 			t.Errorf("ci.yml has a job %q this test does not know: add what it must run", name)

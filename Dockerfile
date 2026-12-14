@@ -8,7 +8,8 @@
 #
 # Hardening is in how it runs (section 7.4): a non-root user, read-only root filesystem, all
 # capabilities dropped, no-new-privileges, core dumps off, a memory limit with no swap
-# (--memory 256m --memory-swap 256m); /data is the only writable volume. The minter also turns
+# (--memory 256m --memory-swap 256m), a small tmpfs at /tmp for the minter's private copy of
+# .sops.yaml; /data is the only writable volume. The minter also turns
 # core dumps off and makes itself non-dumpable at startup, whatever the runtime sets.
 #
 # Milestone 4 builds it locally for the test kit; milestone 7 publishes and signs it.
@@ -35,6 +36,8 @@ RUN apt-get update \
       --shell /usr/sbin/nologin mintmark \
  && install -d -o 65532 -g 65532 -m 0700 /data
 COPY --from=build /out/mintmark /mintmark
+# On PATH too, so `docker exec mintmark mintmark ...` (the operator guide's form) works.
+RUN ln -s /mintmark /usr/local/bin/mintmark
 USER 65532:65532
 # No VOLUME for /data: run read-only without a /data mount and the minter fails loudly at
 # startup, rather than writing to an anonymous volume that the next container loses.
