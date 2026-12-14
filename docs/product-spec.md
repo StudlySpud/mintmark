@@ -1874,8 +1874,9 @@ Two kinds of problem, handled differently:
   semantic versioning. **No floating tag** (`latest`, `1`) is published, so a deployment always
   names an exact version and an update is a deliberate change.
 - **N22 (must).** Designed to sit behind a reverse proxy: plain HTTP by default, correct
-  handling of `X-Forwarded-For` and `X-Forwarded-Proto` from trusted proxies only, and an optional
-  path prefix. **Native TLS is supported too**, for use without a proxy (`tls:` in
+  handling of `X-Forwarded-For` and `X-Forwarded-Proto` from trusted proxies only. The minter
+  always serves at `/`; to serve it under a sub-path such as `/mintmark/`, the proxy strips the
+  prefix, as every mainstream proxy can. **Native TLS is supported too**, for use without a proxy (`tls:` in
   `mintmark.yaml`, section 6.2), and reloads a renewed certificate and key without a restart
   (F30). The two are equal choices for whoever deploys it, and the README documents both. How
   the operator exposes it, and what protection sits in front, is outside the minter's design.
@@ -2456,9 +2457,9 @@ with minting rather than after it.
    timeouts and concurrency caps (N5, N6), response
    headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
    (F30), API discovery (4.7), and reporting the loaded trust files (F82). When
-   `trusted_proxies` starts to act, a range that trusts nearly every address (such as `0.0.0.0/0`
-   or `::/0`) must be refused or warned about, since any client could then set the forwarded
-   address and escape the per-address limit; milestone 4 only parses the field.
+   `trusted_proxies` starts to act, a range that trusts nearly every address (IPv4 wider than /8,
+   IPv6 wider than /16, such as `0.0.0.0/0` or `::/0`) is refused, at startup and at reload,
+   since any client could then set the forwarded address and escape the per-address limit; milestone 4 only parses the field.
 6. **`mintmark mint`, the client, and `mintmark render`, the deploy step,** with the host
    ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
    4.14). With this milestone the local test kit runs the
@@ -2665,8 +2666,8 @@ own changes are in `CHANGELOG.md`.
   than distroless with hand-copied `ssh-keygen` libraries: mainstream, updated packages over a
   smaller but hand-maintained image; the hardening stays in how it runs (N8, section 7.4).
   Its Debian packages are a named exception to pinning, and base images update monthly, with
-  digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses or warns
-  about a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
+  digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses
+  a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
   starting milestone 4. The policy names its repository, checked by `verify` (`--repository`,
   required with `--base`) and the minter (`repository` in `mintmark.yaml`), and shown by
   `policy check`, so a
@@ -2687,7 +2688,9 @@ own changes are in `CHANGELOG.md`.
   signing key protects only against a lost or retired key, never a copied one, which can
   backdate `minted_at`: a copied key is removed and its rotatable files re-minted, and its
   `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
-  phase 8 review. The 7.4 compose entry's `healthcheck` is marked as arriving with
+  phase 8 review. A `trusted_proxies` range wider than /8 (IPv4) or /16 (IPv6) is refused, with
+  no override (section 14, issue #24); the path prefix of N22 is left to the reverse proxy, so the
+  minter always serves at `/` (N22). Decided while specifying milestone 5. The 7.4 compose entry's `healthcheck` is marked as arriving with
   `mintmark healthcheck` in milestone 5 (N15). A forbidden secret replaced in one change, at
   its old path or under another host with the same name, is judged as its
   rotation, and a rotation never turns `forbidden` into `allowed` (F46, F47). Found walking the

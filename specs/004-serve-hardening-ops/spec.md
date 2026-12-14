@@ -12,7 +12,7 @@ response headers (N9); health endpoints and `mintmark healthcheck` (7.2, N13 to 
 the audit log (7.3, N17 to N20); configuration reload (F30); API discovery (4.7, F35 to F37);
 reporting the loaded trust files (F82), with `mintmark minter-status` and `rekey --server`;
 `trusted_proxies` acting, with a range that trusts nearly every address refused or warned about
-(issue #24); and the optional path prefix of N22.
+(issue #24); and the path prefix of N22, settled as the reverse proxy's job.
 
 **How to read this spec.** The product spec is the source of truth. This spec selects which of
 its requirements milestone 5 delivers, fixes the details the product spec leaves to it, and says
@@ -310,8 +310,9 @@ each too-broad range.
 4. **Given** a range in `trusted_proxies` wider than /8 (IPv4) or /16 (IPv6), such as `0.0.0.0/0`
    or `::/0`, **Then** the minter does not start, and its log names the line and the rule; the same
    range arriving by reload is refused and the previous configuration stays in force (issue #24).
-5. Path prefix (N22): whether the minter itself serves under a configurable prefix such as
-   `/mintmark/`, or leaves that to the reverse proxy, is settled by `/speckit-clarify`.
+5. **Given** a proxy serving the minter under `/mintmark/` and stripping the prefix, **Then**
+   every endpoint works through it unchanged, and the OpenAPI description names no absolute
+   server address, so it holds under any prefix (N22).
 
 ---
 
@@ -462,7 +463,9 @@ each too-broad range.
   shorter than /16 MUST be fatal at startup and refused at reload, naming the line; there is no
   setting to allow it (issue #24, N3). An IPv4-mapped IPv6 range is judged as the IPv4 range it
   maps.
-- **FR-027**: Path prefix (N22): settled by `/speckit-clarify`.
+- **FR-027**: The minter MUST always serve at `/`, with no prefix setting; a sub-path is the
+  reverse proxy's job (N22). The OpenAPI description MUST use relative paths only, and the
+  operator guide MUST show the prefix strip for Caddy, Traefik and nginx.
 
 **Documentation, kit and tests**
 
