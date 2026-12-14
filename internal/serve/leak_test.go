@@ -46,7 +46,7 @@ func TestMint_F8_NoValueAnywhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(logLines(t, m, "mint")) != 6 {
+	if m.WaitEvents("mint", 6) != 6 {
 		t.Errorf("%d mint lines for 6 requests (N18):\n%s", len(logLines(t, m, "mint")), testkit.Redact(m.Output()))
 	}
 }

@@ -53,6 +53,7 @@ func TestMint_H1_ServiceCannotSteerRecipients(t *testing.T) {
 			t.Errorf("steered refusal differs from an unpermitted host's:\n%s\n%s", r.Body, other.Body)
 		}
 	}
+	m.WaitEvents("mint", 3) // the log is read as the minter writes it
 	var causes int
 	for _, l := range logLines(t, m, "mint") {
 		if c, _ := l["cause"].(string); strings.Contains(c, "other recipients than host app-host-01") {

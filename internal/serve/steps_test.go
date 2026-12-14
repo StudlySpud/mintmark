@@ -74,6 +74,7 @@ func TestMint_Steps(t *testing.T) {
 		d.Files[0]["path"] != "hosts/app-host-01/secrets/myapp/MYAPP_X.env.sops" || d.Files[0]["file"] != "" || d.Files[0]["receipt"] != "" {
 		t.Errorf("dry run: %d %s", dry.Status, dry.Body)
 	}
+	m.WaitEvents("mint", 13)
 	outcomes := map[string]int{}
 	for _, l := range logLines(t, m, "mint") {
 		outcomes[asString(l["outcome"])]++

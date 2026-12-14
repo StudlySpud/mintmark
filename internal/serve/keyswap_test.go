@@ -40,6 +40,7 @@ func TestMint_L5_KeyReplacedAfterStart(t *testing.T) {
 	if r.Status != 500 || strings.Contains(string(r.Body), "sops") {
 		t.Fatalf("mint after the key was replaced: %d %s", r.Status, r.Body)
 	}
+	m.WaitEvents("mint", 2)
 	var found bool
 	for _, l := range logLines(t, m, "mint") {
 		if c, _ := l["cause"].(string); l["outcome"] == "failed" && strings.Contains(c, "not by the minter's loaded key") {
