@@ -632,7 +632,8 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      service and names) and merge the new files with the line's removal. **Known gap:** a
      `rotation: forbidden` file the old key minted cannot be re-minted without losing its
      data, and there is no way yet to vouch for it in place of its receipt, so it fails
-     `verify` from the moment the old line goes.
+     `verify` from the moment the old line goes. Milestone 6 is to let you seal it with your
+     operator key instead (issue #28).
 
    Delete `signing_key.old` from the data directory once you are done.
 4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
