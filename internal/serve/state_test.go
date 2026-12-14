@@ -1,11 +1,15 @@
 package serve
 
 import (
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/policy"
+	"github.com/StudlySpud/mintmark/internal/sopsrules"
+	"github.com/StudlySpud/mintmark/internal/testkit"
 )
 
 func testTrust(closed *atomic.Int32) *trustRef {
@@ -113,5 +117,59 @@ func TestTrust_FR011_ConcurrentSwapsAndHolds(t *testing.T) {
 		if closed[i].Load() != 1 {
 			t.Errorf("trust %d closed %d times", i, closed[i].Load())
 		}
+	}
+}
+
+// TestTrust_FR011_RealCopySurvivesUntilRelease: phase 2 review L3. With a real loaded
+// .sops.yaml, not a counted Close: a request holding the trust can still look up recipients after
+// a reload replaces it, the private copy on disk is still there, and it is deleted when that
+// request releases it.
+func TestTrust_FR011_RealCopySurvivesUntilRelease(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	copies := func() []string {
+		m, err := filepath.Glob(filepath.Join(tmp, "mintmark-sops-*", ".sops.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	load := func(rule string) *trustRef {
+		_, r := testkit.NewAgeKey(t, true)
+		rules, err := sopsrules.Load([]byte("creation_rules:\n  - path_regex: '" + rule + "'\n    age: '" + r + "'\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return newTrustRef(&policy.Loaded{Rules: rules})
+	}
+	var st state
+	st.swapTrust(load("^hosts/app-host-01/"))
+	held := st.acquireTrust()
+	st.swapTrust(load("^hosts/app-host-02/"))
+	if n := len(copies()); n != 2 {
+		t.Fatalf("%d private .sops.yaml copies after the swap, want 2 (the held one kept)", n)
+	}
+	if _, err := held.loaded.Rules.RecipientsFor("hosts/app-host-01/secrets/myapp/X.env.sops"); err != nil {
+		t.Fatalf("the held trust lost its rules after the swap: %v", err)
+	}
+	held.release()
+	if n := len(copies()); n != 1 {
+		t.Fatalf("%d private copies after the last holder released the old trust, want 1", n)
+	}
+	st.swapTrust(nil)
+	if n := len(copies()); n != 0 {
+		t.Fatalf("%d private copies after clearing the trust, want 0", n)
+	}
+}
+
+// TestTrust_L4_ReadsOnlyFixedFields: phase 2 review L4. The trust load reads one configuration
+// field, repository (loadTrustFiles' only configuration input), and a reload may not change it,
+// so a request pairing a trust with a newer configuration never pairs mismatched ones.
+func TestTrust_L4_ReadsOnlyFixedFields(t *testing.T) {
+	a := &config.Config{Name: "mint-01", Repository: "acme/infra", Listen: ":8080"}
+	b := *a
+	b.Repository = "acme/other"
+	if got := a.FixedFieldsDiffer(&b); len(got) != 1 || got[0] != "repository" {
+		t.Fatalf("FixedFieldsDiffer on a repository change = %v, want [repository]", got)
 	}
 }

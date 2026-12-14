@@ -137,12 +137,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // signingKey answers GET /v1/signing-key: the minter's name and public key, even when not ready.
 func (s *Server) signingKey(w http.ResponseWriter) {
+	name := s.config().Name // read once, at the start (state.go)
 	writeJSON(w, http.StatusOK, struct {
 		Name           string `json:"name"`
 		PublicKey      string `json:"public_key"`
 		Fingerprint    string `json:"fingerprint"`
 		AllowedSigners string `json:"allowed_signers"`
-	}{s.config().Name, s.key.Line(), s.key.Fingerprint(), s.key.AllowedSigners(s.config().Name)})
+	}{name, s.key.Line(), s.key.Fingerprint(), s.key.AllowedSigners(name)})
 }
 
 // bearer returns the token of exactly one "Authorization: Bearer <token>" header in the token's

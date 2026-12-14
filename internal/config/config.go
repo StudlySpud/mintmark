@@ -285,6 +285,8 @@ func narrowEnough(p netip.Prefix) (netip.Prefix, bool) {
 // FixedFieldsDiffer names the settings that differ between c and other and that a running
 // minter cannot change: name, repository, listen, signing_key_file, and whether tls is set
 // (milestone 5 FR-010). The tls file paths, trusted_proxies, limits and log level may change.
+// The minter's trust load may read only fields named here, since a request pairs the trust and
+// the configuration it read separately (internal/serve state.go).
 func (c *Config) FixedFieldsDiffer(other *Config) []string {
 	var d []string
 	if c.Name != other.Name {

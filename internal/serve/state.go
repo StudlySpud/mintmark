@@ -49,6 +49,11 @@ func (r *trustRef) release() {
 
 // state holds what a reload may replace while requests run: the configuration and the trust.
 // Each request reads both once, at its start, and uses only what it read.
+//
+// The two are separate pointers, so a request may pair a trust with a configuration loaded a
+// little before or after it. That is safe only because loading a trust reads no configuration
+// field a reload can change: today it reads repository alone. Any configuration field the trust
+// load reads MUST be one that config.FixedFieldsDiffer names (TestTrust_L4_ReadsOnlyFixedFields).
 type state struct {
 	cfg   atomic.Pointer[config.Config]
 	trust atomic.Pointer[trustRef]
