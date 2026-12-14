@@ -42,7 +42,10 @@ Order, stopping at the first fatal:
 2. `/etc/sops/audit.yaml` exists: fatal.
 3. Config missing, unparsable, unknown or duplicate key, bad value: fatal, naming the key.
    `tls` present: fatal, `"native TLS arrives in milestone 5; use a reverse proxy"`.
-4. Data directory missing or not writable (a probe file is created and removed): fatal.
+4. Data directory missing or not writable (a probe file is created and removed), or writable by
+   group or other: fatal. `<data>/operator_signers` writable by group or other: fatal. Another
+   minter holding `<data>/serve.lock`: fatal, `"another minter is using the data directory"`
+   (one minter per data directory; the lock is held until exit).
 5. Signing key: with `signing_key_file`, its mode has group or other bits, or its `.pub` is
    missing or not one ed25519 public key: fatal. Without, `<data>/signing_key` missing: generate
    (R2) and log `signing_key_generated` with public key and fingerprint; present but group or
@@ -53,7 +56,9 @@ Order, stopping at the first fatal:
    unsigned, wrongly signed, failing F62, or `.sops.yaml`'s hash not the policy's
    `sops_config_sha256`; policy `serial` lower than the record, or equal with other bytes (F86).
    Ready: log `ready` with policy path, serial and hash, `.sops.yaml` hash, signer names.
-8. Token store unreadable or unparsable: not ready, logged; rechecked on each request.
+8. Token store unreadable or unparsable: logged as `token_store_unreadable` with the reason, and
+   every mint answers `503 not_ready` while it stays so; rechecked on each request, and logged
+   `token_store_readable` once it is fixed. No restart is needed.
 
 Exit codes: 0 on `SIGTERM`/`SIGINT` after in-flight requests finish (10 s grace); 1 on a fatal
 startup problem; 2 on bad flags.
@@ -67,15 +72,19 @@ startup problem; 2 on bad flags.
 | `tokens.json`, `tokens.lock` | 0600 | `token create`, `revoke` | contract `token-commands.md` |
 | `token-usage.json` | 0600 | `serve` | last-used time per token id |
 | `policy-state.json` | 0600 | `serve` | `{"serial":N,"policy_sha256":"…"}` (F86) |
+| `serve.lock` | 0600 | `serve` | empty; an exclusive lock held while a minter runs |
 
 Every write is a temporary file in the same directory, `fsync`, rename.
 
 ## Logs
 
 JSON lines on stdout: `ts`, `level`, `event`, then event fields. Events in this milestone:
-`signing_key_generated`, `not_ready`, `ready`, `policy_serial_first`, `mint` (fields of N18:
+`signing_key_generated`, `not_ready`, `ready`, `policy_serial_first`, `token_store_unreadable`,
+`token_store_readable`, `token_usage_unwritable`, `mint` (fields of N18:
 `request_id`, `outcome`, `token_id`, `token_name`, `host`, `service`, `secrets` with `name`,
-`rotation`, `content_sha256`, `dry_run`, `duration_ms`, and `error` for a refusal), `shutdown`.
+`rotation`, `content_sha256`, `dry_run`, `duration_ms`, and `error` for a refusal, with
+`reason` for the log reader only: a `401`'s cause, such as `unknown token id` or `token revoked`,
+which the response never says), `shutdown`.
 No request body, header value or generated value at any level (N2).
 
 ## `mintmark signing-key show`

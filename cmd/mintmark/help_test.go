@@ -24,6 +24,7 @@ func TestHelp_F80_NamesRunbook(t *testing.T) {
 	for _, cmd := range [][]string{
 		{"policy", "check"}, {"sign"}, {"seal"}, {"accept"}, {"edit"}, {"rekey"}, {"move"},
 		{"operator-key", "add"}, {"trust", "add-operator"}, {"serve"}, {"signing-key", "show"},
+		{"token"}, {"token", "create"}, {"token", "list"}, {"token", "revoke"},
 	} {
 		res := mm(t, append(cmd, "--help")...)
 		help := strings.Join(strings.Fields(res.stdout), " ")

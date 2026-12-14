@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/testkit"
+	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
 // fixture is a minter's inputs: a repository with a signed policy and .sops.yaml, a data
@@ -105,4 +106,61 @@ func waitExit(t *testing.T, o testkit.ServeOptions) (int, string) {
 	m := testkit.RunServe(t, o)
 	code := m.Wait(30 * time.Second)
 	return code, string(m.Output())
+}
+
+// configFile writes the fixture's configuration for a command that does not listen.
+func (f *fixture) configFile() string {
+	f.t.Helper()
+	p := filepath.Join(f.t.TempDir(), "mintmark.yaml")
+	if err := os.WriteFile(p, []byte(strings.ReplaceAll(f.config, "{{listen}}", "127.0.0.1:1")), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	return p
+}
+
+// createToken runs mintmark token create against the fixture and returns the token, which the
+// leak checks then look for in every later output.
+func (f *fixture) createToken(name string, args ...string) string {
+	f.t.Helper()
+	sops := f.sopsConfig
+	if sops == "" {
+		sops = f.repo.Path(".sops.yaml")
+	}
+	res := testkit.Run(f.t, f.data, append([]string{"token", "create", "--name", name, "--config", f.configFile(),
+		"--policy", f.repo.Path(".mintmark/policy.yaml"), "--sops-config", sops, "--data-dir", f.data}, args...)...)
+	tok := strings.TrimSpace(string(res.Stdout))
+	if res.Code != 0 || !tokens.Grammar.MatchString(tok) {
+		f.t.Fatalf("token create: exit %d\n%s", res.Code, res.Stderr)
+	}
+	testkit.RegisterValue(f.t, tok)
+	return tok
+}
+
+// storeToken writes a new token straight into the data directory's store, for a minter whose
+// policy token create would refuse. change, if not nil, edits the entry first.
+func (f *fixture) storeToken(name string, change func(*tokens.Token)) string {
+	f.t.Helper()
+	id, tok, hash, err := tokens.New()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	err = tokens.Update(f.data, func(s *tokens.Store) error {
+		t := tokens.Token{ID: id, Name: name, SHA256: hash, Hosts: []string{"app-host-01"}, Created: tokens.Time(time.Now().Add(-time.Hour))}
+		if change != nil {
+			change(&t)
+		}
+		s.Tokens = append(s.Tokens, t)
+		return nil
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	testkit.RegisterValue(f.t, tok)
+	return tok
+}
+
+// tokenRun runs a mintmark token subcommand on the fixture's data directory.
+func (f *fixture) tokenRun(sub string, args ...string) testkit.Result {
+	f.t.Helper()
+	return testkit.Run(f.t, f.data, append([]string{"token", sub, "--data-dir", f.data}, args...)...)
 }

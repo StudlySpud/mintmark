@@ -139,17 +139,17 @@ of work).
 
 ### Tests for User Story 3
 
-- [ ] T034 [P] [US3] Write store tests in `internal/tokens/store_test.go`: strict parse of `tokens.json` and `token-usage.json` (unknown field, duplicate id or name), atomic write, a broken file never rewritten, concurrent `create`/`revoke` under flock (data-model.md Token.id, Token.name, Token.sha256, Token.hosts, Token.expires, Token.revoked)
-- [ ] T035 [P] [US3] Write `TestToken_F20_Format`, `TestToken_F21_OnlyHashStored`, `TestToken_N4_ConstantTimeAndDummyCompare` and `FuzzTokenParse` in `internal/tokens/token_test.go`
-- [ ] T036 [P] [US3] Write command tests in `cmd/mintmark/token_test.go`: `TestTokenCreate_F19_NameUniqueForever`, `TestTokenCreate_F22_UnknownHostRefused`, `TestTokenCreate_F22_NoValidPolicyRefused`, `TestTokenCreate_F23_DefaultAndNoExpiry`, `TestTokenList_F26_NeverShowsTokenOrHash`, `TestTokenRevoke_F24_All` (US3/AC1 to AC4, AC7)
-- [ ] T037 [P] [US3] Write `TestServe_F24_RevokeNextRequest`, `TestServe_F24_RevokeAllSurvivesRestart`, `TestServe_F23_Expired`, `TestServe_5_4_OneUnauthorizedForAll`, `TestServe_F26_LastUsedWritten` and `TestServe_TokenStoreUnreadableNotReady` (store made unreadable while running: next mint `503`, logged; readable again: served) in `internal/serve/auth_test.go` (US3/AC5, AC6; US2/AC1)
+- [X] T034 [P] [US3] Write store tests in `internal/tokens/store_test.go`: strict parse of `tokens.json` and `token-usage.json` (unknown field, duplicate id or name), atomic write, a broken file never rewritten, concurrent `create`/`revoke` under flock (data-model.md Token.id, Token.name, Token.sha256, Token.hosts, Token.expires, Token.revoked)
+- [X] T035 [P] [US3] Write `TestToken_F20_Format`, `TestToken_F21_OnlyHashStored`, `TestToken_N4_ConstantTimeAndDummyCompare` and `FuzzTokenParse` in `internal/tokens/token_test.go`
+- [X] T036 [P] [US3] Write command tests in `cmd/mintmark/token_test.go`: `TestTokenCreate_F19_NameUniqueForever`, `TestTokenCreate_F22_UnknownHostRefused`, `TestTokenCreate_F22_NoValidPolicyRefused`, `TestTokenCreate_F23_DefaultAndNoExpiry`, `TestTokenList_F26_NeverShowsTokenOrHash`, `TestTokenRevoke_F24_All` (US3/AC1 to AC4, AC7)
+- [X] T037 [P] [US3] Write `TestServe_F24_RevokeNextRequest`, `TestServe_F24_RevokeAllSurvivesRestart`, `TestServe_F23_Expired`, `TestServe_5_4_OneUnauthorizedForAll`, `TestServe_F26_LastUsedWritten` and `TestServe_TokenStoreUnreadableNotReady` (store made unreadable while running: next mint `503`, logged; readable again: served) in `internal/serve/auth_test.go` (US3/AC5, AC6; US2/AC1)
 
 ### Implementation for User Story 3
 
-- [ ] T038 [US3] Implement the token grammar, generation and constant-time check (research R3) in `internal/tokens/token.go`
-- [ ] T039 [US3] Implement the store (flock, atomic write, reread on `stat` change, usage file) in `internal/tokens/store.go`
-- [ ] T040 [US3] Add `mintmark token create|list|revoke` per contract `token-commands.md`, `create` loading the policy through `policy.Load` with the config's `repository` (research R11, F86), in `cmd/mintmark/token.go`
-- [ ] T041 [US3] Add authentication and the usage recorder (data-model.md Token.last_used) to `serve`, in the order of contract `mint-api.md`, in `internal/serve/auth.go`
+- [X] T038 [US3] Implement the token grammar, generation and constant-time check (research R3) in `internal/tokens/token.go`
+- [X] T039 [US3] Implement the store (flock, atomic write, reread on `stat` change, usage file) in `internal/tokens/store.go`
+- [X] T040 [US3] Add `mintmark token create|list|revoke` per contract `token-commands.md`, `create` loading the policy through `policy.Load` with the config's `repository` (research R11, F86), in `cmd/mintmark/token.go`
+- [X] T041 [US3] Add authentication and the usage recorder (data-model.md Token.last_used) to `serve`, in the order of contract `mint-api.md`, in `internal/serve/auth.go`
 
 **Checkpoint**: tokens authenticate; revocation and the emergency stop work against a running minter.
 

@@ -43,25 +43,34 @@ func checkSerial(dataDir string, serial uint64, hash string) (out serialOutcome,
 		return serialRefused, "", err
 	}
 	next := &serialRecord{Serial: serial, PolicySHA256: hash}
-	switch {
-	case rec == nil:
-		out = serialFirst
-	case serial > rec.Serial:
-		out = serialNewer
-	case serial == rec.Serial && hash == rec.PolicySHA256:
-		return serialSame, "", nil
-	case serial == rec.Serial:
-		return serialRefused, fmt.Sprintf("the policy has serial %d, as the last policy this minter loaded, but other content (F86): "+
-			"two policies were signed with one serial; sign the policy again with mintmark sign, which sets the next serial", serial), nil
-	default:
-		return serialRefused, fmt.Sprintf("the policy has serial %d, lower than %d, the greatest this minter has loaded (F86): "+
-			"an older policy may have been restored; deploy the current one", serial, rec.Serial), nil
+	out, reason = serialVerdict(rec, serial, hash)
+	if out == serialSame || out == serialRefused {
+		return out, reason, nil
 	}
 	data, _ := json.Marshal(next)
 	if err := signers.WriteAtomic(path, append(data, '\n'), 0o600); err != nil {
 		return serialRefused, "", fmt.Errorf("cannot write %s: %v", path, err)
 	}
 	return out, "", nil
+}
+
+// serialVerdict compares a policy's serial and hash with the record (nil: none), changing
+// nothing.
+func serialVerdict(rec *serialRecord, serial uint64, hash string) (serialOutcome, string) {
+	switch {
+	case rec == nil:
+		return serialFirst, ""
+	case serial > rec.Serial:
+		return serialNewer, ""
+	case serial == rec.Serial && hash == rec.PolicySHA256:
+		return serialSame, ""
+	case serial == rec.Serial:
+		return serialRefused, fmt.Sprintf("the policy has serial %d, as the last policy this minter loaded, but other content (F86): "+
+			"two policies were signed with one serial; sign the policy again with mintmark sign, which sets the next serial", serial)
+	default:
+		return serialRefused, fmt.Sprintf("the policy has serial %d, lower than %d, the greatest this minter has loaded (F86): "+
+			"an older policy may have been restored; deploy the current one", serial, rec.Serial)
+	}
 }
 
 // readSerial reads the record strictly: one object with exactly its two fields. A missing file

@@ -4,7 +4,7 @@
 
 ```text
 mintmark token create --name <name> --hosts <h1,h2,…> [--expires <dur> | --no-expiry]
-                      [--config <file>] [--policy <file>] [--data-dir <dir>]
+                      [--config <file>] [--policy <file>] [--sops-config <file>] [--data-dir <dir>]
 mintmark token list   [--json] [--data-dir <dir>]
 mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 ```
@@ -27,13 +27,19 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
   This token is shown once. Store it now.
   ```
 
-  The token line goes to stdout alone when stdout is not a terminal; the rest to stderr.
+  When stdout is not a terminal, it gets the token alone, without the `token: ` label, so
+  `TOKEN=$(mintmark token create …)` captures it; the rest goes to stderr. `--config`,
+  `--policy`, `--sops-config` and `--data-dir` default as for `serve`. The serial record is read
+  (a policy `serve` would refuse is refused) and never written.
 - `list` prints a table (`id`, `name`, `hosts`, `created`, `expires` or `never`, `last used` or
   `never`, `status`: `active`, `expired` or `revoked`), oldest first; `--json` gives the same as an
   array. Never a token or a hash.
 - `revoke <id>`: marks it revoked with the time; an unknown id or an already-revoked token: exit 1.
 - `revoke --all`: lists the active tokens, asks `revoke all N tokens? [y/N]` (or `--yes`), revokes
-  them all. With none active: says so, exit 0. This is the emergency stop (F24).
+  them all. With none active: says so, exit 0. Without a terminal and without `--yes`: exit 2,
+  nothing changed. Declined: exit 1, nothing changed. This is the emergency stop (F24).
+- Exit codes: 0 done; 1 refused (name taken, unknown host, no valid policy, unknown or revoked
+  id, store unreadable); 2 bad flags or arguments.
 - Each command's `--help` names its runbook in the operator guide (F80).
 
 ## `tokens.json`

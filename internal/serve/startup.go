@@ -22,6 +22,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/sign"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
 // Defaults of the serve command (contract mintmark-config.md).
@@ -98,7 +99,7 @@ func Run(ctx context.Context, o Options, stdout, stderr io.Writer) int {
 	return s.serve(ctx, l)
 }
 
-// start runs startup steps 1 to 7 and returns the server and its listener.
+// start runs startup steps 1 to 8 and returns the server and its listener.
 func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Listener, error) {
 	// 1. Process protections (N8).
 	if err := harden(); err != nil {
@@ -134,9 +135,13 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	if err != nil {
 		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
 	}
-	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock}
+	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock,
+		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
 	// 7. Trust. Not being ready is logged and leaves the process up.
 	s.loadTrust()
+	// 8. The token store: unreadable is logged now, and checked again on every request.
+	_, err = s.tokens.Get()
+	s.noteStore(err)
 	return s, l, nil
 }
 

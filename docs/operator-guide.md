@@ -29,6 +29,8 @@ deploy hosts in milestone 6; where a runbook mentions them, it says what will ha
 - [Replacing an operator key](#replacing-an-operator-key)
 - [Revoking a compromised operator key](#revoking-a-compromised-operator-key)
 - [Adding or replacing the master key](#adding-or-replacing-the-master-key)
+- [Issuing a token](#issuing-a-token)
+- [Revoking a token](#revoking-a-token)
 - [Moving a service](#moving-a-service)
 - [Approving a forbidden rotation](#approving-a-forbidden-rotation)
 
@@ -369,10 +371,10 @@ count again:
    `serial: 1` or any number (remove the `serial` line and `mintmark sign` sets 1). With no policy
    in the base, CI treats it as first setup and accepts any `serial`.
 3. **On each minter**, remove `policy-state.json` from its data directory, the record of the
-   greatest `serial` it has loaded, and restart it: for example
-   `docker exec <container> rm /data/policy-state.json`, then restart the container (the minter
-   reads the record only when it starts). Start the minter again: it logs `policy_serial_first` with the policy's `serial` and hash.
-   Check both against the repository (`sha256sum .mintmark/policy.yaml`) before you rely on it.
+   greatest `serial` it has loaded, for example `docker exec <container> rm /data/policy-state.json`.
+   Then restart the minter, since it reads the record only when it starts. It logs
+   `policy_serial_first` with the policy's `serial` and hash. Check both against the repository
+   (`sha256sum .mintmark/policy.yaml`) before you rely on it.
 
 Never remove the record to get past a refusal you do not understand: a refused lower `serial`
 is the minter telling you an older policy was deployed.
@@ -394,6 +396,57 @@ if your everyday age identity is lost (F68).
 **How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
 <file>` decrypts a file, and `mintmark verify --base main --repository <owner>/<name>` lists every file as
 `re-keyed`.
+
+## Issuing a token
+
+**When:** an agent or a person needs to mint secrets for one or more hosts (product spec 4.4).
+
+**You need:** shell access to the minter's container or host, and a validly signed policy there
+that names every host the token is for.
+
+1. **Create it**, on the minter:
+
+   ```bash
+   docker exec -it mintmark mintmark token create --name agent-cloud --hosts app-host-01,app-host-02
+   ```
+
+   `--name` is lower-case letters, digits and dashes, and is never reused, even after the token
+   is revoked or expires. Each host must be in the signed policy the minter loads; if one is not,
+   sign the policy change first. The token lasts 365 days unless you give `--expires 30d` (1h to
+   3650d) or `--no-expiry`. The flags `--config`, `--policy`, `--sops-config` and `--data-dir`
+   default as for `mintmark serve`.
+
+2. **Store the token at once** where the agent reads it. It is printed once and only its hash is
+   kept. Without a terminal (`docker exec` without `-t`, or in a script), standard output gets the
+   token alone and everything else goes to standard error, so
+   `TOKEN=$(docker exec mintmark mintmark token create ...)` captures just the token.
+
+**How to tell it worked:** `mintmark token list` shows the token `active`, and a mint with it is
+not refused as unauthorised. After the agent's first use, `last used` shows a time (written
+within a minute, and when the minter stops).
+
+**If it fails:** "is not in the signed policy" means the host must be added to the policy, signed
+and deployed first ([Adding a host](#adding-a-host)). "no validly signed policy" gives the
+minter's own reason, the same one its `not_ready` log line names.
+
+## Revoking a token
+
+**When:** a token is no longer needed, may have leaked, or every token must stop at once.
+
+1. **Find it:** `mintmark token list` shows each token's id, name, hosts and status. It never
+   shows a token or its hash.
+2. **Revoke one:** `mintmark token revoke tok_7Q2mX4`. A running minter refuses it from its very
+   next request; there is no restart and no grace period.
+3. **Emergency stop:** `mintmark token revoke --all` lists every active token, asks
+   `revoke all N tokens? [y/N]`, and revokes them all. In a script, add `--yes`. Then issue new
+   tokens one by one, with new names, as you check each agent.
+
+**How to tell it worked:** `mintmark token list` shows `revoked`; a mint with the token gets the
+same `401` as any wrong token, and the minter's log names the token's id with the reason
+`token revoked`.
+
+A revoked token stays in the list for ever, so its name stays taken and its history stays
+readable.
 
 ## Moving a service
 

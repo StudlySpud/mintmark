@@ -141,7 +141,7 @@ func TestServe_6_3_AuditFileFatal(t *testing.T) {
 }
 
 // TestServe_6_3_NotReady: US4 scenario 2, FR-003. Each not-ready cause leaves the process up:
-// it answers /v1/signing-key, mint answers 503, and the not_ready log line names the cause.
+// it answers /v1/signing-key, mint with a valid token answers 503, and the not_ready log line names the cause.
 func TestServe_6_3_NotReady(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -200,6 +200,7 @@ func TestServe_6_3_NotReady(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
+			tok := f.storeToken("agent", nil)
 			c.setup(t, f)
 			m := f.start()
 			nr := logLines(t, m, "not_ready")
@@ -209,8 +210,12 @@ func TestServe_6_3_NotReady(t *testing.T) {
 			if len(logLines(t, m, "ready")) != 0 {
 				t.Error("logged ready too")
 			}
-			if r := m.Mint(aToken, []byte(`{}`)); r.Status != 503 || !strings.Contains(string(r.Body), `"error":"not_ready"`) {
+			if r := m.Mint(tok, []byte(`{}`)); r.Status != 503 || !strings.Contains(string(r.Body), `"error":"not_ready"`) {
 				t.Errorf("mint: %d %s, want 503 not_ready", r.Status, r.Body)
+			}
+			// Authentication comes first: an unknown token learns nothing of the minter's state.
+			if r := m.Mint(aToken, []byte(`{}`)); r.Status != 401 {
+				t.Errorf("mint with an unknown token: %d %s, want 401", r.Status, r.Body)
 			}
 			if r := m.Do("GET", "/v1/signing-key", "", "", nil); r.Status != 200 {
 				t.Errorf("signing-key: %d, want 200 while not ready", r.Status)

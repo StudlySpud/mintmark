@@ -9,11 +9,12 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"regexp"
+	"sync"
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/policy"
+	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
 // Server is a started minter.
@@ -25,6 +26,11 @@ type Server struct {
 	trust    *policy.Loaded // nil when not ready
 	notReady []string
 	lock     *os.File // the data directory's lock, held while the minter runs
+
+	tokens   *tokens.Cache
+	usage    *usageRecorder
+	storeMu  sync.Mutex
+	storeErr string // the token store's last logged failure, "" when readable
 }
 
 // Fixed HTTP limits until milestone 5 makes them configurable (research R7).
@@ -52,8 +58,12 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
+	uctx, stopUsage := context.WithCancel(ctx)
+	defer stopUsage()
+	go s.usage.run(uctx, usageFlushEvery)
 	select {
 	case err := <-errc:
+		s.usage.flush()
 		s.log.Log(config.LevelError, "shutdown", F("reason", fmt.Sprintf("the server stopped: %v", err)))
 		return ExitFatal
 	case <-ctx.Done():
@@ -61,6 +71,7 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	err := srv.Shutdown(sctx)
+	s.usage.flush()
 	if s.trust != nil {
 		_ = s.trust.Close()
 	}
@@ -112,31 +123,33 @@ func (s *Server) signingKey(w http.ResponseWriter) {
 	}{s.cfg.Name, s.key.Line(), s.key.Fingerprint(), s.key.AllowedSigners(s.cfg.Name)})
 }
 
-// tokenGrammar is the API token's form (contract mint-api.md, step 1).
-var tokenGrammar = regexp.MustCompile(`^mmk_tok_[A-Za-z0-9]{6}_[A-Za-z0-9_-]{43}$`)
-
 // bearer returns the token of exactly one "Authorization: Bearer <token>" header in the token's
-// grammar, or false.
+// grammar (contract mint-api.md, step 1), or false.
 func bearer(r *http.Request) (string, bool) {
 	hs := r.Header.Values("Authorization")
 	if len(hs) != 1 || len(hs[0]) < 7 || hs[0][:7] != "Bearer " {
 		return "", false
 	}
 	tok := hs[0][7:]
-	return tok, tokenGrammar.MatchString(tok)
+	return tok, tokens.Grammar.MatchString(tok)
 }
 
-// mint answers POST /v1/mint. In this phase there is no token store yet (Phase 5): a request
-// without a well-formed bearer token is 401; any other is 503, ready or not, since no token can
-// be checked. Phase 5 puts the token lookup first, so an unknown token is 401 too.
+// mint answers POST /v1/mint: authentication first (401), so an unauthenticated caller learns
+// nothing of the minter's state, then readiness (503). Minting itself arrives with user story 1
+// (Phase 6): until then an authenticated request to a ready minter is 501.
 func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
-	id := requestID()
-	if _, ok := bearer(r); !ok {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token", id)
+	rid := requestID()
+	t, ok := s.authenticate(w, r, rid)
+	if !ok {
 		return
 	}
-	writeError(w, http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log", id)
+	if !s.Ready() {
+		s.log.Info("mint", F("request_id", rid), F("outcome", "refused"), F("error", "not_ready"), F("token_id", t.ID), F("token_name", t.Name))
+		writeError(w, http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log", rid)
+		return
+	}
+	s.log.Info("mint", F("request_id", rid), F("outcome", "refused"), F("error", "not_implemented"), F("token_id", t.ID), F("token_name", t.Name))
+	writeError(w, http.StatusNotImplemented, "not_implemented", "minting is not built yet", rid)
 }
 
 // writeError writes a section 5.4 error.

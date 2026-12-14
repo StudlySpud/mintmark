@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
 )
@@ -32,29 +34,8 @@ func (s *Server) loadTrust() {
 }
 
 func (s *Server) tryLoadTrust() []string {
-	var reasons []string
-	ops, err := s.operatorSigners()
-	if err != nil {
-		reasons = append(reasons, err.Error())
-	}
-	// Invariant 7: the minter's key never stands in for an operator key.
-	for _, op := range ops {
-		if bytes.Equal(op.PublicKey.Marshal(), s.key.Public.Marshal()) {
-			reasons = append(reasons, fmt.Sprintf("the minter's own signing key (%s) is listed in %s: an operator key must be the operator's, never the minter's (invariant 7); remove it with mintmark operator-key remove",
-				s.key.Fingerprint(), filepath.Join(s.opts.DataDir, operatorSignersFile)))
-			ops = nil
-			break
-		}
-	}
-	if len(reasons) > 0 {
-		ops = nil
-	}
-	loaded, lr := policy.Load(s.opts.Policy, s.opts.SopsConfig, s.cfg.Repository, ops)
-	reasons = append(reasons, lr...)
-	if loaded == nil || len(reasons) > 0 {
-		if loaded != nil {
-			_ = loaded.Close()
-		}
+	loaded, reasons := loadTrustFiles(s.opts, s.cfg.Repository, s.key.Public)
+	if loaded == nil {
 		return reasons
 	}
 	out, reason, err := checkSerial(s.opts.DataDir, loaded.Policy.Serial, loaded.PolicyAt.SHA256)
@@ -73,10 +54,41 @@ func (s *Server) tryLoadTrust() []string {
 	return nil
 }
 
+// loadTrustFiles loads the operator keys, then the signed policy and .sops.yaml, as every
+// reader of the minter's trust does, without the serial record. minter is the minter's public
+// key, or nil when there is none yet. It returns the loaded trust, or nil and every reason.
+func loadTrustFiles(o Options, repository string, minter ssh.PublicKey) (*policy.Loaded, []string) {
+	var reasons []string
+	ops, err := operatorSigners(o.DataDir)
+	if err != nil {
+		reasons = append(reasons, err.Error())
+	}
+	// Invariant 7: the minter's key never stands in for an operator key.
+	for _, op := range ops {
+		if minter != nil && bytes.Equal(op.PublicKey.Marshal(), minter.Marshal()) {
+			reasons = append(reasons, fmt.Sprintf("the minter's own signing key (%s) is listed in %s: an operator key must be the operator's, never the minter's (invariant 7); remove it with mintmark operator-key remove",
+				sshsig.Fingerprint(minter), filepath.Join(o.DataDir, operatorSignersFile)))
+			break
+		}
+	}
+	if len(reasons) > 0 {
+		ops = nil
+	}
+	loaded, lr := policy.Load(o.Policy, o.SopsConfig, repository, ops)
+	reasons = append(reasons, lr...)
+	if loaded == nil || len(reasons) > 0 {
+		if loaded != nil {
+			_ = loaded.Close()
+		}
+		return nil, reasons
+	}
+	return loaded, nil
+}
+
 // operatorSigners reads the data directory's operator keys. None is not an error here:
 // policy.Load reports it as the reason to add one.
-func (s *Server) operatorSigners() ([]sshsig.Signer, error) {
-	path := filepath.Join(s.opts.DataDir, operatorSignersFile)
+func operatorSigners(dataDir string) ([]sshsig.Signer, error) {
+	path := filepath.Join(dataDir, operatorSignersFile)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -96,4 +108,36 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// LoadForTokens loads the minter's trust as the minter would, for mintmark token create
+// (research R11, F22, F86): the configuration's repository, the data directory's operator keys,
+// the signed policy and .sops.yaml, and the serial record, read but never written. It returns
+// the loaded trust, or nil and every reason it is not valid; err is a configuration that cannot
+// be read. The caller closes the trust.
+func LoadForTokens(o Options) (*policy.Loaded, []string, error) {
+	cfg, err := readConfig(o.Config)
+	if err != nil {
+		return nil, nil, err
+	}
+	var minter ssh.PublicKey
+	if _, k, err := ShowSigningKey(o.Config, o.DataDir); err == nil {
+		minter = k.Public
+	} else if !errors.Is(err, ErrNoSigningKey) {
+		return nil, []string{err.Error()}, nil
+	}
+	loaded, reasons := loadTrustFiles(o, cfg.Repository, minter)
+	if loaded == nil {
+		return nil, reasons, nil
+	}
+	rec, err := readSerial(filepath.Join(o.DataDir, serialFile))
+	if err != nil {
+		_ = loaded.Close()
+		return nil, []string{err.Error()}, nil
+	}
+	if out, reason := serialVerdict(rec, loaded.Policy.Serial, loaded.PolicyAt.SHA256); out == serialRefused {
+		_ = loaded.Close()
+		return nil, []string{reason}, nil
+	}
+	return loaded, nil, nil
 }

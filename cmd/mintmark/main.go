@@ -40,7 +40,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprintln(w, `usage: mintmark <command> [arguments]
 
-The minter:      serve, signing-key show, operator-key
+The minter:      serve, signing-key show, operator-key, token
 CI and hosts:    verify, trust
 The operator:    policy check, sign, seal, accept, edit, rekey, move
 
