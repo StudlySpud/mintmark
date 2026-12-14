@@ -2397,7 +2397,10 @@ with minting rather than after it.
 5. **Hardening and operations.** Native TLS with certificate reload (N22, F30), rate limits,
    timeouts and concurrency caps (N5, N6), response
    headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
-   (F30), API discovery (4.7), and reporting the loaded trust files (F82).
+   (F30), API discovery (4.7), and reporting the loaded trust files (F82). When
+   `trusted_proxies` starts to act, a range that trusts nearly every address (such as `0.0.0.0/0`
+   or `::/0`) must be refused or warned about, since any client could then set the forwarded
+   address and escape the per-address limit; milestone 4 only parses the field.
 6. **`mintmark mint`, the client, and `mintmark render`, the deploy step,** with the host
    ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
    4.14). With this milestone the local test kit runs the
@@ -2604,8 +2607,9 @@ own changes are in `CHANGELOG.md`.
   than distroless with hand-copied `ssh-keygen` libraries: mainstream, updated packages over a
   smaller but hand-maintained image; the hardening stays in how it runs (N8, section 7.4).
   Its Debian packages are a named exception to pinning, and base images update monthly, with
-  digest-only bumps merging automatically on a green build (N10). Decided while starting
-  milestone 4.
+  digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses or warns
+  about a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
+  starting milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

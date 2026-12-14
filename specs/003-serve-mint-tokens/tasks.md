@@ -97,7 +97,7 @@ of work).
 
 - [ ] T020 [US5] Make `mintmark sign` set `serial` and `sops_config_sha256` (two-line rewrite, research R12) and refuse `.sops.yaml` without the policy, in `internal/operator/sign.go`
 - [ ] T021 [US5] Make `mintmark rekey` sign the policy every time it signs `.sops.yaml`, with both keys in its plan, in `internal/operator/rekey.go`
-- [ ] T022 [US5] Add the hash check to `policy check` and `verify` check 8, and the serial order to `verify --base`'s signed exception, in `internal/operator/policycheck.go` and `internal/verify/checks.go`
+- [ ] T022 [US5] Add the hash check to `policy check` and `verify` check 8, and the serial order to `verify --base`'s signed exception, in `internal/operator/policycheck.go` and `internal/verify/checks.go`; make `serial` and `sops_config_sha256` required in the grammar. Replace `CheckOrder`'s serial-0 shortcut with an explicit base state: no policy in the base (first setup), a base policy in milestone 3's grammar without F86 keys (the one-time upgrade), or a base with serial N; any other base parse failure is a hard failure, never first setup (Phase 2 review L3)
 - [ ] T023 [US5] Re-sign every policy fixture made by tests through `internal/testkit` helpers so they carry both keys, in `internal/testkit/operatorfiles.go`, and make `examples/local/setup.sh` produce them (it signs through `mintmark sign`)
 
 **Checkpoint**: the whole milestone 3 suite passes with F86; restored policies fail in CI.
@@ -112,7 +112,7 @@ of work).
 
 ### Tests for User Story 4
 
-- [ ] T024 [P] [US4] Write `TestServe_6_3_Fatal` (table: bad config, unknown key, bad name, `tls` present, signing key file group-readable, missing `.pub`, data dir not writable; `/etc/sops/audit.yaml` present, by running the binary under `unshare --user --map-root-user --mount` with a bind-mounted file, skipped with a reason where user namespaces are unavailable, and no test-only hook in product code) in `internal/serve/startup_test.go` (US4/AC1)
+- [ ] T024 [P] [US4] Write `TestServe_6_3_Fatal` (table: bad config, unknown key, bad name, `tls` present, signing key file group-readable, missing `.pub`, a signing key with a passphrase or in the wrong format (startup signs a probe message and verifies it against the `.pub`, Phase 2 review L1), a generated key whose `.pub` is missing after an interrupted generation (the error says to remove the key so it is generated again, or restore its `.pub`, Phase 2 review L2), data dir not writable; `/etc/sops/audit.yaml` present, by running the binary under `unshare --user --map-root-user --mount` with a bind-mounted file, skipped with a reason where user namespaces are unavailable, and no test-only hook in product code) in `internal/serve/startup_test.go` (US4/AC1)
 - [ ] T025 [P] [US4] Write `TestServe_6_3_NotReady` (no operator key; policy or `.sops.yaml` missing, unsigned, wrong key, wrong namespace, edited; F62 failure; hash mismatch; a different `--sops-config` file; the minter's own signing key also listed in `operator_signers`, invariant 7) in `internal/serve/startup_test.go`: process stays up, mint answers `503`, log names each reason (US4/AC2, FR-003)
 - [ ] T026 [P] [US4] Write `TestServe_F86_SerialRecord` covering every row of data-model.md's Policy serial record table across restarts, in `internal/serve/serial_test.go` (US5/AC4, AC5)
 - [ ] T027 [P] [US4] Write `TestServe_F31_GeneratedKeyReused`, `TestServe_F31_SuppliedKey`, `TestServe_F33_SigningKeyEndpointMatchesShow`, `TestSigningKeyShow_NoKeyGeneratesNothing` and `TestServe_F32_NoPrivateKeyOpened` in `internal/serve/signingkey_test.go` (US4/AC3 to AC5, FR-025)
@@ -120,7 +120,7 @@ of work).
 
 ### Implementation for User Story 4
 
-- [ ] T029 [US4] Implement startup steps 1 to 6 of the contract in `internal/serve/startup.go` (data-model.md Signing key)
+- [ ] T029 [US4] Implement startup steps 1 to 6 of the contract in `internal/serve/startup.go` (data-model.md Signing key), with step 5 signing and verifying a probe message so a key `ssh-keygen` cannot use without a terminal is fatal ("the signing key must have no passphrase"); `internal/sign` runs the minter's `ssh-keygen` with a minimal environment (`PATH`, `HOME`, no `SSH_AUTH_SOCK`) (Phase 2 review L1, L2)
 - [ ] T030 [US4] Implement trust loading (step 7) with `policy.Load`, refusing a signing key that is also an operator key, and the serial record (research R4; data-model.md Policy serial record.serial, Policy serial record.policy_sha256) in `internal/serve/trust.go` and `internal/serve/serial.go`
 - [ ] T031 [US4] Implement the HTTP server skeleton of research R7 (routes, 404/405, `Cache-Control`, no banner, fixed timeouts, graceful shutdown) and `GET /v1/signing-key` in `internal/serve/http.go`
 - [ ] T032 [US4] Add `mintmark serve` and `mintmark signing-key show` with `--help` naming their runbooks in `cmd/mintmark/serve.go` and `cmd/mintmark/signingkey.go`

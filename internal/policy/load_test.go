@@ -140,6 +140,11 @@ func TestLoad_Refused(t *testing.T) {
 			_, rest, _ = strings.Cut(rest, "\n")
 			tr.write(t, tr.policy, rest, NamespacePolicy)
 		}, []string{"no sops_config_sha256"}},
+		"policy without the serial": {func(t *testing.T, tr *trust) {
+			data, _ := os.ReadFile(tr.policy)
+			_, rest, _ := strings.Cut(string(data), "\n") // drops "serial: 7"
+			tr.write(t, tr.policy, rest, NamespacePolicy)
+		}, []string{"policy.yaml: the policy has no serial: sign the policy again with mintmark sign, which sets it"}},
 		"sig not a regular file": {func(t *testing.T, tr *trust) {
 			os.Remove(tr.policy + ".sig")
 			os.Mkdir(tr.policy+".sig", 0o755)

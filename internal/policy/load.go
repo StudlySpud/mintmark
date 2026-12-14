@@ -47,7 +47,8 @@ func (l *Loaded) Close() error { return l.Rules.Close() }
 
 // Load reads the policy at policyPath and the .sops.yaml at sopsPath (the policy's
 // sops_config_file when sopsPath is empty), with their .sig files, and checks them against the
-// operator keys: both signatures, the policy grammar, F62's checks and F86's hash. It returns
+// operator keys: both signatures, the policy grammar, F62's checks, and F86's serial (present)
+// and hash. It returns
 // the loaded trust, or every reason it cannot be loaded, each a sentence naming the file and
 // what to do. The serial order against the minter's record is the caller's (research R4).
 func Load(policyPath, sopsPath string, signers []sshsig.Signer) (*Loaded, []string) {
@@ -63,6 +64,9 @@ func Load(policyPath, sopsPath string, signers []sshsig.Signer) (*Loaded, []stri
 		var err error
 		if p, err = Parse(pData); err != nil {
 			fail("%s: %v. Fix the policy, check it with mintmark policy check, and sign it again", policyPath, err)
+		} else if p.Serial == 0 {
+			// Without a serial the minter could not order this policy against the next (F86).
+			fail("%s: the policy has no serial: sign the policy again with mintmark sign, which sets it", policyPath)
 		}
 	}
 	if sopsPath == "" && p != nil {
