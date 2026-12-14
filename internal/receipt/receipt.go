@@ -38,6 +38,7 @@ type Fields struct {
 	MintedFor     string
 	Rotation      string
 	Requester     string
+	RequesterID   string
 	MintedBy      string
 	RequestID     string
 	MintedAt      time.Time
@@ -66,6 +67,7 @@ var (
 	hex64      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	varName    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	tokenName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)  // service, requester
+	tokenID    = regexp.MustCompile(`^tok_[A-Za-z0-9]{22}$`)      // requester_id
 	hostName   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`) // minted_for, minted_by
 	uuidV4     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	timeFormat = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)
@@ -93,6 +95,8 @@ var fields = []field{
 		func(f *Fields) string { return f.Rotation }, func(f *Fields, v string) { f.Rotation = v }},
 	{"requester", true, pattern(tokenName, "a valid token name"),
 		func(f *Fields) string { return f.Requester }, func(f *Fields, v string) { f.Requester = v }},
+	{"requester_id", true, pattern(tokenID, "a valid token id"),
+		func(f *Fields) string { return f.RequesterID }, func(f *Fields, v string) { f.RequesterID = v }},
 	{"minted_by", true, pattern(hostName, "a valid minter name"),
 		func(f *Fields) string { return f.MintedBy }, func(f *Fields, v string) { f.MintedBy = v }},
 	{"request_id", true, pattern(uuidV4, "a lowercase version 4 UUID"),

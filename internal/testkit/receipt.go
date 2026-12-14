@@ -21,6 +21,7 @@ type Fields struct {
 	MintedFor     string // default "app-host-01"
 	Rotation      string // default "allowed"
 	Requester     string // default "agent-cloud"
+	RequesterID   string // default "tok_7Q2mX4pLr9WcK3vN8sYd1B"
 	MintedBy      string // default "mint-01"
 	RequestID     string // default: a random version 4 UUID
 	MintedAt      string // default "2026-12-03T04:05:06Z"
@@ -78,6 +79,7 @@ func Manifest(f Fields, file []byte) []byte {
 	b.WriteString("minted_for: " + def(f.MintedFor, "app-host-01") + "\n")
 	b.WriteString("rotation: " + def(f.Rotation, "allowed") + "\n")
 	b.WriteString("requester: " + def(f.Requester, "agent-cloud") + "\n")
+	b.WriteString("requester_id: " + def(f.RequesterID, "tok_7Q2mX4pLr9WcK3vN8sYd1B") + "\n")
 	b.WriteString("minted_by: " + def(f.MintedBy, "mint-01") + "\n")
 	b.WriteString("request_id: " + def(f.RequestID, NewRequestID()) + "\n")
 	b.WriteString("minted_at: " + def(f.MintedAt, "2026-12-03T04:05:06Z") + "\n")

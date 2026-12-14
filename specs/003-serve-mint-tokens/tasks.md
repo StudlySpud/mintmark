@@ -166,7 +166,7 @@ of work).
 
 - [ ] T042 [P] [US1] Write `TestMint_F4_OneFilePerSecret`, `TestMint_F3_DecryptsToRequestedTypeAndSize` and `TestMint_F10_FreshValues` in `internal/serve/mint_test.go` (US1/AC1, AC3, AC6)
 - [ ] T043 [P] [US1] Write `TestMint_F14_VerifyPasses` and `TestMint_F59_VerifyBasePasses` in `internal/serve/mint_verify_test.go`: files written into a `testkit.Repo`, `testkit.Verify` both ways (US1/AC2)
-- [ ] T043a [US1] Add `requester_id` (the token's id, `^tok_[A-Za-z0-9]{22}$`, required, after `requester`) to the `mintmark/v1` receipt grammar in `internal/receipt`, the verifier, `testkit.Mint` and every receipt fixture, and to `docs/reference/` (F11 as revised 2026-12-14; no compatibility path, nothing was deployed)
+- [X] T043a [US1] Add `requester_id` (the token's id, `^tok_[A-Za-z0-9]{22}$`, required, after `requester`) to the `mintmark/v1` receipt grammar in `internal/receipt`, the verifier, `testkit.Mint` and every receipt fixture, and to `docs/reference/` (F11 as revised 2026-12-14; no compatibility path, nothing was deployed)
 - [ ] T044 [P] [US1] Write `TestMint_F11_ReceiptFormatAndSignature` (exact fields, `requester` = token name, `requester_id` = token id, `minted_by` = config name, `ssh-keygen -Y verify`) in `internal/serve/mint_test.go` (US1/AC4)
 - [ ] T045 [P] [US1] Write `TestMint_N12_SopsCompatibility` (decrypt with every key to exact bytes; same `sops_` metadata keys in the same order as `sops encrypt --input-type dotenv`), `TestMint_N12_PostQuantum` and `TestMint_F5_PartialEncryptionRulesIgnored` in `internal/mint/sops_compat_test.go` (US1/AC5, FR-024)
 - [ ] T046 [P] [US1] Write `TestMint_F8_NoValueAnywhere` (every log level, data directory scanned after mints) in `internal/serve/leak_test.go` (US1/AC7)

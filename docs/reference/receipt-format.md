@@ -29,11 +29,12 @@ Line 1 is exactly `mintmark/v1`. Then the field lines, **in this order**, each w
 | 3 | `service` | yes | `^[a-z0-9][a-z0-9-]{0,62}$` |
 | 4 | `minted_for` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, a host name (section 5.2) |
 | 5 | `rotation` | yes | `allowed` or `forbidden` (F44, F45) |
-| 6 | `requester` | yes | `^[a-z0-9][a-z0-9-]{0,62}$`, the token's name (F20) |
-| 7 | `minted_by` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, the minter's name (F84) |
-| 8 | `request_id` | yes | A version 4 UUID in canonical lowercase form, `8-4-4-4-12` hex |
-| 9 | `minted_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time, no fractions |
-| 10 | `comment` | no | 1 to 200 Unicode characters: graphic characters and the ASCII space, no format characters (category Cf), no leading or trailing space. The line is absent when there is no comment |
+| 6 | `requester` | yes | `^[a-z0-9][a-z0-9-]{0,62}$`, the token's name (F19) |
+| 7 | `requester_id` | yes | `^tok_[A-Za-z0-9]{22}$`, the token's id, never reused (F11, F20) |
+| 8 | `minted_by` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, the minter's name (F84) |
+| 9 | `request_id` | yes | A version 4 UUID in canonical lowercase form, `8-4-4-4-12` hex |
+| 10 | `minted_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time, no fractions |
+| 11 | `comment` | no | 1 to 200 Unicode characters: graphic characters and the ASCII space, no format characters (category Cf), no leading or trailing space. The line is absent when there is no comment |
 
 Any other key, a missing required key, a repeated key, keys out of order, a value outside its
 rule, a character outside UTF-8, a CR, a tab, or any control character fails the receipt.
@@ -68,6 +69,7 @@ service: myapp
 minted_for: app-host-01
 rotation: allowed
 requester: agent-cloud
+requester_id: tok_7Q2mX4pLr9WcK3vN8sYd1B
 minted_by: mint-01
 request_id: 0b7d6c1e-5a4f-4c2e-9d1b-7e3f2a9c3f2a
 minted_at: 2026-12-03T04:05:06Z
