@@ -389,8 +389,9 @@ the date.
 **When:** moving from one operator key to another, for example to a new security key.
 
 **The order matters:** add the new key everywhere, re-sign everything, check, and only then
-remove the old key. Removing it first makes the minter refuse its policy and every hand-written
-file fail on the hosts.
+remove the old key. Removing it first makes the minter drop its policy within 30 seconds (it
+mints nothing until a policy signed by a trusted key arrives) and every hand-written file fail on
+the hosts.
 
 1. **Add the new key** in all three places, as in
    [Adding or retiring an operator key](#adding-or-retiring-an-operator-key). Merge the
@@ -430,7 +431,11 @@ nothing is ever left without a valid signature.
 
 Follow [Replacing an operator key](#replacing-an-operator-key) at once, with one difference:
 re-sign everything the key signed, then **remove** it everywhere rather than giving it a
-`valid-before` date, because a stolen key could sign a seal with any `sealed_at`. Before
+`valid-before` date, because a stolen key could sign a seal with any `sealed_at`. Removing it
+from the minter takes effect within 30 seconds, or at once with `docker kill -s HUP mintmark`:
+if the policy in force was signed by that key, the minter drops it and refuses every mint
+(`503 not_ready`, logged as `not_ready` naming the key) until the policy you re-signed reaches
+it. No restart is needed. Before
 re-signing, check each seal's file is what you expect: `mintmark verify --signed-by
 <fingerprint>` lists everything the key signed. A seal you cannot vouch for is better removed
 and the file sealed again after you have checked its content with `mintmark edit`. Check each

@@ -861,8 +861,11 @@ or a recipient unless the operator signed it.
 
 - **F41 (must).** At startup and on every reload, a policy without a valid operator signature is
   rejected. On a reload, the minter keeps serving with the last valid policy and logs a
-  `policy_rejected` audit event. With no valid policy at all, it serves nothing and `/readyz`
-  fails.
+  `policy_rejected` audit event, but only while the operator keys still trust the keys that
+  signed that policy and its `.sops.yaml`. Once one of them is removed, past its `valid-before`,
+  or the operator key file is empty or unreadable, the minter drops the policy and is not ready
+  until a policy signed by a trusted key loads, as a restart would be. With no valid policy at
+  all, it serves nothing and `/readyz` fails.
 - **F42 (must).** For hosts using `sops_config`, `.sops.yaml` must carry a valid operator
   signature too (`.sops.yaml.sig`, namespace `mintmark-sops/v1`). Otherwise an unsigned file would
   decide who can decrypt, and the policy signature would guard only half of the trust decision.
@@ -2710,7 +2713,9 @@ own changes are in `CHANGELOG.md`.
   `mintmark healthcheck` in milestone 5 (N15). A forbidden secret replaced in one change, at
   its old path or under another host with the same name, is judged as its
   rotation, and a rotation never turns `forbidden` into `allowed` (F46, F47). Found walking the
-  milestone 4 quickstart and in its final review.
+  milestone 4 quickstart and in its final review. A running minter keeps its last valid policy on a bad reload only while
+  the operator keys still trust that policy's signers; removing or expiring the signing key drops
+  it, so the running minter matches a restarted one (F41). Found in milestone 5's phase 3 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

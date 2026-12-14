@@ -369,3 +369,101 @@ func TestReload_FR012_UnchangedPassSilent(t *testing.T) {
 	m.Signal(syscall.SIGHUP)
 	m.WaitLog("policy_rejected", n, hupWait)
 }
+
+// TestReload_H1_WithdrawnKeyDropsPolicy: phase 3 review H1 (Richard, 2026-12-14). When the
+// operator keys no longer trust the key that signed the policy in force, the running minter
+// drops it and is not ready, as a restart would leave it, until a set signed by a trusted key
+// loads (FR-009, F41).
+func TestReload_H1_WithdrawnKeyDropsPolicy(t *testing.T) {
+	cases := []struct {
+		name     string
+		before   func(t *testing.T, f *fixture) // before the minter starts
+		withdraw func(t *testing.T, f *fixture)
+		want     string
+	}{
+		{"key removed", nil, func(t *testing.T, f *fixture) {
+			f.trustOperator(testkit.NewOperatorKey(t).PublicKey)
+		}, "is no longer trusted"},
+		{"key file emptied", nil, func(t *testing.T, f *fixture) {
+			if err := os.WriteFile(filepath.Join(f.data, "operator_signers"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "is no longer trusted"},
+		{"key file deleted", nil, func(t *testing.T, f *fixture) {
+			os.Remove(filepath.Join(f.data, "operator_signers"))
+		}, "is no longer trusted"},
+		{"key file broken", nil, func(t *testing.T, f *fixture) {
+			if err := os.WriteFile(filepath.Join(f.data, "operator_signers"), []byte("not a key line\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "operator_signers"},
+		{"valid-before passed", func(t *testing.T, f *fixture) {
+			until := time.Now().UTC().Add(4 * time.Second).Format("20060102150405Z")
+			line := strings.Replace(testkit.OperatorSigner(f.op.PublicKey), "operator ", `operator valid-before="`+until+`",`, 1)
+			if err := os.WriteFile(filepath.Join(f.data, "operator_signers"), []byte(line+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, f *fixture) { time.Sleep(6 * time.Second) }, "is no longer trusted"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			tok := f.storeToken("agent", nil)
+			if c.before != nil {
+				c.before(t, f)
+			}
+			m := f.start()
+			mintOK(t, m, tok, oneSecret)
+			c.withdraw(t, f)
+			ev := hup(t, m, "not_ready")
+			if !strings.Contains(asString(ev["reasons"]), c.want) {
+				t.Fatalf("not_ready naming %q: %v", c.want, ev)
+			}
+			if r := m.Mint(tok, []byte(oneSecret)); r.Status != 503 || !strings.Contains(string(r.Body), `"error":"not_ready"`) {
+				t.Fatalf("mint after the key was withdrawn: %d %s, want 503 not_ready", r.Status, r.Body)
+			}
+			for _, l := range m.LogLinesOf("policy_rejected") {
+				if l["kept"] != "none: the minter stays not ready" {
+					t.Errorf("policy_rejected claims a policy was kept: %v", l)
+				}
+			}
+			// Trusting the key again (with no dates) brings the policy back at the next check.
+			n := len(m.LogLinesOf("ready"))
+			f.trustOperator(f.op.PublicKey)
+			m.Signal(syscall.SIGHUP)
+			m.WaitLog("ready", n, hupWait)
+			mintOK(t, m, tok, oneSecret)
+		})
+	}
+}
+
+// TestReload_H1_ReplaceKeyOrderStaysReady: the operator guide's order for replacing a key (add
+// the new key, re-sign with it, then remove the old) never leaves the minter not ready, whether
+// a check sees each step or all of them at once.
+func TestReload_H1_ReplaceKeyOrderStaysReady(t *testing.T) {
+	for _, together := range []bool{false, true} {
+		t.Run(map[bool]string{false: "step by step", true: "in one check"}[together], func(t *testing.T) {
+			f := newFixture(t)
+			tok := f.storeToken("agent", nil)
+			m := f.start()
+			step := func() {
+				if !together {
+					hup(t, m, "config_reload")
+				}
+			}
+			newKey := testkit.NewOperatorKey(t)
+			f.trustOperator(f.op.PublicKey, newKey.PublicKey)
+			step()
+			f.repo.StampPolicy()
+			testkit.SignFile(t, f.repo, ".mintmark/policy.yaml", newKey.Signer(), testkit.NSPolicy)
+			testkit.SignFile(t, f.repo, ".sops.yaml", newKey.Signer(), testkit.NSSops)
+			step()
+			f.trustOperator(newKey.PublicKey)
+			hup(t, m, "config_reload")
+			mintOK(t, m, tok, oneSecret)
+			if l := m.LogLinesOf("not_ready"); len(l) != 0 {
+				t.Fatalf("went not ready while replacing the key: %v", l)
+			}
+		})
+	}
+}

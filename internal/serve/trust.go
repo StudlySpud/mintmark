@@ -72,6 +72,21 @@ func (s *Server) tryLoadTrust() (*policy.Loaded, []string) {
 // reader of the minter's trust does, without the serial record. minter is the minter's public
 // key, or nil when there is none yet. It returns the loaded trust, or nil and every reason.
 func loadTrustFiles(o Options, repository string, minter ssh.PublicKey) (*policy.Loaded, []string) {
+	ops, reasons := trustedOperators(o, minter)
+	loaded, lr := policy.Load(o.Policy, o.SopsConfig, repository, ops)
+	reasons = append(reasons, lr...)
+	if loaded == nil || len(reasons) > 0 {
+		if loaded != nil {
+			_ = loaded.Close()
+		}
+		return nil, reasons
+	}
+	return loaded, nil
+}
+
+// trustedOperators reads the data directory's operator keys as every load does: none when the
+// file cannot be read or lists the minter's own key, with the reasons.
+func trustedOperators(o Options, minter ssh.PublicKey) ([]sshsig.Signer, []string) {
 	var reasons []string
 	ops, err := operatorSigners(o.DataDir)
 	if err != nil {
@@ -88,15 +103,7 @@ func loadTrustFiles(o Options, repository string, minter ssh.PublicKey) (*policy
 	if len(reasons) > 0 {
 		ops = nil
 	}
-	loaded, lr := policy.Load(o.Policy, o.SopsConfig, repository, ops)
-	reasons = append(reasons, lr...)
-	if loaded == nil || len(reasons) > 0 {
-		if loaded != nil {
-			_ = loaded.Close()
-		}
-		return nil, reasons
-	}
-	return loaded, nil
+	return ops, reasons
 }
 
 // operatorSigners reads the data directory's operator keys. None is not an error here:

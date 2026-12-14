@@ -58,6 +58,7 @@ requirement below says otherwise.
   container healthy and never restart it for one. The operator guide shows a second Gatus check on
   `/readyz` with the condition `len([BODY].warnings) == 0`, which alerts on any warning, beside the
   usual `[STATUS] == 200` check for readiness.
+- Q: When the operator removes or expires the key that signed the policy in force, does a running minter keep that policy? → A: No. It drops it and is not ready until a policy signed by a trusted key loads; other bad reloads still keep the last good policy (FR-009, F41; phase 3 review H1).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -445,7 +446,12 @@ each too-broad range.
 - **FR-009**: A trust reload MUST apply exactly milestone 4's load (F62, F86, signatures) through
   the same code; a failure keeps the last valid policy and `.sops.yaml` in force, and is a
   `policy_rejected` audit event (N12, N19). A minter that was not ready becomes ready when a valid
-  set loads.
+  set loads. The trust in force is kept only while the operator keys still vouch for it: every
+  check MUST confirm that each key which signed the policy and `.sops.yaml` in force is still in
+  the operator key file, within its `valid-after`/`valid-before` dates and namespaces. If one is
+  not (removed, expired, or the file is missing, empty, unreadable or lists the minter's own
+  key), the minter drops the trust and is not ready, logged as `not_ready` naming the key, until
+  a set signed by a trusted key loads (F41; phase 3 review H1, Richard 2026-12-14).
 - **FR-010**: Changes to `name`, `repository`, `listen`, `signing_key_file`, or turning `tls` on or
   off, MUST be refused at reload, keeping the whole current configuration, and logged as needing a
   restart.

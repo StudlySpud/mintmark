@@ -5,15 +5,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/policy"
+	"github.com/StudlySpud/mintmark/internal/sshsig"
 )
 
 // reloadEvery is how often the minter checks its files for a change (F30, FR-012).
@@ -68,6 +71,50 @@ func (s *Server) reloadPass() {
 	}()
 	s.reloadConfig()
 	s.reloadTrust()
+	s.checkVouched() // also when no file changed: a valid-before date can pass on its own
+}
+
+// checkVouched drops the trust in force when the operator keys no longer vouch for a key that
+// signed it: removed, outside its dates or namespaces, or the key file missing, empty,
+// unreadable or listing the minter's own key. The minter is then not ready, as a restart would
+// leave it, until a set signed by a trusted key loads (FR-009, F41; phase 3 review H1).
+func (s *Server) checkVouched() {
+	held := s.acquireTrust()
+	if held == nil {
+		return
+	}
+	pol, sops := held.loaded.PolicyAt, held.loaded.SopsAt
+	held.release()
+	ops, why := trustedOperators(s.opts, s.key.Public)
+	now := s.clock.Now()
+	for _, c := range []struct {
+		signed policy.Signed
+		ns     string
+	}{{pol, policy.NamespacePolicy}, {sops, policy.NamespaceSops}} {
+		if !vouched(ops, c.signed.Fingerprint, c.ns, now) {
+			why = append(why, fmt.Sprintf("the operator key %s (%s) that signed %s is no longer trusted: it is not in %s, or is outside its valid-after, valid-before or namespaces. Deploy a policy and .sops.yaml signed by a trusted key",
+				c.signed.Fingerprint, c.signed.Signer, c.signed.Path, filepath.Join(s.opts.DataDir, operatorSignersFile)))
+		}
+	}
+	if len(why) == 0 {
+		return
+	}
+	s.setNotReady(why)
+	s.rl.inForce, s.rl.trustLoaded, s.rl.trustFailed = keptTrust{}, false, ""
+	s.log.Warn("not_ready", F("reasons", why), F("action", notReadyAction))
+}
+
+// vouched reports whether an operator key with fingerprint fp is trusted for namespace ns now.
+func vouched(ops []sshsig.Signer, fp, ns string, now time.Time) bool {
+	for _, op := range ops {
+		if sshsig.Fingerprint(op.PublicKey) != fp || !op.ValidAt(now) {
+			continue
+		}
+		if op.Namespaces == nil || slices.Contains(op.Namespaces, ns) {
+			return true
+		}
+	}
+	return false
 }
 
 // reloadConfig applies a changed mintmark.yaml: parsed as at startup, refused whole when
@@ -119,6 +166,11 @@ func (s *Server) reloadTrust() {
 	wasReady := s.ready()
 	loaded, reasons := s.tryLoadTrust()
 	if len(reasons) > 0 {
+		if wasReady {
+			// A failure kept the trust in force only while its signers are still trusted.
+			s.checkVouched()
+			wasReady = s.ready()
+		}
 		if !wasReady {
 			s.setNotReady(reasons)
 		}
