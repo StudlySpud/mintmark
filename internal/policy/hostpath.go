@@ -51,33 +51,26 @@ func PathRecipients(p *Policy, rules *sopsrules.Rules, host, path string) ([]str
 	return approved, nil
 }
 
-// HostOfPath returns the host whose files the path template places at path, when path has the
-// template's form: every fixed segment as written, {host} and {service} one non-empty segment
-// each, and a last segment {name}.env.sops with a non-empty name. ok is false otherwise.
-func (p *Policy) HostOfPath(path string) (host string, ok bool) {
+// HostOfDir returns the host whose directory holds path: the path template up to and including
+// its {host} segment ("hosts/{host}/" for the usual template), with at least one segment after
+// it, whatever the depth or name below. Fixed segments before {host} must match as written; a
+// {service} segment before it matches any one non-empty segment. ok is false otherwise.
+func (p *Policy) HostOfDir(path string) (host string, ok bool) {
 	tsegs, psegs := strings.Split(p.PathTemplate, "/"), strings.Split(path, "/")
-	if len(tsegs) != len(psegs) {
-		return "", false
-	}
 	for i, t := range tsegs {
+		if i >= len(psegs)-1 { // the host's segment must have something below it
+			return "", false
+		}
 		s := psegs[i]
 		switch {
+		case s == "":
+			return "", false
 		case t == "{host}":
-			if s == "" {
-				return "", false
-			}
-			host = s
+			return s, true
 		case t == "{service}":
-			if s == "" {
-				return "", false
-			}
-		case t == "{name}.env.sops":
-			if name, found := strings.CutSuffix(s, ".env.sops"); !found || name == "" {
-				return "", false
-			}
 		case t != s:
 			return "", false
 		}
 	}
-	return host, host != ""
+	return "", false
 }

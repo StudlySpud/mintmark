@@ -57,9 +57,10 @@ func (h httpErrorLog) Write(p []byte) (int, error) {
 // Ready reports whether the minter loaded its trust.
 func (s *Server) Ready() bool { return s.trust != nil }
 
-// serve answers HTTP on l until ctx ends, then lets in-flight requests finish.
-func (s *Server) serve(ctx context.Context, l net.Listener) int {
-	srv := &http.Server{
+// httpServer is the minter's http.Server: the fixed limits, and net/http's own errors logged
+// as one fixed JSON event (N2, N17).
+func (s *Server) httpServer() *http.Server {
+	return &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
@@ -68,6 +69,11 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          log.New(httpErrorLog{s.log}, "", 0),
 	}
+}
+
+// serve answers HTTP on l until ctx ends, then lets in-flight requests finish.
+func (s *Server) serve(ctx context.Context, l net.Listener) int {
+	srv := s.httpServer()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	uctx, stopUsage := context.WithCancel(ctx)

@@ -714,8 +714,8 @@ outside Mintmark.
   requester chooses the service and names, and so the path, so a path whose first matching rule
   gives other recipients (an unanchored rule written for another host, say) must not steer the
   file there: the minter refuses such a request with the same `403` as a host the token may not
-  use, and `verify` refuses a file at a host's path that is not encrypted to that host's
-  recipients. Several rules for one host's paths are fine when they give the same keys.
+  use, and `verify` refuses a file anywhere under a host's directory that is not encrypted to
+  that host's recipients. Several rules for one host's paths are fine when they give the same keys.
 - **F29 (must).** Recipients are native age public keys only in v1: hybrid post-quantum
   (`age1pq1…`, ML-KEM-768 with X25519) and, only where the policy allows them (F66), classic
   X25519 (`age1…`). Any other recipient type in a matched rule (PGP, cloud KMS, an age plugin

@@ -133,6 +133,12 @@ minter's memory or write it to disk:
   minter idles under 50 MB. Raise both together if the log shows it was killed for memory under
   many concurrent mints. If you run the binary without a container, turn swap off on the host or
   use encrypted swap.
+
+  Some hosts ignore the swap limit without telling a deploy tool. Check once after deploying:
+  `docker exec mintmark cat /sys/fs/cgroup/memory.swap.max` must print `0`, and `docker info`
+  must not warn "No swap limit support". If either fails, the kernel does not account for swap
+  (older cgroup v1 hosts need `swapaccount=1` on the kernel command line): turn swap off on the
+  host instead.
 - **Root on the host can still read the minter's memory.** No process can prevent that, so treat
   the minter's host like any machine that holds credentials: few administrators, kept updated,
   nothing else untrusted running on it.

@@ -23,6 +23,7 @@ type Rules struct {
 	dir     string
 	path    string
 	regexes []string // each creation rule's path_regex, in order; "" matches every path
+	res     []*regexp.Regexp
 }
 
 // Load writes the .sops.yaml bytes to a private temporary directory (mode 0700), since SOPS
@@ -46,11 +47,13 @@ func Load(data []byte) (*Rules, error) {
 	}
 	r := &Rules{dir: dir, path: filepath.Join(dir, ".sops.yaml")}
 	for _, cr := range doc.CreationRules {
-		if _, err := regexp.Compile(cr.PathRegex); err != nil {
+		re, err := regexp.Compile(cr.PathRegex)
+		if err != nil {
 			r.Close()
 			return nil, fmt.Errorf(".sops.yaml: path_regex %q: %v", cr.PathRegex, err)
 		}
 		r.regexes = append(r.regexes, cr.PathRegex)
+		r.res = append(r.res, re)
 	}
 	if err := os.WriteFile(r.path, data, 0o600); err != nil {
 		r.Close()
@@ -112,7 +115,7 @@ func (r *Rules) PathRegexes() []string {
 // path_regex matches it (a rule without one matches every path), or -1 when none does.
 func (r *Rules) RuleIndex(relPath string) int {
 	for i, re := range r.regexes {
-		if re == "" || regexp.MustCompile(re).MatchString(relPath) {
+		if re == "" || r.res[i].MatchString(relPath) {
 			return i
 		}
 	}

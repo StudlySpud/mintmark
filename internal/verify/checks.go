@@ -531,8 +531,9 @@ func (c *checker) checkRecipients() *Failure {
 	return nil
 }
 
-// checkHostRecipients: a file at a path the signed policy's template gives to one of its hosts is
-// encrypted to exactly the recipients the policy check approved for that host, whichever
+// checkHostRecipients: a secret file anywhere under a directory the signed policy's template
+// gives one of its hosts (hosts/<host>/..., at any depth, with any name) is encrypted to exactly
+// the recipients the policy check approved for that host, whichever
 // .sops.yaml rule its path happens to match first. So a file a minter was steered into
 // encrypting to another rule's keys, by the service or name a request chose, is refused here
 // too, independently of the minter (phase 6 review H1). Only a policy check 8 verified is used.
@@ -541,7 +542,7 @@ func (c *checker) checkHostRecipients(p string, got []string) *Failure {
 	if pol == nil {
 		return nil
 	}
-	host, ok := pol.HostOfPath(p)
+	host, ok := pol.HostOfDir(p)
 	if !ok || pol.Host(host) == nil {
 		return nil
 	}
@@ -563,7 +564,7 @@ func (c *checker) checkHostRecipients(p string, got []string) *Failure {
 			lines = append(lines, "  extra:   "+recipient.Short(r))
 		}
 	}
-	return fail(CheckRecipients, p, "is at a path of host %s but is not encrypted to the recipients the policy gives\nthat host (those of its sample path %s):\n%s\n"+
+	return fail(CheckRecipients, p, "is under host %s's directory but is not encrypted to the recipients the policy gives\nthat host (those of its sample path %s):\n%s\n"+
 		"A .sops.yaml rule matching this path before the host's own gives it other keys. Anchor each\n"+
 		"rule's path_regex at ^ so a host's paths match only its rule, sign .sops.yaml again and\nre-key the file.",
 		host, pol.SamplePath(host), strings.Join(lines, "\n"))

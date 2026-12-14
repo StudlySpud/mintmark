@@ -195,8 +195,40 @@ func Check(p *Policy, rules *sopsrules.Rules) Findings {
 			Fix:     "Give each host its own key unless that is intended."})
 	}
 
+	// A rule that catches another host's paths: for each pair of hosts A and B, A's path with B's
+	// name as the service, as a request could ask for, must get A's recipients (phase 6
+	// re-review R2). The minter and verify refuse such files anyway; this says so at check time.
+	caught := map[int]bool{}
+	for _, a := range p.Hosts {
+		home := rules.RuleIndex(p.SamplePath(a.Name))
+		approved, err := HostRecipients(p, rules, a.Name)
+		if home < 0 || err != nil {
+			continue
+		}
+		for _, b := range p.Hosts {
+			if b.Name == a.Name {
+				continue
+			}
+			path := strings.NewReplacer("{host}", a.Name, "{service}", b.Name, "{name}", SampleName).Replace(p.PathTemplate)
+			idx := rules.RuleIndex(path)
+			if idx == home || caught[idx] {
+				continue
+			}
+			if got, err := rules.RecipientsFor(path); err == nil && slices.Equal(got, approved) {
+				continue
+			}
+			caught[idx] = true
+			re := "(none)"
+			if idx >= 0 {
+				re = fmt.Sprintf("rule %d (path_regex %q)", idx+1, rules.PathRegexes()[idx])
+			}
+			add(Finding{Severity: SeverityWarning, Check: 8, Hosts: []string{a.Name, b.Name},
+				Message: fmt.Sprintf(".sops.yaml %s gives host %s's path %s other recipients than the host's own, so the minter refuses such requests", re, a.Name, path),
+				Fix:     "Anchor each host's rule at the start and end of its directory, such as ^hosts/app-host-02/, so it matches only that host's paths."})
+		}
+	}
 	for i, re := range rules.PathRegexes() {
-		if !strings.HasPrefix(re, "^") {
+		if !strings.HasPrefix(re, "^") && !caught[i] {
 			add(Finding{Severity: SeverityWarning, Check: 8,
 				Message: fmt.Sprintf(".sops.yaml rule %d (path_regex %q) is not anchored at ^, so it can match inside another host's paths", i+1, re),
 				Fix:     "Start the path_regex with ^, such as ^hosts/app-host-01/. The minter and verify refuse a file whose path gets other recipients than its host's, but an anchored rule says what it means."})

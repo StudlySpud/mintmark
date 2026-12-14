@@ -79,12 +79,17 @@ func TestMint_N18_PanicIsOneMintLine(t *testing.T) {
 	}
 }
 
-// TestServe_N17_HTTPErrorLogIsJSON: net/http's own error lines become one fixed JSON event.
+// TestServe_N17_HTTPErrorLogIsJSON: net/http's own error lines, through the minter's own
+// http.Server (phase 6 re-review R4), become one fixed JSON event.
 func TestServe_N17_HTTPErrorLogIsJSON(t *testing.T) {
 	var logs bytes.Buffer
-	h := httpErrorLog{NewLogger(&logs, config.LevelInfo)}
+	s := &Server{log: NewLogger(&logs, config.LevelInfo)}
+	srv := s.httpServer()
+	if srv.ErrorLog == nil {
+		t.Fatal("the http.Server has no ErrorLog: net/http would print plain text to stderr")
+	}
 	canary := testkit.Canary("httperr")
-	h.Write([]byte("http: TLS handshake error from 127.0.0.1: " + canary + "\n"))
+	srv.ErrorLog.Printf("http: TLS handshake error from 127.0.0.1: %s", canary)
 	var v map[string]any
 	if err := json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &v); err != nil || v["event"] != "http_error" || strings.Contains(logs.String(), canary) {
 		t.Fatalf("log: %s", logs.String())

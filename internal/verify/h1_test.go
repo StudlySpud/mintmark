@@ -23,9 +23,22 @@ func TestVerify_H1_FileHeldToItsHostsRecipients(t *testing.T) {
 	testkit.Encrypt(t, f.r, steered, "APP_HOST_02_X", testkit.Canary("steered"))
 	f.receipt(steered, testkit.Fields{})
 	wantFail(t, f.verify(), CheckRecipients, steered, "host app-host-01", "sample path", "Anchor")
-
 	f.remove(steered)
 	f.remove(steered + ".mint")
+
+	// Phase 6 re-review R1: anywhere under the host's directory, not only at template paths.
+	for _, p := range []string{
+		"hosts/app-host-01/secrets/x/app-host-02/APP_HOST_02_X.env.sops",
+		"hosts/app-host-01/app-host-02/APP_HOST_02_X.env.sops",
+		"hosts/app-host-01/secrets/app-host-02/.env.sops",
+	} {
+		testkit.Encrypt(t, f.r, p, "APP_HOST_02_X", testkit.Canary("steered"))
+		f.receipt(p, testkit.Fields{})
+		wantFail(t, f.verify(), CheckRecipients, p, "host app-host-01")
+		f.remove(p)
+		f.remove(p + ".mint")
+	}
+	wantPass(t, f.verify())
 	f.writeSops(
 		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{f.rcpts[0], h2}},
 		testkit.Rule{PathRegex: `^hosts/app-host-01/secrets/db/`, Age: f.rcpts},

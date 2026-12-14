@@ -79,14 +79,15 @@ and do not.
 | 5 | Each host has at least one of `operator_recipients` | `error` under `operator_recipient_check: error`, a warning under `warn`, naming the host | F68 |
 | 6 | No two hosts have identical recipient sets | error, naming both hosts | F74 |
 | 7 | No recipient outside `operator_recipients` belongs to two hosts | warning, naming the hosts and the recipient | F74 |
-| 8 | Every `.sops.yaml` rule matches at least one host's sample path, and its `path_regex` starts with `^` | warning, naming the rule's `path_regex` | spec edge case |
+| 8 | Every `.sops.yaml` rule matches at least one host's sample path; no rule gives a host's path with another host's name as its service other recipients than the host's own (the shape of a rule that catches other hosts' paths, such as `app-host-02/` or `^.*app-host-02/`); and every `path_regex` starts with `^` | warning, naming the rule's `path_regex` (and the hosts) | spec edge case |
 | 9 | `.sops.yaml`'s SHA-256 equals `sops_config_sha256` | error, saying to sign the two together | F86 |
 
 A host's recipients are those of its sample path, for every file of the host. The minter
 encrypts a file only when `.sops.yaml` gives the file's own path that same set, and refuses the
 request otherwise (`403 host_not_permitted`, the cause in its log), so the service and names a
-request chooses cannot steer a file to another rule's keys. `verify` (check 4) holds a file at
-any path the template gives a host to that host's recipients in the same way.
+request chooses cannot steer a file to another rule's keys. `verify` (check 4) holds every secret
+file under a host's directory (the template up to `{host}/`, at any depth) to that host's
+recipients in the same way.
 
 Where there is an expected repository (`verify --repository`, the minter's `repository`), the
 policy's `repository` must equal it exactly, or the policy is refused (F86). `policy check` has
