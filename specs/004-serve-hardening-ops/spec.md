@@ -24,7 +24,12 @@ requirement below says otherwise.
 
 ## Clarifications
 
-*(Filled in by `/speckit-clarify`.)*
+### Session 2026-12-14
+
+- Q: What should the minter do if `trusted_proxies` trusts nearly every address? → A: Refuse it.
+  An IPv4 range wider than /8 or an IPv6 range wider than /16 is fatal at startup and refused at
+  reload (the previous configuration stays in force), naming the line. It limits only the proxy
+  list, never which clients may connect. No override setting (issue #24).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -291,10 +296,9 @@ each too-broad range.
    `X-Forwarded-Proto` are ignored entirely (N22).
 3. **Given** a trusted peer sending a malformed `X-Forwarded-For`, **Then** the request is refused
    with `400 invalid_request`, never repaired (N3).
-4. **Given** a range in `trusted_proxies` that trusts nearly every address, **Then**
-   [NEEDS CLARIFICATION: refuse it (the minter does not start) or start with a loud warning?
-   Issue #24 leaves this open; a candidate threshold is IPv4 prefixes shorter than /8 and IPv6
-   shorter than /16.]
+4. **Given** a range in `trusted_proxies` wider than /8 (IPv4) or /16 (IPv6), such as `0.0.0.0/0`
+   or `::/0`, **Then** the minter does not start, and its log names the line and the rule; the same
+   range arriving by reload is refused and the previous configuration stays in force (issue #24).
 5. Path prefix (N22): whether the minter itself serves under a configurable prefix such as
    `/mintmark/`, or leaves that to the reverse proxy, is settled by `/speckit-clarify`.
 
@@ -434,8 +438,10 @@ each too-broad range.
   `trusted_proxies`, in which case it is the rightmost `X-Forwarded-For` address not itself
   inside `trusted_proxies`. From an untrusted peer, forwarded headers MUST be ignored. A malformed
   forwarded header from a trusted peer MUST be refused with `400` (N3).
-- **FR-026**: A `trusted_proxies` range that trusts nearly every address: [see User Story 8,
-  scenario 4].
+- **FR-026**: A `trusted_proxies` entry with an IPv4 prefix shorter than /8 or an IPv6 prefix
+  shorter than /16 MUST be fatal at startup and refused at reload, naming the line; there is no
+  setting to allow it (issue #24, N3). An IPv4-mapped IPv6 range is judged as the IPv4 range it
+  maps.
 - **FR-027**: Path prefix (N22): settled by `/speckit-clarify`.
 
 **Documentation, kit and tests**
