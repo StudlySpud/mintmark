@@ -866,7 +866,8 @@ or a recipient unless the operator signed it.
     the change (none in the base) is first setup and may have any `serial`. A changed `.sops.yaml` needs a changed policy, since its hash is in it. Restoring an
     older pair fails on the `serial`; restoring an older `.sops.yaml` alone fails on the hash. Where
     the policy is kept outside the repository (F38), CI has no policy to order by: a restored
-    `.sops.yaml` passes CI, and only the minter refuses it, when it next loads. `verify --base`
+    `.sops.yaml` passes CI, and only the minter refuses it, when it next loads. The option stays,
+    and the operator guide recommends the policy in the repository and warns of this limit. `verify --base`
     given a `--policy` outside the repository fails, since it cannot compare it with the base's.
     The repository is compared exactly, case included: after renaming or moving the repository,
     the operator updates `repository` and signs the policy again.

@@ -71,8 +71,17 @@ keep it; pick one per repository.
 - **Elsewhere**, for example beside a minter you installed by hand. On your workstation set
   `MINTMARK_POLICY=/path/to/policy.yaml` (read by `policy check`, `sign`, `rekey` and `move`), or
   pass `--policy` to each command. `mintmark verify` never reads `MINTMARK_POLICY`, so that CI's
-  answer never depends on a workstation setting: give CI `--policy <file>` if it can reach the
-  file, or leave the policy out of CI's checks.
+  answer never depends on a workstation setting, and CI leaves the policy out of its checks.
+
+  > **Warning: this protects you less.** With no policy in the repository, CI cannot tell
+  > whether `.sops.yaml` is the one you last signed. A pull request that restores an older,
+  > validly signed `.sops.yaml` from Git history (for example one that still lists a key removed
+  > because it leaked) passes CI. Only the minter refuses it, when it next loads `.sops.yaml`, and
+  > until then the change can be merged and reach hosts through `render`. CI also cannot check
+  > the policy's own rules, signature or repository. `verify --base` refuses a `--policy` outside
+  > the repository, since it has no base copy to compare it with. Keep the policy in the
+  > repository unless you have a reason not to, and if you keep it elsewhere, review every
+  > `.sops.yaml` change by hand.
 
 Every command prints the policy it used, so a stale copy cannot go unnoticed.
 
