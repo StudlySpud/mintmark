@@ -91,6 +91,7 @@ func TestParse_F86_Refused(t *testing.T) {
 		"repository empty part": "repository: acme//app",
 		"repository trailing":   "repository: acme/app/",
 		"repository dot dot":    "repository: acme/..",
+		"repository dot":        "repository: ./app",
 		"repository dash first": "repository: acme/-app",
 		"repository space":      `repository: "acme/my app"`,
 		"repository URL":        "repository: https://github.com/acme/app",
@@ -181,6 +182,19 @@ func TestCheckRepository_F86(t *testing.T) {
 		err := CheckRepository(p, other)
 		if err == nil || !strings.Contains(err.Error(), "cannot be copied from another repository") {
 			t.Errorf("%q: %v", other, err)
+		}
+	}
+}
+
+// TestValidRepository_F86_LeadingDot: review L2. A segment may start with '.', as GitHub's
+// acme/.github does; "." and ".." never pass.
+func TestValidRepository_F86_LeadingDot(t *testing.T) {
+	for s, want := range map[string]bool{
+		"acme/.github": true, ".acme/app": true, "acme/..app": true,
+		"acme/.": false, "acme/..": false, "./app": false, "acme/../app": false,
+	} {
+		if got := ValidRepository(s); got != want {
+			t.Errorf("ValidRepository(%q) = %v, want %v", s, got, want)
 		}
 	}
 }

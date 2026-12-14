@@ -853,7 +853,7 @@ or a recipient unless the operator signed it.
   - **`serial`**: a positive integer, greater in each newly signed policy than in the one before;
   - **`sops_config_sha256`**: the SHA-256 of the exact `.sops.yaml` the policy was signed with;
   - **`repository`**: the repository the policy belongs to, as its host names it (`acme/app`;
-    2 to 8 `/`-separated segments of `[A-Za-z0-9_][A-Za-z0-9._-]*`), compared exactly.
+    2 to 8 `/`-separated segments of `[A-Za-z0-9_.][A-Za-z0-9._-]*`, never `.` or `..`), compared exactly.
 
   Every reader of the policy (the minter, `mintmark policy check`, `verify`'s check 8) refuses
   it when `.sops.yaml` does not match `sops_config_sha256`, naming both files and saying to sign
@@ -865,8 +865,11 @@ or a recipient unless the operator signed it.
     exception, a changed policy must have a `serial` greater than the base's; a policy new in
     the change (none in the base) is first setup and may have any `serial`. A changed `.sops.yaml` needs a changed policy, since its hash is in it. Restoring an
     older pair fails on the `serial`; restoring an older `.sops.yaml` alone fails on the hash. Where
-    the policy is kept outside the repository (F38), CI has no policy to order by, and only the
-    minter enforces this.
+    the policy is kept outside the repository (F38), CI has no policy to order by: a restored
+    `.sops.yaml` passes CI, and only the minter refuses it, when it next loads. `verify --base`
+    given a `--policy` outside the repository fails, since it cannot compare it with the base's.
+    The repository is compared exactly, case included: after renaming or moving the repository,
+    the operator updates `repository` and signs the policy again.
   - **The minter** takes the expected repository from `repository` in `mintmark.yaml`
     (section 6.2), and `mintmark token create` checks hosts against a policy that passes the
     same check. It records, in its data directory, the greatest `serial` it has loaded, with the

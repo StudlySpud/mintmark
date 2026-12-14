@@ -80,10 +80,17 @@ func Sign(io *IO, o SignOptions) int {
 	var targets []signTarget
 	checkPolicy, checkSops := policyPath, filepath.Join(repo, ".sops.yaml")
 	pi, si, seals := -1, -1, false
+	seen := map[string]bool{}
 	for _, f := range files {
 		t, err := recognise(f, policyPath)
 		if err != nil {
 			return report(io, err)
+		}
+		if abs, err := filepath.Abs(t.path); err == nil {
+			if seen[abs] {
+				continue // given twice: signed once
+			}
+			seen[abs] = true
 		}
 		switch t.ns {
 		case NSPolicy:
@@ -114,6 +121,9 @@ func Sign(io *IO, o SignOptions) int {
 		sopsData, err := os.ReadFile(checkSops)
 		if err != nil {
 			return report(io, CannotRun("cannot read .sops.yaml: %v. Nothing was signed.", err))
+		}
+		if _, err := policyFileMode(checkPolicy); err != nil {
+			return report(io, CannotRun("%v. Nothing was signed.", err))
 		}
 		policyData, err := os.ReadFile(checkPolicy)
 		if err != nil {
@@ -155,7 +165,7 @@ func Sign(io *IO, o SignOptions) int {
 
 	if needCheck {
 		fmt.Fprintln(io.Stdout)
-		ok, err := CheckPolicyData(io, checkPolicy, targets[pi].data, checkSops, targets[si].data)
+		ok, err := CheckPolicyData(io, checkPolicy, targets[pi].data, checkSops, targets[si].data, "once signed")
 		if err != nil {
 			return report(io, err)
 		}
@@ -264,7 +274,7 @@ func Sign(io *IO, o SignOptions) int {
 			return report(io, Failed("the signature ssh-keygen made for %s is not by key %s (%v); %s was not written", t.path, fp, err, outFile))
 		}
 		if t.ns == NSPolicy {
-			if err := signers.WriteAtomic(t.path, data, 0o644); err != nil {
+			if err := writePolicyFile(t.path, data); err != nil {
 				return report(io, Failed("writing %s: %v", t.path, err))
 			}
 			fmt.Fprintf(io.Stdout, "wrote %s (serial %d)\n", displayPath(repo, t.path), stamp.NewSerial)

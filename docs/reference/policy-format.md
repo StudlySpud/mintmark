@@ -27,9 +27,9 @@ Exactly these keys, in any order. Any other key fails, naming it.
 
 | Key | Required | Type | Default | Rule |
 |---|---|---|---|---|
-| `repository` | yes | string | | the repository this policy belongs to, such as `acme/app`: 2 to 8 `/`-separated segments of `[A-Za-z0-9_][A-Za-z0-9._-]*` (each at most 100 bytes), at most 255 bytes; written once by the operator (F86) |
+| `repository` | yes | string | | the repository this policy belongs to, exactly as its host shows it, such as `acme/app` or `acme/.github`: 2 to 8 `/`-separated segments of `[A-Za-z0-9_.][A-Za-z0-9._-]*` (each at most 100 bytes, never `.` or `..`), at most 255 bytes; compared exactly, case included; written once by the operator, and again after a rename (F86) |
 | `serial` | yes | integer | | 1 to 9007199254740991, plain; set by `mintmark sign` and `rekey`, one more each time (F86) |
-| `sops_config_sha256` | yes | string | | 64 lowercase hex: SHA-256 of the `.sops.yaml` signed with the policy; set by `mintmark sign` and `rekey` (F86) |
+| `sops_config_sha256` | yes | string | | 64 lowercase hex, unquoted: SHA-256 of the `.sops.yaml` signed with the policy; set by `mintmark sign` and `rekey` (F86) |
 | `output` | yes | mapping | | see below |
 | `require_service_prefix` | no | bool | `true` | F64 |
 | `sops_config_file` | if any host uses `sops_config` | string | | absolute path, at most 4096 bytes, no NUL; the path **inside the minter's container**; only the minter reads it |
@@ -80,6 +80,13 @@ and do not.
 | 6 | No two hosts have identical recipient sets | error, naming both hosts | F74 |
 | 7 | No recipient outside `operator_recipients` belongs to two hosts | warning, naming the hosts and the recipient | F74 |
 | 8 | Every `.sops.yaml` rule matches at least one host's sample path | warning, naming the rule's `path_regex` | spec edge case |
+| 9 | `.sops.yaml`'s SHA-256 equals `sops_config_sha256` | error, saying to sign the two together | F86 |
+
+Where there is an expected repository (`verify --repository`, the minter's `repository`), the
+policy's `repository` must equal it exactly, or the policy is refused (F86). `policy check` has
+none: it prints the policy's `repository` and `serial`. A policy that is not signed yet, or was
+edited since, is checked as `mintmark sign` will write it, saying so, so check 9 only fails a
+signed policy.
 
 `policy check` reports **every** error and warning it finds, not only the first, so an operator
 fixes a policy in one pass.

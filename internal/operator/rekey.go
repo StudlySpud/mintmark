@@ -11,7 +11,6 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/recipient"
-	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 )
@@ -49,6 +48,9 @@ func Rekey(io *IO, o RekeyOptions) int {
 	}
 	policyPath := PolicyPath(io, repo, o.Policy)
 	sopsPath := filepath.Join(repo, ".sops.yaml")
+	if _, err := policyFileMode(policyPath); err != nil {
+		return report(io, CannotRun("%v. Nothing was signed or re-keyed.", err))
+	}
 	policyData, err := os.ReadFile(policyPath)
 	if err != nil {
 		return report(io, CannotRun("cannot read the policy: %v", err))
@@ -62,7 +64,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 	if err != nil {
 		return report(io, CannotRun("%s: %v", displayPath(repo, policyPath), err))
 	}
-	ok, err := CheckPolicyData(io, policyPath, stamped, sopsPath, sopsData)
+	ok, err := CheckPolicyData(io, policyPath, stamped, sopsPath, sopsData, "if rekey signs the policy")
 	if err != nil {
 		return report(io, err)
 	}
@@ -75,7 +77,9 @@ func Rekey(io *IO, o RekeyOptions) int {
 	if err != nil {
 		return report(io, err)
 	}
-	pol, rules, err := loadPolicyAndRules(policyPath, sopsPath)
+	// Exactly the bytes policy check accepted: the stamped policy and the .sops.yaml read above,
+	// which are also the bytes signed below.
+	pol, rules, err := parsePolicyAndRules(policyPath, stamped, sopsPath, sopsData)
 	if err != nil {
 		return report(io, err)
 	}
@@ -156,7 +160,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 	// F86: whenever either file needs signing, both are signed, the policy with the next serial
 	// and .sops.yaml's hash.
 	signSops := !signedNow(sopsPath, NSSops, op.signers)
-	signPolicy := signSops || !signedNow(policyPath, NSPolicy, op.signers) || policy.CheckSopsConfig(pol, sopsData) != nil
+	signPolicy := signSops || !signedNow(policyPath, NSPolicy, op.signers) || !bindsSops(policyData, sopsData)
 	signSops = signSops || signPolicy
 	if signSops {
 		plan.Add("sign", ".sops.yaml", NSSops)
@@ -197,16 +201,17 @@ func Rekey(io *IO, o RekeyOptions) int {
 	for _, s := range []struct {
 		do       bool
 		path, ns string
-	}{{signSops, sopsPath, NSSops}, {signPolicy, policyPath, NSPolicy}} {
+		data     []byte
+	}{{signSops, sopsPath, NSSops, sopsData}, {signPolicy, policyPath, NSPolicy, stamped}} {
 		if !s.do {
 			continue
 		}
 		if s.ns == NSPolicy {
-			if err := signers.WriteAtomic(policyPath, stamped, 0o644); err != nil {
+			if err := writePolicyFile(policyPath, stamped); err != nil {
 				return report(io, Failed("writing %s: %v; nothing was re-keyed", policyPath, err))
 			}
 		}
-		if err := op.signWhole(s.path, s.ns); err != nil {
+		if err := op.signData(s.path, s.ns, s.data); err != nil {
 			return report(io, Failed("signing %s: %v; nothing was re-keyed", s.path, err))
 		}
 		fmt.Fprintf(io.Stdout, "signed %s\n", displayPath(repo, s.path))
@@ -253,19 +258,36 @@ func rekeyOne(repo, pending string, op *operator, t *rekeyTarget) error {
 	return nil
 }
 
-// loadPolicyAndRules reads the policy and .sops.yaml that policy check has just accepted.
-func loadPolicyAndRules(policyPath, sopsPath string) (*policy.Policy, *sopsrules.Rules, error) {
+// bindsSops reports whether the policy text as it is parses and names sopsData's hash (F86):
+// whether it can stay as signed.
+func bindsSops(policyData, sopsData []byte) bool {
+	p, err := policy.Parse(policyData)
+	return err == nil && policy.CheckSopsConfig(p, sopsData) == nil
+}
+
+// readPolicyAndRules reads the policy and .sops.yaml for their hosts and rules, the policy as
+// mintmark sign would stamp it (F86): a policy edited and not yet signed is still read.
+func readPolicyAndRules(policyPath, sopsPath string) (*policy.Policy, *sopsrules.Rules, error) {
 	data, err := os.ReadFile(policyPath)
 	if err != nil {
 		return nil, nil, CannotRun("cannot read the policy: %v", err)
 	}
-	pol, err := policy.Parse(data)
-	if err != nil {
-		return nil, nil, CannotRun("%s: %v", policyPath, err)
-	}
 	sopsData, err := os.ReadFile(sopsPath)
 	if err != nil {
 		return nil, nil, CannotRun("cannot read .sops.yaml: %v", err)
+	}
+	stamped, _, err := policy.SetSigned(data, policy.SHA256(sopsData))
+	if err != nil {
+		return nil, nil, CannotRun("%s: %v", policyPath, err)
+	}
+	return parsePolicyAndRules(policyPath, stamped, sopsPath, sopsData)
+}
+
+// parsePolicyAndRules parses policy and .sops.yaml text that policy check has just accepted.
+func parsePolicyAndRules(policyPath string, data []byte, sopsPath string, sopsData []byte) (*policy.Policy, *sopsrules.Rules, error) {
+	pol, err := policy.Parse(data)
+	if err != nil {
+		return nil, nil, CannotRun("%s: %v", policyPath, err)
 	}
 	rules, err := sopsrules.Load(sopsData)
 	if err != nil {

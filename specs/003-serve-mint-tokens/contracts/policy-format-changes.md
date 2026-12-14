@@ -8,7 +8,7 @@ Changes to `docs/reference/policy-format.md` (milestone 3). Everything else ther
 |---|---|---|---|
 | `serial` | yes | integer | plain YAML integer, 1 to 9007199254740991, no sign, no leading zero, no `_` |
 | `sops_config_sha256` | yes | string | 64 lowercase hex: SHA-256 of the exact bytes of the `.sops.yaml` signed with the policy |
-| `repository` | yes | string | the repository the policy belongs to: 2 to 8 `/`-separated segments, each `^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`, at most 255 bytes; compared exactly, case included |
+| `repository` | yes | string | the repository the policy belongs to: 2 to 8 `/`-separated segments, each `^[A-Za-z0-9_.][A-Za-z0-9._-]{0,99}$` and never `.` or `..`, at most 255 bytes; compared exactly, case included |
 
 A policy without `serial` or `sops_config_sha256` fails to parse, naming the key, with the hint
 `"sign the policy again with mintmark sign, which sets it"`; without `repository`, with `"name the

@@ -145,3 +145,94 @@ func TestPolicyCheck_F86_HashMismatch(t *testing.T) {
 	}
 	wantOut(t, res, "policy check", ".sops.yaml does not match the policy's sops_config_sha256")
 }
+
+// TestRekey_F86_NeverSignedPolicy: review M1. rekey on a policy that has never been signed, with
+// no serial or hash yet, checks it as it will sign it, signs exactly those bytes and writes
+// serial 1.
+func TestRekey_F86_NeverSignedPolicy(t *testing.T) {
+	r := rekeyRepo(t)
+	r.WriteFile(".mintmark/policy.yaml", []byte(withoutF86(string(r.ReadFile(".mintmark/policy.yaml")))))
+	if err := os.Remove(r.Path(".mintmark/policy.yaml.sig")); err != nil {
+		t.Fatal(err)
+	}
+	res := r.rekey(t, "--yes")
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	policy := r.ReadFile(".mintmark/policy.yaml")
+	if serial, hash := f86Keys(t, string(policy)); serial != 1 || hash != sha(r.ReadFile(".sops.yaml")) {
+		t.Errorf("serial %d, hash %s: want 1 and the .sops.yaml's", serial, hash)
+	}
+	wantOut(t, res, "rekey", "serial: 1 (if rekey signs the policy)", "serial none -> 1", "signed .mintmark/policy.yaml")
+	if err := sshVerify(t, r.opKey.PublicKey, "alice", testkit.NSPolicy, r.Path(".mintmark/policy.yaml"), r.Path(".mintmark/policy.yaml.sig")); err != nil {
+		t.Errorf("the signature is not over the policy written: %v", err)
+	}
+	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
+		t.Errorf("verify after rekey: exit %d\n%s", v.Code, v.Stdout)
+	}
+}
+
+// TestPolicyCheck_F86_Preview: review M2. A policy being written or edited, not yet signed, is
+// checked as sign will write it, saying so, with no F86 error; once signed it is checked as it
+// is, so a .sops.yaml it does not name is an error.
+func TestPolicyCheck_F86_Preview(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	t.Setenv("MINTMARK_POLICY", "")
+	r.WriteFile(".mintmark/policy.yaml", []byte(withoutF86(string(r.ReadFile(".mintmark/policy.yaml")))))
+	res := mm(t, "policy", "check", "--repo", r.Dir)
+	wantOut(t, res, "new policy", "checked as mintmark sign will write it", "serial: 1 (once signed)", "hosts:", "policy check: 0 errors")
+	if strings.Contains(res.all(), "is missing") || strings.Contains(res.all(), "error: F86") {
+		t.Errorf("a new policy reports an F86 error:\n%s", res.all())
+	}
+
+	wantCode(t, mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", r.Path(".mintmark/policy.yaml"), r.Path(".sops.yaml")), exitOK, "sign")
+	// Edited after signing, with .sops.yaml: a preview again, still no F86 error.
+	r.WriteFile(".sops.yaml", append(r.ReadFile(".sops.yaml"), "# edited\n"...))
+	r.WriteFile(".mintmark/policy.yaml", append(r.ReadFile(".mintmark/policy.yaml"), "# edited\n"...))
+	res = mm(t, "policy", "check", "--repo", r.Dir)
+	wantOut(t, res, "edited policy", "checked as mintmark sign will write it", "serial: 2 (once signed)", "policy check: 0 errors")
+	if strings.Contains(res.all(), "error: F86") {
+		t.Errorf("an edited policy reports an F86 error:\n%s", res.all())
+	}
+}
+
+// TestSign_F86_PolicyFile: review L4 and a nit. sign keeps the policy's mode, refuses a policy
+// that is a symbolic link before signing anything, and signs a policy given twice once.
+func TestSign_F86_PolicyFile(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	t.Setenv("MINTMARK_POLICY", "")
+	p := r.Path(".mintmark/policy.yaml")
+	if err := os.Chmod(p, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", p, p, r.Path(".sops.yaml"))
+	wantCode(t, res, exitOK, "sign")
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode after sign: %v %v, want 0640", fi.Mode(), err)
+	}
+	if n := strings.Count(res.stdout, "wrote .mintmark/policy.yaml.sig"); n != 1 {
+		t.Errorf("the policy given twice was signed %d times:\n%s", n, res.stdout)
+	}
+
+	real := r.Path(".mintmark/real-policy.yaml")
+	if err := os.Rename(p, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real-policy.yaml", p); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(p + ".sig")
+	res = mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", p, r.Path(".sops.yaml"))
+	if res.code == exitOK {
+		t.Fatalf("signed a policy that is a symbolic link:\n%s", res.all())
+	}
+	wantOut(t, res, "symlink", "is a symbolic link", "Nothing was signed.")
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the symbolic link was replaced")
+	}
+	if _, err := os.Stat(p + ".sig"); err == nil {
+		t.Error("policy.yaml.sig was written")
+	}
+}

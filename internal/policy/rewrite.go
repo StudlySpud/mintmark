@@ -47,6 +47,11 @@ func SetSigned(data []byte, sopsHash string) ([]byte, Stamp, error) {
 			return nil, st, asError(yamlstrict.At(kn, "%s must be a top-level key with its value on the same line, so mintmark sign can set it", k))
 		}
 		at[k] = kn.Line - 1
+		// The line is replaced whole, so its value must be all on it: a plain hash, never a
+		// quoted or multi-line value whose other lines would be left behind.
+		if k == "sops_config_sha256" && (v.Style != 0 || !sha256Hex.MatchString(v.Value)) {
+			return nil, st, asError(yamlstrict.At(v, "sops_config_sha256 must be 64 lowercase hex digits, unquoted, so mintmark sign can replace it"))
+		}
 		if k == "serial" {
 			if st.OldSerial, err = yamlstrict.Uint(v, k, MaxSerial); err != nil {
 				return nil, st, asError(err)

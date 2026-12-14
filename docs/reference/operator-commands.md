@@ -61,8 +61,13 @@ Recognises each file: the policy in use or any file named `policy.yaml` (namespa
 `mintmark-policy/v1`, writes `<file>.sig`), `.sops.yaml` (`mintmark-sops/v1`, writes
 `.sops.yaml.sig`), a `*.seal` (`mintmark-seal/v1`, replaces only its signature), a `*.accept`
 (`mintmark-accept/v1`, keeps every field but `accepted_by`). Any other file:
-exit 2, nothing signed. When a policy or `.sops.yaml` is among the files, runs `policy check`
-first and signs nothing if it fails (F75). `--all-seals` re-signs every seal in the repository
+exit 2, nothing signed. A file given twice is signed once. Given the policy, it also signs
+`.sops.yaml`, and first rewrites two lines of the policy: `serial` to one more than its value
+(1 when it has none) and `sops_config_sha256` to the hash of the `.sops.yaml` it signs, keeping
+every other byte, comments included, and the file's mode; both changes are in the plan (F86).
+A policy that is a symbolic link is refused. Given `.sops.yaml` without the policy, it refuses:
+the two are signed together. It runs `policy check` on the policy as it will write it and
+signs nothing if that fails (F75). `--all-seals` re-signs every seal in the repository
 and `--all-approvals` every approval (F70, F83). A seal or approval is re-signed only if its
 current signature verifies against the operator signers: re-signing would otherwise vouch for
 something no trusted key made, so it is refused and nothing is signed. A re-signed approval
@@ -138,12 +143,15 @@ mintmark rekey [--repo <dir>] [--policy <file>] [--key <file>] [--operator-signe
 
 F78, in order; an interrupted run is resumed as described under "Resuming" below:
 
-1. `policy check` against the edited `.sops.yaml`; stop on any error.
+1. `policy check` against the edited `.sops.yaml`, on the policy as rekey would sign it (the
+   serial it shows is the one it will have if signed); stop on any error.
 2. Plan: per host, recipients added and removed; the minted and sealed files whose recipients
    differ from their rule; which sealed files are not dotenv (each needs a touch); whether
-   `.sops.yaml` and the policy will be signed (each when its content no longer matches its
-   signature). Confirm.
-3. Sign `.sops.yaml`, and the policy when needed.
+   `.sops.yaml` and the policy will be signed: both together, whenever either no longer
+   matches its signature or the policy does not name `.sops.yaml`'s hash, with the policy's next
+   `serial` (F86). Confirm.
+3. Sign `.sops.yaml` and the policy, writing the policy's new `serial` and hash first and
+   signing exactly the bytes checked in step 1.
 4. `sops updatekeys` each listed file; save, re-key and re-seal each sealed non-dotenv one.
 5. `verify`; summary.
 6. The F82 reminder: the minter encrypts to the old recipients until it loads the new

@@ -119,7 +119,9 @@ that, CI checks everything against the keys the base branch holds.
    only, so it can never sign a receipt. Then write `.mintmark/policy.yaml` (see
    [docs/reference/policy-format.md](reference/policy-format.md)), starting with
    `repository: <owner>/<name>`, this repository's name (`mintmark sign` adds `serial` and
-   `sops_config_sha256`), and make `.sops.yaml`'s rules
+   `sops_config_sha256`). Copy the name exactly as GitHub shows it, upper and lower case
+   included: it is compared exactly. After renaming or moving the repository, update
+   `repository:` and sign the policy again. Then make `.sops.yaml`'s rules
    cover each host's whole directory (`^hosts/app-host-01/.*`), listing the host's key and every
    operator recipient.
 
@@ -357,7 +359,8 @@ if your everyday age identity is lost (F68).
 4. Commit the result alone.
 
 **How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
-<file>` decrypts a file, and `mintmark verify --base main` lists every file as `re-keyed`.
+<file>` decrypts a file, and `mintmark verify --base main --repository <owner>/<name>` lists every file as
+`re-keyed`.
 
 ## Moving a service
 

@@ -123,15 +123,16 @@ var (
 	suffixRule = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 	tmplSeg    = regexp.MustCompile(`^[a-z0-9._-]+$`)
 	sha256Hex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	repoSeg    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
+	repoSeg    = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9._-]{0,99}$`)
 )
 
 // MaxRepositoryLen bounds the repository key.
 const MaxRepositoryLen = 255
 
 // ValidRepository reports whether s is a repository name the policy accepts: two to eight
-// '/'-separated segments of A-Z, a-z, 0-9, '.', '_' and '-', none starting with '.' or '-', at
-// most 255 bytes ("acme/app", "group/subgroup/app"). Compared exactly, never normalised.
+// '/'-separated segments of A-Z, a-z, 0-9, '.', '_' and '-', none starting with '-' and none
+// "." or "..", at most 255 bytes ("acme/app", "group/subgroup/app", "acme/.github"). Compared
+// exactly, never normalised.
 func ValidRepository(s string) bool {
 	if len(s) > MaxRepositoryLen {
 		return false
@@ -141,7 +142,7 @@ func ValidRepository(s string) bool {
 		return false
 	}
 	for _, seg := range segs {
-		if !repoSeg.MatchString(seg) {
+		if !repoSeg.MatchString(seg) || seg == "." || seg == ".." {
 			return false
 		}
 	}

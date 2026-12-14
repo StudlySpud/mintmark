@@ -58,6 +58,9 @@ func TestSetSigned_Refused(t *testing.T) {
 		"flow mapping":           "{serial: 1, repository: acme/app}\n",
 		"not YAML":               "serial: [\n",
 		"duplicate serial":       "serial: 1\nserial: 2\n" + rest,
+		"hash quoted":            "sops_config_sha256: \"" + h + "\"\n" + strings.Replace(rest, "sops_config_sha256: "+zeroHash+"\n", "", 1),
+		"hash on two lines":      "sops_config_sha256: \"" + h + "\n  hosts: x\"\n" + strings.Replace(rest, "sops_config_sha256: "+zeroHash+"\n", "", 1),
+		"hash not hex":           "sops_config_sha256: TODO\n" + strings.Replace(rest, "sops_config_sha256: "+zeroHash+"\n", "", 1),
 	} {
 		if _, _, err := SetSigned([]byte(doc), h); err == nil {
 			t.Errorf("%s: rewritten", name)

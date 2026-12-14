@@ -162,7 +162,8 @@ var OfflineEnv = []string{
 // With --base and no --repository, it passes --repository TestRepository, as CI passes its own.
 func Verify(t testing.TB, dir string, args ...string) Result {
 	t.Helper()
-	if slices.Contains(args, "--base") && !slices.Contains(args, "--repository") {
+	if slices.ContainsFunc(args, func(a string) bool { return a == "--base" || strings.HasPrefix(a, "--base=") }) &&
+		!slices.ContainsFunc(args, func(a string) bool { return a == "--repository" || strings.HasPrefix(a, "--repository=") }) {
 		args = append([]string{"--repository", TestRepository}, args...)
 	}
 	res := runMintmark(t, dir, nil, append([]string{"verify"}, args...)...)

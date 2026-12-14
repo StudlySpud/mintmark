@@ -43,7 +43,7 @@ jq -c '.files[]' /tmp/mint.json | while read -r f; do
   p=$(jq -r .path <<<"$f"); mkdir -p "$(dirname "$p")"
   jq -j .file <<<"$f" > "$p"; jq -j .receipt <<<"$f" > "$(jq -r .receipt_path <<<"$f")"
 done
-mintmark verify && git add -A && git commit -qm "mint myapp secrets" && mintmark verify --base HEAD~1
+mintmark verify && git add -A && git commit -qm "mint myapp secrets" && mintmark verify --base HEAD~1 --repository local/infra
 SOPS_AGE_KEY_FILE=../keys/app-host-02.age sops decrypt --input-type dotenv \
   hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops | sed 's/=.*/=<value>/'
 cd ..
