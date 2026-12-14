@@ -15,17 +15,15 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
-	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
 // Server is a started minter.
 type Server struct {
-	cfg      *config.Config
+	state    // the configuration and trust a reload may replace (state.go)
 	log      *Logger
 	key      *SigningKey
 	opts     Options
-	trust    *policy.Loaded // nil when not ready
 	notReady []string
 	lock     *os.File // the data directory's lock, held while the minter runs
 
@@ -60,7 +58,7 @@ func (h httpErrorLog) Write(p []byte) (int, error) {
 }
 
 // Ready reports whether the minter loaded its trust.
-func (s *Server) Ready() bool { return s.trust != nil }
+func (s *Server) Ready() bool { return s.ready() }
 
 // httpServer is the minter's http.Server: the fixed limits, and net/http's own errors logged
 // as one fixed JSON event (N2, N17).
@@ -98,9 +96,7 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 	defer cancel()
 	err := srv.Shutdown(sctx)
 	s.usage.flush()
-	if s.trust != nil {
-		_ = s.trust.Close()
-	}
+	s.swapTrust(nil) // closes it once the last request is done; Shutdown has waited for them
 	defer s.lock.Close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		s.log.Warn("shutdown", F("reason", "in-flight requests did not finish within 10 s"))
@@ -146,7 +142,7 @@ func (s *Server) signingKey(w http.ResponseWriter) {
 		PublicKey      string `json:"public_key"`
 		Fingerprint    string `json:"fingerprint"`
 		AllowedSigners string `json:"allowed_signers"`
-	}{s.cfg.Name, s.key.Line(), s.key.Fingerprint(), s.key.AllowedSigners(s.cfg.Name)})
+	}{s.config().Name, s.key.Line(), s.key.Fingerprint(), s.key.AllowedSigners(s.config().Name)})
 }
 
 // bearer returns the token of exactly one "Authorization: Bearer <token>" header in the token's

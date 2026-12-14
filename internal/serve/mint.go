@@ -92,11 +92,15 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 		ev.done("refused", code, extra...)
 		writeError(w, status, code, detail, rid)
 	}
-	trust := s.trust
-	if trust == nil {
+	// The trust and configuration are read once, here, and this request uses only these: a
+	// reload during the mint changes neither (FR-011).
+	held := s.acquireTrust()
+	if held == nil {
 		refuse(http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log")
 		return
 	}
+	defer held.release()
+	trust, cfg := held.loaded, s.config()
 	if !jsonContentType(r.Header.Values("Content-Type")) {
 		refuse(http.StatusUnsupportedMediaType, "unsupported_media_type", "the body must be application/json")
 		return
@@ -145,7 +149,7 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), mintTimeout)
 	defer cancel()
 	files, err := mintFiles(ctx, mint.Minting{
-		Trust: trust, Requester: t.Name, RequesterID: t.ID, MintedBy: s.cfg.Name, RequestID: rid, Now: time.Now(),
+		Trust: trust, Requester: t.Name, RequesterID: t.ID, MintedBy: cfg.Name, RequestID: rid, Now: time.Now(),
 		Sign: s.signReceipt,
 	}, req)
 	if errors.Is(err, mint.ErrNotApproved) { // Check passed above, so this is a defence only

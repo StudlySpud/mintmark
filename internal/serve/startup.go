@@ -136,8 +136,9 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	if err != nil {
 		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
 	}
-	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock, clock: clock.Real{},
+	s := &Server{log: log, key: key, opts: o, lock: lock, clock: clock.Real{},
 		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
+	s.cfg.Store(cfg)
 	// 7. Trust. Not being ready is logged and leaves the process up.
 	s.loadTrust()
 	// 8. The token store: unreadable is logged now, and checked again on every request.

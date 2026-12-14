@@ -241,6 +241,10 @@ func proxies(n *yaml.Node) ([]netip.Prefix, error) {
 		if p.Masked() != p {
 			return nil, errAt(e, "trusted_proxies entry %q has host bits set: write %s", short(s), p.Masked())
 		}
+		p, ok := narrowEnough(p)
+		if !ok {
+			return nil, errAt(e, "trusted_proxies: %s trusts nearly every address; list your proxies' own addresses (at most /8 for IPv4, /16 for IPv6)", short(s))
+		}
 		if seen[p] {
 			return nil, errAt(e, "trusted_proxies lists %s twice", p)
 		}
@@ -248,6 +252,57 @@ func proxies(n *yaml.Node) ([]netip.Prefix, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// Minimum prefix lengths for a trusted proxy range (issue #24, clarification Q1 of milestone 5):
+// a wider range lets nearly any client set the forwarded address and escape the per-address limit.
+const (
+	MinProxyBitsIPv4 = 8
+	MinProxyBitsIPv6 = 16
+)
+
+// mappedIPv4 is the IPv4-mapped IPv6 space, ::ffff:0:0/96.
+var mappedIPv4 = netip.MustParsePrefix("::ffff:0:0/96")
+
+// narrowEnough reports whether p is narrow enough to trust, and returns it in the form the
+// minter matches against: an IPv4-mapped IPv6 range is judged and stored as the IPv4 range it
+// maps, since the minter unmaps every peer address. An IPv6 range wider than /96 that overlaps
+// the mapped space covers all of IPv4, and is refused.
+func narrowEnough(p netip.Prefix) (netip.Prefix, bool) {
+	if p.Addr().Is4() {
+		return p, p.Bits() >= MinProxyBitsIPv4
+	}
+	if p.Overlaps(mappedIPv4) {
+		if p.Bits() < 96 {
+			return p, false
+		}
+		v4 := netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		return v4, v4.Bits() >= MinProxyBitsIPv4
+	}
+	return p, p.Bits() >= MinProxyBitsIPv6
+}
+
+// FixedFieldsDiffer names the settings that differ between c and other and that a running
+// minter cannot change: name, repository, listen, signing_key_file, and whether tls is set
+// (milestone 5 FR-010). The tls file paths, trusted_proxies, limits and log level may change.
+func (c *Config) FixedFieldsDiffer(other *Config) []string {
+	var d []string
+	if c.Name != other.Name {
+		d = append(d, "name")
+	}
+	if c.Repository != other.Repository {
+		d = append(d, "repository")
+	}
+	if c.Listen != other.Listen {
+		d = append(d, "listen")
+	}
+	if c.SigningKeyFile != other.SigningKeyFile {
+		d = append(d, "signing_key_file")
+	}
+	if (c.TLS == nil) != (other.TLS == nil) {
+		d = append(d, "tls")
+	}
+	return d
 }
 
 func parseTLS(n *yaml.Node) (*TLS, error) {

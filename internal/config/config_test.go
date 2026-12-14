@@ -14,7 +14,7 @@ listen: "127.0.0.1:8443"
 signing_key_file: /keys/minter
 trusted_proxies:
   - 10.0.0.0/8
-  - "fd00::/8"
+  - "fd00:1234::/32"
 tls:
   cert_file: /tls/cert.pem
   key_file: /tls/key.pem
@@ -34,7 +34,7 @@ func TestParse_Full(t *testing.T) {
 	}
 	want := Config{
 		Name: "mint-01", Listen: "127.0.0.1:8443", SigningKeyFile: "/keys/minter",
-		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")},
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00:1234::/32")},
 		TLS:            &TLS{CertFile: "/tls/cert.pem", KeyFile: "/tls/key.pem"},
 		Limits:         Limits{PerTokenPerMinute: 5, GlobalPerMinute: 1_000_000, AuthFailuresPerIPPerMinute: 1},
 		LogLevel:       LevelDebug,
@@ -157,6 +157,7 @@ func FuzzConfigParse(f *testing.F) {
 	f.Add([]byte(full))
 	f.Add([]byte("name: m\nrepository: a/b\n"))
 	f.Add([]byte("name: m\nrepository: a/b\nlisten: \"[::1]:1\"\n"))
+	f.Add([]byte("name: m\nrepository: a/b\ntrusted_proxies: [\"::ffff:10.0.0.0/104\", \"0.0.0.0/0\"]\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c, err := Parse(data)
 		if err != nil {
@@ -164,6 +165,12 @@ func FuzzConfigParse(f *testing.F) {
 		}
 		if !nameRule.MatchString(c.Name) || checkListen(c.Listen) != nil {
 			t.Fatalf("accepted %+v", c)
+		}
+		for _, p := range c.TrustedProxies {
+			if p.Addr().Is4In6() || (p.Addr().Is4() && p.Bits() < MinProxyBitsIPv4) ||
+				(p.Addr().Is6() && p.Bits() < MinProxyBitsIPv6) {
+				t.Fatalf("accepted the trusted proxy range %s (issue #24)", p)
+			}
 		}
 	})
 }

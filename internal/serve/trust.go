@@ -27,14 +27,16 @@ func (s *Server) loadTrust() {
 		s.log.Warn("not_ready", F("reasons", reasons), F("action", "fix each reason, then restart the minter"))
 		return
 	}
-	t := s.trust
+	held := s.acquireTrust()
+	defer held.release()
+	t := held.loaded
 	s.log.Info("ready", F("policy", t.PolicyAt.Path), F("serial", t.Policy.Serial), F("policy_sha256", t.PolicyAt.SHA256),
 		F("sops_config", t.SopsAt.Path), F("sops_config_sha256", t.SopsAt.SHA256),
 		F("policy_signer", t.PolicyAt.Signer), F("sops_config_signer", t.SopsAt.Signer), F("warnings", nonNil(t.Warnings)))
 }
 
 func (s *Server) tryLoadTrust() []string {
-	loaded, reasons := loadTrustFiles(s.opts, s.cfg.Repository, s.key.Public)
+	loaded, reasons := loadTrustFiles(s.opts, s.config().Repository, s.key.Public)
 	if loaded == nil {
 		return reasons
 	}
@@ -50,7 +52,7 @@ func (s *Server) tryLoadTrust() []string {
 		_ = loaded.Close()
 		return []string{reason}
 	}
-	s.trust = loaded
+	s.swapTrust(newTrustRef(loaded))
 	return nil
 }
 

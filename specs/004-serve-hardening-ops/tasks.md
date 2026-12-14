@@ -56,13 +56,13 @@ client address.
 
 ### Config (contract: [mintmark-config-changes.md](contracts/mintmark-config-changes.md))
 
-- [ ] T005 [P] Write `TestConfig_FR026_TrustedProxiesTooBroad` (`0.0.0.0/0`, `1.0.0.0/7`, `::/0`, `2001::/15`, `::ffff:0:0/95` refused naming the line; `/8`, `/16`, `::ffff:10.0.0.0/104` accepted) and extend the config fuzz test, in `internal/config/config_test.go`
-- [ ] T006 Add the width rule to `trusted_proxies` parsing (data-model.md *Operational configuration*.`trusted_proxies`), stop refusing `tls` at parse level, and add `Config.FixedFieldsDiffer(other) []string` for `name`, `repository`, `listen`, `signing_key_file` and `tls` presence (data-model.md *Operational configuration*, Reloadable column), in `internal/config/config.go`
+- [X] T005 [P] Write `TestConfig_FR026_TrustedProxiesTooBroad` (`0.0.0.0/0`, `0.0.0.0/7`, `::/0`, `2000::/15`, `::fffe:0:0/95` and the whole mapped space refused naming the line; `/8`, `/16`, `::ffff:10.0.0.0/104` accepted, mapped ranges stored as IPv4) and `TestConfig_FR010_FixedFieldsDiffer` in `internal/config/m5_test.go`, and extend the config fuzz test in `internal/config/config_test.go`
+- [X] T006 Add the width rule to `trusted_proxies` parsing (data-model.md *Operational configuration*.`trusted_proxies`; `tls` was never refused by the parser, only by `serve`, which keeps refusing it until T043), and add `Config.FixedFieldsDiffer(other) []string` for `name`, `repository`, `listen`, `signing_key_file` and `tls` presence (data-model.md *Operational configuration*, Reloadable column), in `internal/config/config.go`
 
 ### Swappable state (research R4)
 
-- [ ] T007 Write `TestTrust_FR011_ReleasedOnlyAfterLastHolder` (an acquired trust's private `.sops.yaml` copy survives a swap until release, then is deleted) in `internal/serve/state_test.go`
-- [ ] T008 Put the config and the loaded trust behind `atomic.Pointer`s with a reference-counted trust (data-model.md *Loaded trust*: none → current → retired → closed); every handler takes both once at its start and releases at its end; startup sets them as today, in `internal/serve/state.go`, `internal/serve/http.go`, `internal/serve/mint.go`, `internal/serve/trust.go`
+- [X] T007 Write `TestTrust_FR011_ReleasedOnlyAfterLastHolder` and `TestTrust_FR011_ConcurrentSwapsAndHolds` (an acquired trust's private `.sops.yaml` copy survives a swap until release, then is deleted) in `internal/serve/state_test.go`
+- [X] T008 Put the config and the loaded trust behind `atomic.Pointer`s with a reference-counted trust (data-model.md *Loaded trust*: none → current → retired → closed); every handler takes both once at its start and releases at its end; startup sets them as today, in `internal/serve/state.go`, `internal/serve/http.go`, `internal/serve/mint.go`, `internal/serve/trust.go`
 
 **Checkpoint**: milestone 4's whole suite passes unchanged on the new state holders; the config grammar has the width rule.
 

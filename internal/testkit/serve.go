@@ -425,10 +425,16 @@ func (m *Minter) Signal(sig syscall.Signal) {
 // output must end with a newline.
 func (m *Minter) LogLines() []map[string]any {
 	m.t.Helper()
-	out := m.Output()
+	// Whether it has exited is read before its output is copied: an exit after the copy would
+	// otherwise make a half-written last line look final (phase 1 review N4).
+	exited := false
 	select {
 	case <-m.done:
+		exited = true
 	default:
+	}
+	out := m.Output()
+	if !exited {
 		out = out[:bytes.LastIndexByte(out, '\n')+1]
 	}
 	return parseJSONLines(m.t, "the minter's output", out)
