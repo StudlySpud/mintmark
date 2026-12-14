@@ -400,7 +400,11 @@ each too-broad range.
 - **FR-006**: The minter MUST bound header read time, total request time, idle connection time,
   the number of concurrent requests and the number of open connections, at fixed values the plan
   sets and the reference documents. Requests over the concurrency cap MUST get `429` at once.
-  These limits MUST also bound requests that Go's HTTP server answers itself (issue #25).
+  These limits MUST also bound requests that Go's HTTP server answers itself (issue #25), and
+  the fixed `http_error` log event MUST be limited in how often it is written, so a scanner sending
+  malformed requests cannot flood the log (milestone 4 phase 6 re-review note). The read, mint and
+  write times MUST be set as one budget, so a request that mints is never cut off before its
+  response is written (milestone 4 phase 6 review note).
 - **FR-007**: Every response on every route, error and `429` included, MUST carry
   `Cache-Control: no-store` and no `Server` or version header (N9).
 
@@ -417,7 +421,9 @@ each too-broad range.
 - **FR-010**: Changes to `name`, `repository`, `listen`, `signing_key_file`, or turning `tls` on or
   off, MUST be refused at reload, keeping the whole current configuration, and logged as needing a
   restart.
-- **FR-011**: A mint in progress MUST finish under the configuration and trust it started with.
+- **FR-011**: A mint in progress MUST finish under the configuration and trust it started with;
+  the previous trust (including its private copy of `.sops.yaml`) MUST NOT be released while any
+  request still uses it (milestone 4 phase 6 review note).
 - **FR-012**: The minter MUST check every reloadable file for a change every 30 seconds, by its
   content rather than by operating-system change notifications, and MUST also reload on `SIGHUP`.
   An unchanged check reloads and logs nothing; a failure already logged for the same file content
@@ -496,14 +502,21 @@ each too-broad range.
 - **FR-028**: The operator guide MUST present native TLS and a reverse proxy as equal choices, with
   a runbook for replacing the TLS certificate, one for reloading configuration and trust files,
   and the "updating the minter after a re-key" runbook revised to use reload and `minter-status`
-  (F80, F82). The README, `docs/reference/` (configuration, mint API with the new endpoints and
+  (F80, F82). The emergency-stop runbook MUST say that a request already running when
+  `revoke --all` lands still finishes, within the total request time (F24). Every "arrives in
+  milestone 5" placeholder in the README, operator guide, reference and error messages MUST be
+  replaced by the as-built text. The README, `docs/reference/` (configuration, mint API with the new endpoints and
   `429`, the audit event shapes, the new commands) and `CHANGELOG.md` MUST be updated.
 - **FR-029**: The local test kit MUST be able to run the minter with native TLS, using a throwaway
   certificate, and its compose file MUST use the `healthcheck`.
 - **FR-030**: Tests MUST cover every scenario above, including: no value in any new log, audit
   event, response or command output at every level (N2, N12); a reload never serving a mixed
   state; the rate limits under concurrent load; and the OpenAPI description matching the routes.
-- **FR-031**: Issues #24 and #25 MUST be closed by the milestone's pull request.
+- **FR-031**: Issues #24 and #25, the only open issues naming milestone 5 (checked 2026-12-14),
+  MUST be closed by the milestone's pull request. Every point of #25 is covered: one package loads
+  the key, with `internal/archtest` enforcing it (FR-001); reload keeping the old pair (FR-003);
+  equal choices and a certificate runbook (FR-028); Go's own answers under the connection limits
+  (FR-006).
 
 ### Key Entities
 
@@ -563,4 +576,7 @@ each too-broad range.
 - **Milestone 7 brings** the published, signed image and the scheduled image scan.
 - Nothing has been deployed, so configuration and data-directory formats may change in place, with
   no migration.
+- **Idle memory (N23)** is checked by milestone 4's test; this milestone's additions are expected
+  to stay inside it. If the binary's growth makes it fail, that is a product-spec decision then
+  (milestone 4 phase 9 review note), not a reason to weaken the test.
 - Versions stay at those pinned: SOPS 3.13.3, age 1.4.0, Go as in `go.mod`.
