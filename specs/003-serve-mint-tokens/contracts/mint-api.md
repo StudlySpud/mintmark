@@ -38,8 +38,13 @@ Processing order, each step answering with the first failure:
    the rule (`"must match ^[A-Z][A-Z0-9_]{0,63}$"`, `"must start with MYAPP_"`, `"duplicate
    name"`). Never the submitted value.
 7. `host` not in the policy, or not in the token's hosts → `403 host_not_permitted`, detail
-   `"host not permitted for this token"` (one response for both, F27).
-8. Mint each secret (generate, render, encrypt, check, sign). Any failure → `500 internal`,
+   `"host not permitted for this token"` (one response for both, F27). The same `403` when a
+   file's path would get other recipients than the host's (`.sops.yaml` gives the path a set
+   other than the host's sample path's, or none): the recipients the policy check approved for
+   the host are the only ones a file of it is encrypted to, whatever the service and names. The
+   cause goes to the log only.
+8. Mint each secret (generate, render, encrypt, check, sign; the receipt signature is checked
+   against the public key loaded at startup). Any failure → `500 internal`,
    detail `"internal error"`, cause in the log with the request id; no file in the response.
 
 `request_id` is a random UUID v4 made at step 1 and present in every response body after
@@ -62,7 +67,8 @@ are the exact bytes to write, LF line endings, each ending with `\n`.
 {"request_id":"…","dry_run":true,"files":[{"name":"…","rotation":"allowed","path":"…","receipt_path":"…"}]}
 ```
 
-Nothing is generated, encrypted or signed.
+Nothing is generated, encrypted or signed. Step 7 has run in full, recipients of every path
+included, so a dry run that answers `200` predicts the real outcome short of a `500`.
 
 ## `GET /v1/signing-key`
 

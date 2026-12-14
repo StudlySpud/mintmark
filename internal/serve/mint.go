@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,11 +13,15 @@ import (
 	"github.com/StudlySpud/mintmark/internal/mint"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/sign"
+	"github.com/StudlySpud/mintmark/internal/sshsig"
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
 // mintTimeout bounds one mint, every secret's signing included.
 const mintTimeout = 25 * time.Second
+
+// mintFiles is mint.Mint; a test replaces it to prove a panic is logged as one mint line.
+var mintFiles = mint.Mint
 
 // mintEvent collects the one mint log line of a request (N18): who asked, for what, and how it
 // ended. It never holds a value or a request body.
@@ -63,6 +68,21 @@ func (e *mintEvent) done(outcome, errCode string, extra ...Field) {
 func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	rid := requestID()
 	ev := s.newMintEvent(r, rid)
+	// A panic is one failed mint line with the fixed cause "panic", never the panic's value or
+	// a stack, which could hold anything (N2, N17, N18), and a 500 (phase 6 review L3).
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		if v == http.ErrAbortHandler {
+			panic(v)
+		}
+		if !ev.logged {
+			ev.done("failed", "internal", F("cause", "panic"))
+			writeError(w, http.StatusInternalServerError, "internal", "internal error", rid)
+		}
+	}()
 	t, ok := s.authenticate(w, r, rid)
 	if !ok {
 		return // authenticate logged the line
@@ -108,6 +128,13 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "host_not_permitted", "host not permitted for this token")
 		return
 	}
+	// Only the recipients the policy check approved for the host, whatever path the request's
+	// service and names give; anything else is the same 403, its cause in the log only (H1).
+	// The dry run stops after this, so it predicts the real outcome (F9).
+	if err := mint.Check(trust, req); err != nil {
+		refuse(http.StatusForbidden, "host_not_permitted", "host not permitted for this token", F("cause", err.Error()))
+		return
+	}
 	if req.DryRun {
 		files := mint.Plan(trust.Policy, req)
 		ev.secrets = logSecrets(files, false)
@@ -117,12 +144,14 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), mintTimeout)
 	defer cancel()
-	files, err := mint.Mint(ctx, mint.Minting{
+	files, err := mintFiles(ctx, mint.Minting{
 		Trust: trust, Requester: t.Name, RequesterID: t.ID, MintedBy: s.cfg.Name, RequestID: rid, Now: time.Now(),
-		Sign: func(ctx context.Context, m []byte) ([]byte, error) {
-			return sign.SignAs(ctx, s.key.Path, receipt.Version, m)
-		},
+		Sign: s.signReceipt,
 	}, req)
+	if errors.Is(err, mint.ErrNotApproved) { // Check passed above, so this is a defence only
+		refuse(http.StatusForbidden, "host_not_permitted", "host not permitted for this token", F("cause", err.Error()))
+		return
+	}
 	if err != nil {
 		// The cause is the minter's own text, which never holds a value (invariant 3).
 		ev.done("failed", "internal", F("cause", err.Error()))
@@ -132,6 +161,21 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	ev.secrets = logSecrets(files, true)
 	ev.done("minted", "")
 	writeJSON(w, http.StatusCreated, mintedBody(rid, s.key.Fingerprint(), files))
+}
+
+// signReceipt signs a receipt manifest with ssh-keygen and checks the signature in process
+// against the public key loaded at startup, the one the response names: a key file replaced or
+// damaged since then fails the mint rather than hand out receipts no verifier accepts (phase 6
+// review L5). Only the public key is used here (invariant 2).
+func (s *Server) signReceipt(ctx context.Context, manifest []byte) ([]byte, error) {
+	sig, err := sign.SignAs(ctx, s.key.Path, receipt.Version, manifest)
+	if err != nil {
+		return nil, err
+	}
+	if err := sshsig.CheckSignedBy(manifest, sig, receipt.Version, s.key.Public); err != nil {
+		return nil, fmt.Errorf("the receipt signature is not by the minter's loaded key %s: %v", s.key.Fingerprint(), err)
+	}
+	return sig, nil
 }
 
 // permitted reports whether the token may mint for host (F22).

@@ -704,6 +704,13 @@ outside Mintmark.
   uses, the repository's `.sops.yaml` must assign the same recipients to the host's paths,
   because `mintmark verify`, `render` and `sops` itself all read `.sops.yaml`; `mintmark policy
   check` and the minter refuse a host whose inline recipients differ from it.
+
+  A host's recipients are those its **sample path** gets, for every file of the host. The
+  requester chooses the service and names, and so the path, so a path whose first matching rule
+  gives other recipients (an unanchored rule written for another host, say) must not steer the
+  file there: the minter refuses such a request with the same `403` as a host the token may not
+  use, and `verify` refuses a file at a host's path that is not encrypted to that host's
+  recipients. Several rules for one host's paths are fine when they give the same keys.
 - **F29 (must).** Recipients are native age public keys only in v1: hybrid post-quantum
   (`age1pq1…`, ML-KEM-768 with X25519) and, only where the policy allows them (F66), classic
   X25519 (`age1…`). Any other recipient type in a matched rule (PGP, cloud KMS, an age plugin
@@ -2638,8 +2645,11 @@ own changes are in `CHANGELOG.md`.
   6.3). Decided while building milestone 4. A token name is held by one token at a time rather
   than reserved for ever; `token rotate` replaces a token under the same name; receipts gain
   `requester_id`, the token's id, which stays unique for ever: ids are 22 random characters, so
-they cannot repeat even when a lost store is started again (F11, F19, F20, F25). Nothing was
+  they cannot repeat even when a lost store is started again (F11, F19, F20, F25). Nothing was
   deployed, so the receipt format changes in place. Decided while building milestone 4.
+  Every file of a host is encrypted to the host's sample-path recipients, never to whatever
+  rule its requester-chosen path matches first; the minter and `verify` both enforce it (F28).
+  Found in the milestone 4 phase 6 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

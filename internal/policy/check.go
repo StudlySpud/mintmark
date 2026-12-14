@@ -196,6 +196,11 @@ func Check(p *Policy, rules *sopsrules.Rules) Findings {
 	}
 
 	for i, re := range rules.PathRegexes() {
+		if !strings.HasPrefix(re, "^") {
+			add(Finding{Severity: SeverityWarning, Check: 8,
+				Message: fmt.Sprintf(".sops.yaml rule %d (path_regex %q) is not anchored at ^, so it can match inside another host's paths", i+1, re),
+				Fix:     "Start the path_regex with ^, such as ^hosts/app-host-01/. The minter and verify refuse a file whose path gets other recipients than its host's, but an anchored rule says what it means."})
+		}
 		if !used[i] {
 			add(Finding{Severity: SeverityWarning, Check: 8,
 				Message: fmt.Sprintf(".sops.yaml rule %d (path_regex %q) matches no host's sample path", i+1, re),

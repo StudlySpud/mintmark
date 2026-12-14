@@ -192,7 +192,7 @@ of work).
 - [ ] T050 [P] [US2] Write `TestMint_5_2_EachRuleRefused` (table of every 5.2 counterexample, each `400` naming path and rule, no value echoed, nothing minted, no `mint` line with hashes) in `internal/serve/refuse_test.go` (US2/AC3)
 - [ ] T051 [P] [US2] Write `TestMint_F27_UnknownHostSameAsUnpermitted`, `TestMint_5_4_TooLarge`, `TestMint_5_4_UnsupportedMediaType`, `TestMint_5_4_NotReadyAfterAuth` and `TestServe_5_1_UnroutedAndMethods` in `internal/serve/refuse_test.go` (US2/AC2, AC4, AC5)
 - [ ] T052 [P] [US2] Write `TestMint_F9_DryRunGeneratesNothing` and `TestServe_N9_Headers` (every response of every test above) in `internal/serve/dryrun_test.go` (US2/AC6, AC7)
-- [ ] T053 [P] [US2] Write `TestMint_F29_NonAgeRecipientRule` (not ready at load) and `TestMint_5_4_InternalErrorNoFiles` (a failing fake `ssh-keygen` on `PATH`: `500`, no file, cause in the log only) in `internal/serve/refuse_test.go` (edge cases)
+- [ ] T053 [P] [US2] Write `TestMint_F29_NonAgeRecipientRule` (not ready at load) and `TestMint_5_4_InternalErrorNoFiles` (a fake `ssh-keygen` on `PATH` that signs the first secret and fails the second: `500`, no file, cause in the log only) in `internal/serve/refuse_test.go` (edge cases)
 
 ### Implementation for User Story 2
 

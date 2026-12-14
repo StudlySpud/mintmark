@@ -258,3 +258,20 @@ func appendString(b, s []byte) []byte {
 	b = binary.BigEndian.AppendUint32(b, uint32(len(s)))
 	return append(b, s...)
 }
+
+// CheckSignedBy checks that armored is a valid signature over message in namespace by exactly
+// key: the minter checking its own receipt signature before it returns it. No allowed_signers
+// entry is involved; the key is the one the caller loaded.
+func CheckSignedBy(message, armored []byte, namespace string, key ssh.PublicKey) error {
+	blob, err := Unarmor(armored)
+	if err != nil {
+		return err
+	}
+	sig, err := ParseSignature(blob)
+	if err != nil {
+		return err
+	}
+	_, err = VerifyWith(message, sig, Options{Namespace: namespace, KeyTypes: []string{key.Type()}, AtNow: true},
+		[]Signer{{Line: 1, PublicKey: key}})
+	return err
+}

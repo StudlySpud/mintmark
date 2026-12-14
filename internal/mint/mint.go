@@ -61,6 +61,9 @@ func Plan(p *policy.Policy, req *Request) []File {
 // verifier's own parser, hash, emit the receipt manifest, sign. All or nothing: any failure
 // returns an error and no file. An error never holds a value (invariant 3).
 func Mint(ctx context.Context, m Minting, req *Request) ([]File, error) {
+	if err := Check(m.Trust, req); err != nil {
+		return nil, err
+	}
 	files := Plan(m.Trust.Policy, req)
 	for i, s := range req.Secrets {
 		f := &files[i]
@@ -71,6 +74,9 @@ func Mint(ctx context.Context, m Minting, req *Request) ([]File, error) {
 	return files, nil
 }
 
+// encrypt is Encrypt; tests replace it to prove the self-check below refuses a wrong file.
+var encrypt = Encrypt
+
 func mintOne(ctx context.Context, m Minting, req *Request, s Secret, f *File) error {
 	rs, err := Recipients(m.Trust, req.Host, f.Path)
 	if err != nil {
@@ -80,7 +86,7 @@ func mintOne(ctx context.Context, m Minting, req *Request, s Secret, f *File) er
 	if err != nil {
 		return errors.New("generating the value failed")
 	}
-	data, err := Encrypt(s.Name, value, rs)
+	data, err := encrypt(s.Name, value, rs)
 	value = ""
 	if err != nil {
 		return err

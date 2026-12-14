@@ -154,7 +154,11 @@ func (c *checker) checkOperatorSignatures() *Failure {
 		return fail(CheckOperatorSignatures, p.name, "fails policy check against .sops.yaml:\n%s\n"+
 			"Fix the policy or .sops.yaml, check with mintmark policy check, then sign what changed.", strings.Join(errs, "\n"))
 	}
-	return c.checkF86(p, pol, sops.data)
+	if f := c.checkF86(p, pol, sops.data); f != nil {
+		return f
+	}
+	c.checkedPolicy = pol
+	return nil
 }
 
 // checkF86 applies F86 to a policy whose signature verified: .sops.yaml is the one it names by

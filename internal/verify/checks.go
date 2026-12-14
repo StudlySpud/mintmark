@@ -10,6 +10,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/recipient"
 	"github.com/StudlySpud/mintmark/internal/seal"
@@ -59,10 +60,13 @@ type checker struct {
 	changes     []Change // with --base, once rotation has compared
 	rotationRan bool     // the rotation check ran: --base was given and every earlier check passed
 
-	policy    *policyFile      // the policy check 8 checks; nil when there is none
-	baseRules *sopsrules.Rules // the base's .sops.yaml when a signed change replaced it, for F82's hint
-	signedBy  []SignedBy
-	warnings  []string
+	policy *policyFile // the policy check 8 checks; nil when there is none
+	// checkedPolicy is that policy once check 8 has verified its signature, its policy check
+	// and F86; nil otherwise. Check 4 holds files at a host's paths to the host's recipients.
+	checkedPolicy *policy.Policy
+	baseRules     *sopsrules.Rules // the base's .sops.yaml when a signed change replaced it, for F82's hint
+	signedBy      []SignedBy
+	warnings      []string
 }
 
 func fail(check, p, format string, a ...any) *Failure {
@@ -513,6 +517,9 @@ func (c *checker) checkRecipients() *Failure {
 			}
 			return out
 		}
+		if f := c.checkHostRecipients(p, got); f != nil {
+			return f
+		}
 		if !c.allowClassic {
 			for _, r := range got {
 				if k, _ := recipient.Parse(r); k == recipient.Classic {
@@ -522,6 +529,50 @@ func (c *checker) checkRecipients() *Failure {
 		}
 	}
 	return nil
+}
+
+// checkHostRecipients: a file at a path the signed policy's template gives to one of its hosts is
+// encrypted to exactly the recipients the policy check approved for that host, whichever
+// .sops.yaml rule its path happens to match first. So a file a minter was steered into
+// encrypting to another rule's keys, by the service or name a request chose, is refused here
+// too, independently of the minter (phase 6 review H1). Only a policy check 8 verified is used.
+func (c *checker) checkHostRecipients(p string, got []string) *Failure {
+	pol := c.checkedPolicy
+	if pol == nil {
+		return nil
+	}
+	host, ok := pol.HostOfPath(p)
+	if !ok || pol.Host(host) == nil {
+		return nil
+	}
+	want, err := policy.HostRecipients(pol, c.rules, host)
+	if err != nil {
+		return fail(CheckRecipients, p, "is at a path of host %s, whose recipients cannot be found: %v", host, err)
+	}
+	if slices.Equal(sortedCopy(got), want) {
+		return nil
+	}
+	var lines []string
+	for _, r := range want {
+		if !slices.Contains(got, r) {
+			lines = append(lines, "  missing: "+recipient.Short(r))
+		}
+	}
+	for _, r := range got {
+		if !slices.Contains(want, r) {
+			lines = append(lines, "  extra:   "+recipient.Short(r))
+		}
+	}
+	return fail(CheckRecipients, p, "is at a path of host %s but is not encrypted to the recipients the policy gives\nthat host (those of its sample path %s):\n%s\n"+
+		"A .sops.yaml rule matching this path before the host's own gives it other keys. Anchor each\n"+
+		"rule's path_regex at ^ so a host's paths match only its rule, sign .sops.yaml again and\nre-key the file.",
+		host, pol.SamplePath(host), strings.Join(lines, "\n"))
+}
+
+func sortedCopy(s []string) []string {
+	out := slices.Clone(s)
+	slices.Sort(out)
+	return out
 }
 
 // names: a minted file holds exactly one variable, its receipt's name (F14 check 6).

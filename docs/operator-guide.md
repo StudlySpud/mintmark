@@ -208,6 +208,9 @@ matches alone; `sign` replaces a signature. If `policy check` fails, fix the pol
    ```
 
    and the host to the policy, under `hosts:` (`recipients: sops_config`, or an inline list).
+   Start every `path_regex` with `^`, as above. An unanchored one, such as `app-host-03/`,
+   also matches inside other hosts' paths; the minter then refuses requests whose path it
+   catches and `verify` refuses such files, and `policy check` warns about it.
 
 2. Check, sign and re-key in one step:
 

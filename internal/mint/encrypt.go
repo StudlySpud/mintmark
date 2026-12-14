@@ -23,40 +23,49 @@ import (
 // against what the pinned sops command line writes.
 const SopsVersion = "3.13.3"
 
-// Recipients returns the age recipients a file for host at path is encrypted to: the host's
-// inline list, or for a sops_config host the recipients of the .sops.yaml rule SOPS itself
-// would use for path (F5, F28). They come only from the loaded, signed trust, never from a
+// ErrNotApproved is a request whose file the minter may not encrypt: its path would get other
+// recipients than those the policy check approved for its host, or none. The handler answers it
+// with the same 403 as a host the token may not use (F27); the cause goes to the log only.
+var ErrNotApproved = errors.New("not the host's approved recipients")
+
+// Recipients returns the age recipients a file for host at path is encrypted to: exactly the set
+// the policy check approved for the host (its inline list, or what .sops.yaml gives its sample
+// path), and only when .sops.yaml gives path that same set, so that sops, rekey and verify agree
+// and a request cannot steer its file to another host's keys by the service or name it chooses
+// (F5, F28, phase 6 review H1). They come only from the loaded, signed trust, never from a
 // request (invariant 6). Each is parsed again and must be of a kind the policy allows (F29,
 // F66), so a rule that slipped past the checks can never encrypt to fewer keys than it lists.
+// Every error wraps ErrNotApproved.
 func Recipients(l *policy.Loaded, host, path string) ([]string, error) {
-	h := l.Policy.Host(host)
-	if h == nil {
-		return nil, errors.New("host not in the policy")
+	rs, err := policy.PathRecipients(l.Policy, l.Rules, host, path)
+	if err == nil && len(rs) == 0 {
+		err = errors.New("no recipients")
 	}
-	var rs []string
-	if h.SopsConfig {
-		var err error
-		if rs, err = l.Rules.RecipientsFor(path); err != nil {
-			return nil, err
-		}
-	} else {
-		for _, r := range h.Inline {
-			rs = append(rs, r.Value)
-		}
-	}
-	if len(rs) == 0 {
-		return nil, errors.New("no recipients")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNotApproved, err)
 	}
 	for i, r := range rs {
 		kind, err := recipient.Parse(r)
 		if err != nil {
-			return nil, fmt.Errorf("recipient %d: %v", i+1, err)
+			return nil, fmt.Errorf("%w: recipient %d: %v", ErrNotApproved, i+1, err)
 		}
 		if kind == recipient.Classic && !l.Policy.AllowClassic {
-			return nil, fmt.Errorf("recipient %d is a classic X25519 key, which the policy does not allow (F66)", i+1)
+			return nil, fmt.Errorf("%w: recipient %d is a classic X25519 key, which the policy does not allow (F66)", ErrNotApproved, i+1)
 		}
 	}
 	return rs, nil
+}
+
+// Check finds the recipients of every file req would produce, as Mint will, without generating
+// anything: the dry run validates the host's configuration this way (F9), and Mint runs it
+// before the first value is made. An error wraps ErrNotApproved and names the secret's index.
+func Check(l *policy.Loaded, req *Request) error {
+	for i, f := range Plan(l.Policy, req) {
+		if _, err := Recipients(l, req.Host, f.Path); err != nil {
+			return fmt.Errorf("secrets[%d]: %w", i, err)
+		}
+	}
+	return nil
 }
 
 // Encrypt renders the one-line dotenv file name=value and encrypts it to recipients with SOPS's

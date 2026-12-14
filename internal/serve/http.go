@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -43,6 +44,16 @@ const (
 	shutdownGrace     = 10 * time.Second
 )
 
+// httpErrorLog takes net/http's own error lines (a failed TLS or header read, a panic a handler
+// did not recover) and logs one JSON event with fixed text instead: their text can quote
+// whatever a client sent, or a panic's value (N2, N17, phase 6 review L3).
+type httpErrorLog struct{ log *Logger }
+
+func (h httpErrorLog) Write(p []byte) (int, error) {
+	h.log.Warn("http_error", F("message", "the HTTP server reported an error on a connection; its text is not logged"))
+	return len(p), nil
+}
+
 // Ready reports whether the minter loaded its trust.
 func (s *Server) Ready() bool { return s.trust != nil }
 
@@ -55,6 +66,7 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          log.New(httpErrorLog{s.log}, "", 0),
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()

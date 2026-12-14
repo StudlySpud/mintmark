@@ -227,6 +227,39 @@ func TestCheck_UnusedRuleWarned(t *testing.T) {
 	}
 }
 
+// TestCheck_UnanchoredRuleWarned: check 8: a path_regex not anchored at ^ can match inside
+// another host's paths (phase 6 review H1), so it is a warning naming it.
+func TestCheck_UnanchoredRuleWarned(t *testing.T) {
+	k := newKeys(t)
+	s := sopsYAML(
+		`app-host-02/`, k.b+","+k.op,
+		`^hosts/app-host-01/`, k.a+","+k.op,
+		`^hosts/lab-host/`, k.lab+","+k.op,
+	)
+	fs := check(t, goodPolicy(k, ""), s)
+	want(t, fs, 8, SeverityWarning, "app-host-02/", "not anchored")
+	if fs.HasErrors() {
+		t.Errorf("an unanchored rule is a warning only: %v", fs)
+	}
+}
+
+// TestPolicy_H1_HostOfPath: the template's form, and nothing else, gives a path's host.
+func TestPolicy_H1_HostOfPath(t *testing.T) {
+	p := &Policy{PathTemplate: "hosts/{host}/secrets/{service}/{name}.env.sops"}
+	for path, want := range map[string]string{
+		"hosts/app-host-01/secrets/myapp/MYAPP_X.env.sops": "app-host-01",
+		"hosts/app-host-01/secrets/myapp/.env.sops":        "",
+		"hosts/app-host-01/other/myapp/MYAPP_X.env.sops":   "",
+		"hosts/app-host-01/secrets/MYAPP_X.env.sops":       "",
+		"hosts//secrets/myapp/MYAPP_X.env.sops":            "",
+		"hosts/app-host-01/secrets/myapp/MYAPP_X.yaml":     "",
+	} {
+		if got, ok := p.HostOfPath(path); got != want || ok != (want != "") {
+			t.Errorf("%s: %q %v, want %q", path, got, ok, want)
+		}
+	}
+}
+
 // TestCheck_SC007_EveryProblemInOneRun: a policy with several problems reports each of them, in
 // check order, each with the check and what to do.
 func TestCheck_SC007_EveryProblemInOneRun(t *testing.T) {
