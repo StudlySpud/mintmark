@@ -309,6 +309,15 @@ func (m *Minter) Do(method, path, token, contentType string, body []byte) Respon
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	return m.Send(req)
+}
+
+// Send sends a request built by the caller (two of a header, a body with no Content-Length),
+// with Do's checks: the body is kept for the leak check, and the headers are checked with
+// CheckResponseHeaders.
+func (m *Minter) Send(req *http.Request) Response {
+	m.t.Helper()
+	method, path := req.Method, req.URL.Path
 	resp, err := client.Do(req)
 	if err != nil {
 		m.t.Fatalf("%s %s: %v\n%s", method, path, err, m.Output())

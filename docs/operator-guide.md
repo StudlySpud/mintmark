@@ -241,9 +241,13 @@ matches alone; `sign` replaces a signature. If `policy check` fails, fix the pol
    ```
 
    and the host to the policy, under `hosts:` (`recipients: sops_config`, or an inline list).
-   Start every `path_regex` with `^`, as above. An unanchored one, such as `app-host-03/`,
-   also matches inside other hosts' paths; the minter then refuses requests whose path it
-   catches and `verify` refuses such files, and `policy check` warns about it.
+   Write **one rule per host directory**, anchored like `^hosts/app-host-03/`, giving every
+   file under it the host's keys. Mintmark encrypts all of a host's files to the same keys, so
+   a rule that gives one service, or one file, different keys does not work with it: the
+   minter refuses those requests (`403 host_not_permitted`, the rule named in its log) and
+   `verify` refuses those files. An unanchored rule, such as `app-host-03/`, also matches inside
+   other hosts' paths, with the same result; `policy check` warns about that shape, but cannot
+   see a per-service rule in advance.
 
 2. Check, sign and re-key in one step:
 

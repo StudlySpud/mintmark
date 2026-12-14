@@ -68,6 +68,9 @@ func (s *Server) httpServer() *http.Server {
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          log.New(httpErrorLog{s.log}, "", 0),
+		// OPTIONS * reaches ServeHTTP, so it gets the usual bodiless 404 with no-store rather
+		// than net/http's own 200 (phase 7 review L1).
+		DisableGeneralOptionsHandler: true,
 	}
 }
 

@@ -12,7 +12,11 @@ and what this milestone routes. Milestone 5 adds the other endpoints of 5.1.
 | anything else | | `404`, empty body; a routed path with another method: `405`, empty body, `Allow` set |
 
 Every response: `Cache-Control: no-store`; no `Server` header; JSON bodies are
-`application/json; charset=utf-8` and end with one `\n`.
+`application/json; charset=utf-8` and end with one `\n`. One exception: a request that is not
+valid HTTP (a malformed header line, headers over 8 KiB, an unknown `Transfer-Encoding`, an
+unsupported HTTP version) is answered by Go's HTTP server before Mintmark sees it, with fixed
+plain text (`400`, `431`, `501` or `505`) and without these headers. That answer never holds
+anything from the request, and is not logged; milestone 5's connection limits cover it.
 
 ## `POST /v1/mint`
 

@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/StudlySpud/mintmark/internal/testkit"
+	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
 // errorBody is a 5.4 error body.
@@ -64,7 +66,9 @@ func TestMint_5_2_EachRuleRefused(t *testing.T) {
 		{"33 secrets", `{"host":"app-host-01","service":"myapp","secrets":[` + strings.Repeat(`{},`, 32) + `{}]}`, "secrets: must have 1 to 32 entries"},
 		{"name pattern", secretWith(`"name":"myapp_` + c + `","type":"hex","bytes":16,"rotation":"allowed"`), "secrets[0].name: must match ^[A-Z][A-Z0-9_]{0,63}$"},
 		{"name SOPS_", `{"host":"app-host-01","service":"sops","secrets":[{"name":"SOPS_X","type":"hex","bytes":16,"rotation":"allowed"}]}`, "secrets[0].name: must not start with SOPS_"},
-		{"name unencrypted suffix", secretWith(`"name":"MYAPP_X_unencrypted","type":"hex","bytes":16,"rotation":"allowed"`), "secrets[0].name: must match ^[A-Z][A-Z0-9_]{0,63}$"},
+		// The default suffix is lower case, so the name pattern refuses it first; internal/mint's
+		// TestParseRequest_Refused reaches the suffix rule itself with an upper-case suffix.
+		{"name lower-case suffix", secretWith(`"name":"MYAPP_X_unencrypted","type":"hex","bytes":16,"rotation":"allowed"`), "secrets[0].name: must match ^[A-Z][A-Z0-9_]{0,63}$"},
 		{"name prefix", secretWith(`"name":"OTHER_` + C + `","type":"hex","bytes":16,"rotation":"allowed"`), "secrets[0].name: must start with MYAPP_"},
 		{"name duplicate", `{"host":"app-host-01","service":"myapp","secrets":[{` + okSecret + `},{` + okSecret + `}]}`, "secrets[1].name: duplicate name"},
 		{"type unknown", secretWith(`"name":"MYAPP_X","type":"` + c + `","bytes":16,"rotation":"allowed"`), "secrets[0].type: must be one of"},
@@ -165,13 +169,8 @@ func TestMint_5_4_TooLarge(t *testing.T) {
 	req.ContentLength = -1
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 413 {
-		t.Errorf("streamed 40,000 bytes: %d", resp.StatusCode)
+	if r := m.Send(req); r.Status != 413 || decodeError(t, r).Error != "too_large" {
+		t.Errorf("streamed 40,000 bytes: %d %s", r.Status, r.Body)
 	}
 }
 
@@ -192,13 +191,8 @@ func TestMint_5_4_UnsupportedMediaType(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Add("Content-Type", "application/json")
 	req.Header.Add("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 415 {
-		t.Errorf("two Content-Type headers: %d", resp.StatusCode)
+	if r := m.Send(req); r.Status != 415 || decodeError(t, r).Error != "unsupported_media_type" {
+		t.Errorf("two Content-Type headers: %d %s", r.Status, r.Body)
 	}
 }
 
@@ -208,10 +202,16 @@ func TestMint_5_4_UnsupportedMediaType(t *testing.T) {
 func TestMint_5_4_NotReadyAfterAuth(t *testing.T) {
 	f := newFixture(t)
 	tok := f.storeToken("agent-cloud", nil)
+	revoked := f.storeToken("agent-revoked", func(t *tokens.Token) { r := t.Created.Add(time.Minute); t.Revoked = &r })
+	wrongSecret := tok[:len(tok)-1] + map[bool]string{true: "B", false: "A"}[strings.HasSuffix(tok, "A")]
+	testkit.RegisterValue(t, wrongSecret)
 	os.Remove(filepath.Join(f.data, "operator_signers"))
 	m := f.start()
-	if r := m.Mint("", []byte(secretWith(okSecret))); r.Status != 401 || decodeError(t, r).Error != "unauthorized" {
-		t.Errorf("no token: %d %s", r.Status, r.Body)
+	// Every 401 comes before 503: a stranger learns nothing of the minter's state.
+	for name, bad := range map[string]string{"no token": "", "wrong secret": wrongSecret, "revoked": revoked} {
+		if r := m.Mint(bad, []byte(secretWith(okSecret))); r.Status != 401 || decodeError(t, r).Error != "unauthorized" {
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
+		}
 	}
 	r := m.Mint(tok, []byte(secretWith(okSecret)))
 	if e := decodeError(t, r); r.Status != 503 || e.Error != "not_ready" || e.Detail != "the minter is not ready; see its log" {
