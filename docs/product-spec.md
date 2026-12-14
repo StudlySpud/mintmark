@@ -335,7 +335,12 @@ v1 unless it proves costly; **May** is optional.
 - **F7 (must).** Produce a signed **receipt** (section 4.2) and return it with the file.
 - **F8 (must).** Persist **no** plaintext value: not on disk, not in logs, not in error messages,
   not in crash output. Plaintext exists only in memory for the duration of the request, and is
-  overwritten after encryption where the implementation language allows.
+  overwritten after encryption where the implementation language allows. This wiping is **best
+  effort** and has no test: the minter overwrites the buffers it owns (the random bytes, the
+  encoded value, the rendered line and the data key), but Go strings cannot be overwritten, and
+  SOPS makes its own string copies of the value. What keeps the value from being read is that
+  nothing can read the minter's memory or write it to disk (N8: non-dumpable, no core files,
+  no swap in the reference deployment).
 - **F9 (must).** Support a **dry run** (`"dry_run": true`): validate the request and the host's
   configuration, return the path that would be written, generate nothing.
 - **F10 (should).** Mint a fresh value on every request. There is no idempotency or caching: a
@@ -1712,7 +1717,11 @@ Two kinds of problem, handled differently:
   and sets its core-dump limit to zero, whatever the host's settings, so plaintext held briefly
   in memory (F8) never reaches a crash dump, and other unprivileged processes cannot attach to
   it and read its memory. Root on the host still can; that is outside what any process can
-  prevent (section 9).
+  prevent (section 9), so the minter's host must itself be locked down. The reference
+  deployment also gives the container a memory limit with **no swap** (`memswap_limit` equal to
+  `mem_limit`; `docker run --memory 256m --memory-swap 256m`), so its memory is never written
+  to a swap device whatever the host's settings. Locking memory (`mlockall`) is not used: it
+  needs a capability the container otherwise drops.
 - **N9 (must).** Response headers: `Cache-Control: no-store` on every response; no server or
   version banner.
 - **N10 (must). Supply chain:** dependencies pinned and locked; the image built in CI from a
@@ -1892,6 +1901,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ulimits: { core: 0 }                        # no crash dumps (N8)
+    mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
+    memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
     ports:
       - "8080:8080"
     volumes:
@@ -1915,8 +1926,10 @@ services:
   emergency stop; integrating with a repository (section 8), with a Komodo walkthrough;
   choosing `rotation`; adding, rotating, moving and deleting a secret, pointing to the operator
   guide's runbooks (F80); verifying a receipt by hand; signing-key rotation; installing the binary; installing the skill; and host
-  advice for the minter: no swap, or encrypted swap, since plaintext briefly in memory (F8)
-  could otherwise be written to disk.
+  advice for the minter: the container's memory limit with no swap (N8), and, for any other way
+  of running it, no swap or encrypted swap on the host, since plaintext briefly in memory (F8)
+  could otherwise be written to disk; and that root on the minter's host can read its memory,
+  so the host is locked down like any machine holding credentials.
 - **N26 (must). The binary installs as an ordinary command,** runnable from any directory:
   - each release publishes prebuilt binaries for Linux, macOS and Windows (amd64 and arm64),
     with SHA-256 checksums and signatures;
@@ -2303,8 +2316,11 @@ None at present.
     3), and would add a second reading of `.sops.yaml` that could differ from `sops`. Renovate
     and the weekly CI run keep the indirect modules current and catch new advisories.
   - **Plaintext in memory (F8)** can be overwritten only in the minter's own buffers and the
-    data key: SOPS holds values as Go strings, which cannot be. Hence no crash dumps (N8) and
-    the swap advice in the README (N25).
+    data key: SOPS holds values as Go strings, which cannot be. So wiping is best effort, with
+    no test, and the protection is that the memory cannot be read or reach disk: no crash
+    dumps and non-dumpable (N8), a container memory limit with no swap (N8, 7.4), and the host
+    advice in the README (N25). Locked memory (`mlockall`) or guarded-memory libraries were
+    rejected: they need a capability the container drops, and SOPS's copies would remain.
 - **Receipts bind content, not recipients (F65).** Checked on 2026-12-05 with sops 3.13.3 and
   age 1.4.0: `sops updatekeys`, moving a file from one recipient to another, rewrote only the
   recipient lines (`sops_age__list_N__map_recipient` and `__map_enc`). Both encrypted values,
@@ -2649,7 +2665,9 @@ own changes are in `CHANGELOG.md`.
   deployed, so the receipt format changes in place. Decided while building milestone 4.
   Every file of a host is encrypted to the host's sample-path recipients, never to whatever
   rule its requester-chosen path matches first; the minter and `verify` both enforce it (F28).
-  Found in the milestone 4 phase 6 review.
+  Found in the milestone 4 phase 6 review. Wiping plaintext from memory is best effort, with
+  no test (F8); the reference deployment gives the minter a memory limit with no swap (N8, 7.4,
+  N25). Decided by the operator in the same review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

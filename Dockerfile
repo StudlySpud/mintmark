@@ -7,7 +7,9 @@
 #          A mainstream package, updated by Debian, rather than hand-copied binaries.
 #
 # Hardening is in how it runs (section 7.4): a non-root user, read-only root filesystem, all
-# capabilities dropped, no-new-privileges, core dumps off; /data is the only writable volume.
+# capabilities dropped, no-new-privileges, core dumps off, a memory limit with no swap
+# (--memory 256m --memory-swap 256m); /data is the only writable volume. The minter also turns
+# core dumps off and makes itself non-dumpable at startup, whatever the runtime sets.
 #
 # Milestone 4 builds it locally for the test kit; milestone 7 publishes and signs it.
 

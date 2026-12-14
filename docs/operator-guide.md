@@ -21,6 +21,7 @@ deploy hosts in milestone 6; where a runbook mentions them, it says what will ha
   - [Your operator key](#your-operator-key)
   - [Where the policy lives](#where-the-policy-lives)
   - [Trying it locally](#trying-it-locally)
+  - [The minter's host](#the-minters-host)
 - [First setup](#first-setup)
 - [Adding a host](#adding-a-host)
 - [Rebuilding a host](#rebuilding-a-host)
@@ -109,6 +110,32 @@ throwaway: never use them for anything real. Every runbook below except
 [Moving a service](#moving-a-service) and [Approving a forbidden rotation](#approving-a-forbidden-rotation)
 can be followed against it; those two need minted files, which arrive with the minter in
 milestone 4.
+
+### The minter's host
+
+For the instant between making a value and encrypting it, the minter holds it in memory. It
+overwrites the buffers it owns afterwards, but that is best effort: Go and SOPS keep copies it
+cannot overwrite until the memory is reused. So the protection is that nothing can read the
+minter's memory or write it to disk:
+
+- **Crash dumps** are off. The minter turns them off itself at startup and makes itself
+  non-dumpable, so other processes, even of the same user, cannot attach to it or read its
+  memory. Keep `ulimits: { core: 0 }` in compose anyway.
+- **Swap** is off for the container. Give it a memory limit with an equal memory-plus-swap
+  limit, so none of its memory is ever swapped to disk:
+
+  ```yaml
+      mem_limit: 256m
+      memswap_limit: 256m      # equal to mem_limit: no swap
+  ```
+
+  or, with plain Docker, `docker run --memory 256m --memory-swap 256m ...`. 256 MB is ample: the
+  minter idles under 50 MB. Raise both together if the log shows it was killed for memory under
+  many concurrent mints. If you run the binary without a container, turn swap off on the host or
+  use encrypted swap.
+- **Root on the host can still read the minter's memory.** No process can prevent that, so treat
+  the minter's host like any machine that holds credentials: few administrators, kept updated,
+  nothing else untrusted running on it.
 
 ## First setup
 
