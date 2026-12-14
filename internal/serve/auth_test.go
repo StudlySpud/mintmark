@@ -191,7 +191,7 @@ func TestServe_5_4_OneUnauthorizedForAll(t *testing.T) {
 	m.Stop()
 	out := m.Output()
 	for _, tok := range []string{good, revoked, expired, wrongSecret, unknown} {
-		if strings.Contains(string(out), tok[len("mmk_tok_000000_"):]) {
+		if strings.Contains(string(out), tok[len("mmk_tok_0000000000000000000000_"):]) {
 			t.Fatal("a token's secret part is in the log")
 		}
 	}

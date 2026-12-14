@@ -14,12 +14,13 @@ import (
 	"regexp"
 )
 
-// Parts of a token: "mmk_" + id + "_" + secret, the id "tok_" + 6 alphanumerics, the secret 32
-// random bytes in base64url without padding (F20).
+// Parts of a token: "mmk_" + id + "_" + secret, the id "tok_" + 22 alphanumerics (131 random bits, so
+// no two ids ever repeat, even across a lost store), the secret 32 random bytes in base64url
+// without padding (F20).
 const (
 	tokenPrefix = "mmk_"
 	IDPrefix    = "tok_"
-	idChars     = 6
+	idChars     = 22
 	secretBytes = 32
 	secretChars = 43 // base64url of 32 bytes, unpadded
 	idLen       = len(IDPrefix) + idChars
@@ -27,10 +28,10 @@ const (
 )
 
 // Grammar is a token's exact form (contract mint-api.md, step 1).
-var Grammar = regexp.MustCompile(`^mmk_tok_[A-Za-z0-9]{6}_[A-Za-z0-9_-]{43}$`)
+var Grammar = regexp.MustCompile(`^mmk_tok_[A-Za-z0-9]{22}_[A-Za-z0-9_-]{43}$`)
 
 // idGrammar is a token id's exact form.
-var idGrammar = regexp.MustCompile(`^tok_[A-Za-z0-9]{6}$`)
+var idGrammar = regexp.MustCompile(`^tok_[A-Za-z0-9]{22}$`)
 
 // ValidID reports whether id has a token id's form.
 func ValidID(id string) bool { return idGrammar.MatchString(id) }

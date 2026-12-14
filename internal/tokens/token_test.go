@@ -9,7 +9,7 @@ import (
 )
 
 // TestToken_F20_Format: a new token is mmk_ + id + _ + 32 random bytes in unpadded base64url,
-// its id tok_ + 6 alphanumerics, and no two are alike.
+// its id tok_ + 22 alphanumerics, and no two are alike.
 func TestToken_F20_Format(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 200; i++ {
@@ -17,11 +17,11 @@ func TestToken_F20_Format(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !Grammar.MatchString(tok) || len(tok) != 58 {
+		if !Grammar.MatchString(tok) || len(tok) != 74 {
 			t.Fatalf("token %d is not in the grammar (length %d)", i, len(tok))
 		}
 		if !ValidID(id) || !strings.HasPrefix(tok, "mmk_"+id+"_") {
-			t.Fatalf("token %d: id %q is not tok_ + 6 alphanumerics at the token's start", i, id)
+			t.Fatalf("token %d: id %q is not tok_ + 22 alphanumerics at the token's start", i, id)
 		}
 		got, ok := ParseToken(tok)
 		if !ok || got != id {
@@ -44,13 +44,13 @@ func TestToken_F20_Format(t *testing.T) {
 // TestToken_F20_IDUnbiased: id bytes at or above 248 are drawn again, not folded into the
 // first characters.
 func TestToken_F20_IDUnbiased(t *testing.T) {
-	src := append(bytes.Repeat([]byte{255, 248, 0}, 6), make([]byte, 32)...)
+	src := append(bytes.Repeat([]byte{255, 248, 0}, 22), make([]byte, 32)...)
 	id, _, _, err := newFrom(bytes.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "tok_AAAAAA" {
-		t.Fatalf("id = %q, want tok_AAAAAA: bytes 248 and above must be redrawn", id)
+	if id != "tok_AAAAAAAAAAAAAAAAAAAAAA" {
+		t.Fatalf("id = %q, want tok_ and 22 A: bytes 248 and above must be redrawn", id)
 	}
 }
 
@@ -127,8 +127,8 @@ func FuzzTokenParse(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	for _, s := range []string{tok, "", "mmk_", "mmk_tok_AAAAAA_" + strings.Repeat("_", 43), tok + "\n", " " + tok,
-		"mmk_tok_AAAAA_" + strings.Repeat("a", 44), "mmk_tok_AAAAAA_" + strings.Repeat("a", 42) + "=", "mmk_tok_ÄAAAAA_" + strings.Repeat("a", 42)} {
+	for _, s := range []string{tok, "", "mmk_", "mmk_tok_AAAAAAAAAAAAAAAAAAAAAA_" + strings.Repeat("_", 43), tok + "\n", " " + tok,
+		"mmk_tok_AAAAAAAAAAAAAAAAAAAAA_" + strings.Repeat("a", 44), "mmk_tok_AAAAAAAAAAAAAAAAAAAAAA_" + strings.Repeat("a", 42) + "=", "mmk_tok_ÄAAAAAAAAAAAAAAAAAAAAA_" + strings.Repeat("a", 42)} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -136,7 +136,7 @@ func FuzzTokenParse(f *testing.F) {
 		if ok != Grammar.MatchString(s) {
 			t.Fatalf("ParseToken = %v but the grammar says %v", ok, !ok)
 		}
-		if ok && (!ValidID(id) || s[4:14] != id || len(s) != 58) {
+		if ok && (!ValidID(id) || s[4:30] != id || len(s) != 74) {
 			t.Fatalf("ParseToken returned id %q not at the token's fixed place", id)
 		}
 		if !ok && id != "" {

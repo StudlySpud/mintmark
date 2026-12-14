@@ -64,7 +64,7 @@ every authenticated request (one `stat`), so a revocation applies to the very ne
 `<data>/token-usage.json` at most once a minute and at shutdown, under the same lock, so the
 request path never waits on a disk write; `token list` merges the two (F26).
 
-Token check: parse `mmk_<id>_<secret>` exactly (id `^[A-Za-z0-9]{6}$` after `tok_`, secret 43
+Token check: parse `mmk_<id>_<secret>` exactly (id `^[A-Za-z0-9]{22}$` after `tok_`, secret 43
 base64url characters, no padding), look up by id, compare SHA-256 of the whole token with
 `subtle.ConstantTimeCompare` (N4). An unknown id still runs one comparison against a fixed dummy
 hash, so timing does not separate "unknown" from "wrong". Every failure is the one `401` (5.4).

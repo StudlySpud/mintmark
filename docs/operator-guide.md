@@ -423,7 +423,7 @@ that names every host the token is for.
 
    `--name` is lower-case letters, digits and dashes, and says who the token is for. One token
    holds a name at a time: to replace a token, rotate it ([Rotating a token](#rotating-a-token)).
-   Each token also gets an id (`tok_7Q2mX4`), never reused, which receipts and logs record with
+   Each token also gets an id (`tok_7Q2mX4pLr9WcK3vN8sYd1B`), never reused, which receipts and logs record with
    the name. Each host must be in the signed policy the minter loads; if one is not,
    sign the policy change first. The token lasts 365 days unless you give `--expires 30d` (1h to
    3650d) or `--no-expiry`. The flags `--config`, `--policy`, `--sops-config` and `--data-dir`
@@ -486,7 +486,7 @@ Run these as the minter's own user, with `docker exec` and no `-u`: files writte
 2. **Revoke one:**
 
    ```bash
-   docker exec mintmark mintmark token revoke tok_7Q2mX4
+   docker exec mintmark mintmark token revoke tok_7Q2mX4pLr9WcK3vN8sYd1B
    ```
 
    A running minter refuses it from its very next request; there is no restart and no grace

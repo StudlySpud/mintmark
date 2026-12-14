@@ -13,7 +13,7 @@ import (
 )
 
 // aToken is a well-formed token no store holds.
-const aToken = "mmk_tok_abcdef_" + "0123456789012345678901234567890123456789012"
+const aToken = "mmk_tok_abcdefghijklmnopqrstuv_" + "0123456789012345678901234567890123456789012"
 
 // TestServe_6_3_Fatal: US4 scenario 1. Each fatal startup problem of contract
 // mintmark-config.md exits 1, naming the problem on stderr, and serves nothing.

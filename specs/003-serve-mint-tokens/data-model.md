@@ -45,7 +45,7 @@ startup; a ready minter stays ready until it stops (reload in milestone 5).
 
 | Field | Rule |
 |---|---|
-| `id` | `tok_` + 6 alphanumerics, unique, public, in logs |
+| `id` | `tok_` + 22 alphanumerics (131 random bits), unique for ever by construction, public, in logs |
 | `name` | `^[a-z0-9][a-z0-9-]{0,62}$`, held by at most one token that is not revoked (F19) |
 | `sha256` | of the whole token; the token itself is never stored (F21) |
 | `hosts` | 1 to 256 names, each in the signed policy at creation (F22) |

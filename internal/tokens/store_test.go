@@ -19,7 +19,7 @@ const (
 // tokJSON is one tokens.json entry with fields replaced by over ("" deletes a field).
 func tokJSON(over map[string]string) string {
 	f := map[string]string{
-		"id": `"tok_AAAAAA"`, "name": `"agent-cloud"`, "sha256": `"` + hashA + `"`, "hosts": `["app-host-01"]`,
+		"id": `"tok_AAAAAAAAAAAAAAAAAAAAAA"`, "name": `"agent-cloud"`, "sha256": `"` + hashA + `"`, "hosts": `["app-host-01"]`,
 		"created": `"2026-12-14T01:40:00Z"`, "expires": `"2027-12-14T01:40:00Z"`, "revoked": `null`,
 	}
 	for k, v := range over {
@@ -40,7 +40,7 @@ func storeJSON(tokens ...string) string {
 
 func TestStore_ParseValid(t *testing.T) {
 	s, err := Parse([]byte(storeJSON(tokJSON(nil), tokJSON(map[string]string{
-		"id": `"tok_BBBBBB"`, "name": `"agent-two"`, "sha256": `"` + hashB + `"`, "expires": `null`, "revoked": `"2026-12-15T00:00:00Z"`,
+		"id": `"tok_BBBBBBBBBBBBBBBBBBBBBB"`, "name": `"agent-two"`, "sha256": `"` + hashB + `"`, "expires": `null`, "revoked": `"2026-12-15T00:00:00Z"`,
 	}))))
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestStore_ParseStrict(t *testing.T) {
 		{"duplicate token key", storeJSON(strings.Replace(tokJSON(nil), `{`, `{"name":"x-y",`, 1)), "duplicate key"},
 		{"unknown token field", storeJSON(tokJSON(map[string]string{"extra": `1`})), "tokens[0]: unknown field"},
 		{"missing revoked", storeJSON(tokJSON(map[string]string{"revoked": ""})), "tokens[0].revoked: missing"},
-		{"bad id", storeJSON(tokJSON(map[string]string{"id": `"tok_AAAAA!"`})), "tokens[0].id"},
+		{"bad id", storeJSON(tokJSON(map[string]string{"id": `"tok_AAAAAAAAAAAAAAAAAAAAA!"`})), "tokens[0].id"},
 		{"bad name", storeJSON(tokJSON(map[string]string{"name": `"Agent"`})), "tokens[0].name"},
 		{"bad hash", storeJSON(tokJSON(map[string]string{"sha256": `"` + strings.ToUpper(hashA) + `"`})), "tokens[0].sha256"},
 		{"no hosts", storeJSON(tokJSON(map[string]string{"hosts": `[]`})), "tokens[0].hosts"},
@@ -92,7 +92,7 @@ func TestStore_ParseStrict(t *testing.T) {
 		{"expires before created", storeJSON(tokJSON(map[string]string{"expires": `"2026-12-14T01:40:00Z"`})), "after created"},
 		{"revoked bad", storeJSON(tokJSON(map[string]string{"revoked": `1`})), "wrong type"},
 		{"duplicate id", storeJSON(tokJSON(nil), tokJSON(map[string]string{"name": `"other"`})), "tokens[1].id: duplicate id"},
-		{"name held twice", storeJSON(tokJSON(nil), tokJSON(map[string]string{"id": `"tok_BBBBBB"`})), "tokens[1].name: a second token not revoked"},
+		{"name held twice", storeJSON(tokJSON(nil), tokJSON(map[string]string{"id": `"tok_BBBBBBBBBBBBBBBBBBBBBB"`})), "tokens[1].name: a second token not revoked"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.data))
@@ -116,12 +116,12 @@ func TestStore_ParseStrict(t *testing.T) {
 func TestStore_NameReusedAfterRevocation(t *testing.T) {
 	s, err := Parse([]byte(storeJSON(
 		tokJSON(map[string]string{"revoked": `"2026-12-15T00:00:00Z"`}),
-		tokJSON(map[string]string{"id": `"tok_BBBBBB"`, "sha256": `"` + hashB + `"`}),
+		tokJSON(map[string]string{"id": `"tok_BBBBBBBBBBBBBBBBBBBBBB"`, "sha256": `"` + hashB + `"`}),
 	)))
 	if err != nil {
 		t.Fatalf("a name reused after revocation was refused: %v", err)
 	}
-	if c := s.Current("agent-cloud"); c == nil || c.ID != "tok_BBBBBB" {
+	if c := s.Current("agent-cloud"); c == nil || c.ID != "tok_BBBBBBBBBBBBBBBBBBBBBB" {
 		t.Fatalf("Current = %+v, want the token not revoked", c)
 	}
 }
@@ -129,7 +129,7 @@ func TestStore_NameReusedAfterRevocation(t *testing.T) {
 func TestStore_UpdateAtomic0600(t *testing.T) {
 	dir := t.TempDir()
 	err := Update(dir, func(s *Store) error {
-		s.Tokens = append(s.Tokens, Token{ID: "tok_AAAAAA", Name: "a", SHA256: hashA, Hosts: []string{"h"}, Created: Time(time.Now())})
+		s.Tokens = append(s.Tokens, Token{ID: "tok_AAAAAAAAAAAAAAAAAAAAAA", Name: "a", SHA256: hashA, Hosts: []string{"h"}, Created: Time(time.Now())})
 		return nil
 	})
 	if err != nil {
@@ -174,7 +174,7 @@ func TestStore_BrokenNeverRewritten(t *testing.T) {
 			if file == StoreFile {
 				err = Update(dir, func(s *Store) error { return nil })
 			} else {
-				err = RecordUsage(dir, Usage{"tok_AAAAAA": time.Now()})
+				err = RecordUsage(dir, Usage{"tok_AAAAAAAAAAAAAAAAAAAAAA": time.Now()})
 			}
 			var u *ErrUnreadable
 			if !errors.As(err, &u) {
@@ -198,7 +198,7 @@ func TestStore_ConcurrentUpdates(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			errs <- Update(dir, func(s *Store) error {
-				s.Tokens = append(s.Tokens, Token{ID: fmt.Sprintf("tok_A%05d", i), Name: fmt.Sprintf("t-%d", i), SHA256: hashA,
+				s.Tokens = append(s.Tokens, Token{ID: fmt.Sprintf("tok_A%021d", i), Name: fmt.Sprintf("t-%d", i), SHA256: hashA,
 					Hosts: []string{"h"}, Created: Time(time.Now())})
 				time.Sleep(time.Millisecond)
 				return nil
@@ -224,17 +224,17 @@ func TestStore_ConcurrentUpdates(t *testing.T) {
 func TestUsage_MergeAndStrict(t *testing.T) {
 	dir := t.TempDir()
 	t1 := time.Date(2026, 12, 14, 2, 0, 0, 0, time.UTC)
-	if err := RecordUsage(dir, Usage{"tok_AAAAAA": t1, "tok_BBBBBB": t1}); err != nil {
+	if err := RecordUsage(dir, Usage{"tok_AAAAAAAAAAAAAAAAAAAAAA": t1, "tok_BBBBBBBBBBBBBBBBBBBBBB": t1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecordUsage(dir, Usage{"tok_AAAAAA": t1.Add(time.Hour), "tok_BBBBBB": t1.Add(-time.Hour)}); err != nil {
+	if err := RecordUsage(dir, Usage{"tok_AAAAAAAAAAAAAAAAAAAAAA": t1.Add(time.Hour), "tok_BBBBBBBBBBBBBBBBBBBBBB": t1.Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	u, err := ReadUsage(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !u["tok_AAAAAA"].Equal(t1.Add(time.Hour)) || !u["tok_BBBBBB"].Equal(t1) {
+	if !u["tok_AAAAAAAAAAAAAAAAAAAAAA"].Equal(t1.Add(time.Hour)) || !u["tok_BBBBBBBBBBBBBBBBBBBBBB"].Equal(t1) {
 		t.Fatalf("usage %v: each id must keep its latest time", u)
 	}
 	fi, _ := os.Stat(filepath.Join(dir, UsageFile))
@@ -243,9 +243,9 @@ func TestUsage_MergeAndStrict(t *testing.T) {
 	}
 	for _, bad := range []string{
 		`{"version":1,"last_used":{},"x":1}`,
-		`{"version":1,"last_used":{"tok_AAAAAA":"2026-12-14T02:00:00Z","tok_AAAAAA":"2026-12-14T02:00:00Z"}}`,
+		`{"version":1,"last_used":{"tok_AAAAAAAAAAAAAAAAAAAAAA":"2026-12-14T02:00:00Z","tok_AAAAAAAAAAAAAAAAAAAAAA":"2026-12-14T02:00:00Z"}}`,
 		`{"version":1,"last_used":{"nope":"2026-12-14T02:00:00Z"}}`,
-		`{"version":1,"last_used":{"tok_AAAAAA":"yesterday"}}`,
+		`{"version":1,"last_used":{"tok_AAAAAAAAAAAAAAAAAAAAAA":"yesterday"}}`,
 		`{"version":1,"last_used":null}`,
 		`{"version":2,"last_used":{}}`,
 	} {
@@ -273,11 +273,11 @@ func TestCache_RereadsOnChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	add("tok_AAAAAA", "a")
+	add("tok_AAAAAAAAAAAAAAAAAAAAAA", "a")
 	if s, err = c.Get(); err != nil || len(s.Tokens) != 1 {
 		t.Fatalf("after a create: %v; want 1 token", err)
 	}
-	add("tok_BBBBBB", "b")
+	add("tok_BBBBBBBBBBBBBBBBBBBBBB", "b")
 	if s, err = c.Get(); err != nil || len(s.Tokens) != 2 {
 		t.Fatalf("after a second create: %v; want 2 tokens", err)
 	}

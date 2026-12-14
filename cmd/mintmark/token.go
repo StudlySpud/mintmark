@@ -472,7 +472,7 @@ func runTokenRevoke(args []string, stdout, stderr io.Writer) int {
 	case len(rest) != 1:
 		return usageError(stderr, fs.Name(), tokenRevokeUsage, "name exactly one token id, or give --all")
 	case !tokens.ValidID(rest[0]):
-		return usageError(stderr, fs.Name(), tokenRevokeUsage, "a token id is tok_ and 6 letters or digits, as token list shows")
+		return usageError(stderr, fs.Name(), tokenRevokeUsage, "a token id is tok_ and 22 letters or digits, as token list shows")
 	}
 	id := rest[0]
 	err := tokens.Update(dataDir, func(s *tokens.Store) error {

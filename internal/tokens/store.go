@@ -216,7 +216,7 @@ func parseToken(raw json.RawMessage, at string) (Token, error) {
 	t := Token{ID: w.ID, Name: w.Name, SHA256: w.SHA256, Hosts: w.Hosts}
 	switch {
 	case !ValidID(w.ID):
-		return Token{}, fmt.Errorf("%s.id: must match ^tok_[A-Za-z0-9]{6}$", at)
+		return Token{}, fmt.Errorf("%s.id: must match ^tok_[A-Za-z0-9]{22}$", at)
 	case !NameGrammar.MatchString(w.Name):
 		return Token{}, fmt.Errorf("%s.name: must match %s", at, NameGrammar)
 	case !sha256Hex.MatchString(w.SHA256):

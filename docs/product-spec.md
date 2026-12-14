@@ -363,7 +363,7 @@ receipt closes this gap.
   minted_for: app-host-02
   rotation: allowed
   requester: agent-cloud
-  requester_id: tok_7Q2mX4
+  requester_id: tok_7Q2mX4pLr9WcK3vN8sYd1B
   minted_by: mint-01
   request_id: 0b7d6c1e-...-3f2a
   minted_at: 2026-12-03T04:05:06Z
@@ -628,7 +628,7 @@ Git host's settings, so those are where the roots of trust sit.
   ```
 
   ```bash
-  docker exec mintmark mintmark token revoke tok_7Q2mX4
+  docker exec mintmark mintmark token revoke tok_7Q2mX4pLr9WcK3vN8sYd1B
   ```
 
   `token list` shows, for every token: its id, its **name** (who it was issued to), permitted
@@ -640,8 +640,9 @@ Git host's settings, so those are where the roots of trust sit.
   means one credential: a receipt records both, `requester` (the name) and `requester_id` (the
   id) (F11), and so do the audit events (N18).
 
-- **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a short public identifier used in
-  logs; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
+- **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a public identifier used in logs
+  and receipts, `tok_` and 22 random letters and digits, so no two ids ever repeat, even after a
+  lost token store is started again; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
   (GitHub's, gitleaks and others) recognise a leaked token.
 - **F21 (must).** The full token is printed **once**, at creation, and never again. The minter
   stores only its SHA-256 hash (sufficient for a 256-bit random secret; a slow password hash
@@ -1824,7 +1825,7 @@ Two kinds of problem, handled differently:
 
   ```json
   {"ts":"2026-12-03T04:05:06Z","level":"info","event":"mint","outcome":"minted",
-   "request_id":"0b7d...","token_id":"tok_7Q2mX4","token_name":"agent-cloud",
+   "request_id":"0b7d...","token_id":"tok_7Q2mX4pLr9WcK3vN8sYd1B","token_name":"agent-cloud",
    "client":"203.0.113.9","host":"app-host-02","service":"myapp",
    "secrets":[{"name":"MYAPP_JWT_SECRET","rotation":"allowed","content_sha256":"9f2c...e41a"},
               {"name":"MYAPP_DB_PASSWORD","rotation":"allowed","content_sha256":"77ab...0c19"}],
@@ -2636,7 +2637,8 @@ own changes are in `CHANGELOG.md`.
   from the start, with no path for a policy without them, since nothing was deployed (F86, 6.2,
   6.3). Decided while building milestone 4. A token name is held by one token at a time rather
   than reserved for ever; `token rotate` replaces a token under the same name; receipts gain
-  `requester_id`, the token's id, which stays unique for ever (F11, F19, F25). Nothing was
+  `requester_id`, the token's id, which stays unique for ever: ids are 22 random characters, so
+they cannot repeat even when a lost store is started again (F11, F19, F20, F25). Nothing was
   deployed, so the receipt format changes in place. Decided while building milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move

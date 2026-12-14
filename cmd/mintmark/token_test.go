@@ -66,7 +66,7 @@ func (e *tokenEnv) store(t *testing.T) *tokens.Store {
 	return s
 }
 
-var idInOutput = regexp.MustCompile(`id: (tok_[A-Za-z0-9]{6})`)
+var idInOutput = regexp.MustCompile(`id: (tok_[A-Za-z0-9]{22})`)
 
 func createdID(t *testing.T, r result) string {
 	t.Helper()
@@ -323,8 +323,8 @@ func TestTokenRevoke_F24_All(t *testing.T) {
 	r = mm(t, "token", "revoke", "--data-dir", e.data, ids[0])
 	wantCode(t, r, 1, "revoke again")
 	wantOut(t, r, "revoke again", "already revoked")
-	wantCode(t, mm(t, "token", "revoke", "--data-dir", e.data, "tok_ZZZZZZ"), 1, "unknown id")
-	r = mm(t, "token", "revoke", "--data-dir", e.data, "mmk_tok_AAAAAA_secret")
+	wantCode(t, mm(t, "token", "revoke", "--data-dir", e.data, "tok_ZZZZZZZZZZZZZZZZZZZZZZ"), 1, "unknown id")
+	r = mm(t, "token", "revoke", "--data-dir", e.data, "mmk_tok_AAAAAAAAAAAAAAAAAAAAAA_secret")
 	wantCode(t, r, 2, "not an id")
 	if strings.Contains(r.all(), "secret") {
 		t.Error("a bad id was echoed")

@@ -19,7 +19,7 @@ Every response: `Cache-Control: no-store`; no `Server` header; JSON bodies are
 Processing order, each step answering with the first failure:
 
 1. `Authorization: Bearer <token>`: exactly one header, exactly that scheme and one space; token
-   grammar `^mmk_tok_[A-Za-z0-9]{6}_[A-Za-z0-9_-]{43}$`. Missing, malformed, unknown, expired or
+   grammar `^mmk_tok_[A-Za-z0-9]{22}_[A-Za-z0-9_-]{43}$`. Missing, malformed, unknown, expired or
    revoked → `401 unauthorized`, detail `"missing or invalid token"`, and
    `WWW-Authenticate: Bearer`.
    One exception: while the token store cannot be read (contract `mintmark-config.md`, startup

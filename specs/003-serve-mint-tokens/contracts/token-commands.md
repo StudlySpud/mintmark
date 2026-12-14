@@ -23,8 +23,8 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 - `create` prints, once:
 
   ```text
-  token: mmk_tok_7Q2mX4_<43 characters>
-  id: tok_7Q2mX4
+  token: mmk_tok_7Q2mX4pLr9WcK3vN8sYd1B_<43 characters>
+  id: tok_7Q2mX4pLr9WcK3vN8sYd1B
   name: agent-cloud
   hosts: app-host-01, app-host-02
   expires: 2027-12-14T01:40:00Z
@@ -56,7 +56,7 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 
 ```json
 {"version":1,"tokens":[
- {"id":"tok_7Q2mX4","name":"agent-cloud","sha256":"<64 hex>","hosts":["app-host-01","app-host-02"],
+ {"id":"tok_7Q2mX4pLr9WcK3vN8sYd1B","name":"agent-cloud","sha256":"<64 hex>","hosts":["app-host-01","app-host-02"],
   "created":"2026-12-14T01:40:00Z","expires":"2027-12-14T01:40:00Z","revoked":null}]}
 ```
 
@@ -66,11 +66,11 @@ never rewriting a file they cannot read). A `tokens.json` or `token-usage.json` 
 or others is refused the same way. Recovery: operator guide, "Recovering an unreadable token
 store".
 
-Id: `tok_` + 6 characters from `[A-Za-z0-9]`, unique. Secret: 32 bytes from `crypto/rand`,
+Id: `tok_` + 22 characters from `[A-Za-z0-9]` (131 random bits, so no id ever repeats, even after a token store is lost and started again), unique. Secret: 32 bytes from `crypto/rand`,
 base64url without padding (43 characters). Token: `mmk_` + id + `_` + secret. `sha256`: hex of
 SHA-256 over the whole token string (F21).
 
 ## `token-usage.json`
 
-`{"version":1,"last_used":{"tok_7Q2mX4":"2026-12-14T02:00:00Z"}}`, written by `serve` at most
+`{"version":1,"last_used":{"tok_7Q2mX4pLr9WcK3vN8sYd1B":"2026-12-14T02:00:00Z"}}`, written by `serve` at most
 once a minute and at shutdown, under `tokens.lock`.
