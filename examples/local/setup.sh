@@ -57,6 +57,15 @@ if [ -e "$dir" ]; then
 	[ -d "$dir" ] || die "$dir exists and is not a directory"
 	if [ -e "$dir/$marker" ]; then
 		[ "$fresh" = 1 ] || die "$dir already holds a test kit. Use it as it is, or give --fresh to delete it and start again"
+		# The old kit's container keeps its data in a Docker volume outside the directory:
+		# delete it too, or a new kit's container would start with the old one's keys.
+		if [ -x "$dir/container.sh" ] && [ -f "$dir/compose.yaml" ] && command -v docker >/dev/null &&
+			docker info >/dev/null 2>&1; then
+			"$dir/container.sh" reset >/dev/null 2>&1 || echo "note: could not remove the old kit's container data; see: docker volume ls" >&2
+		fi
+		if [ -f "$dir/minter/serve.pid" ]; then
+			kill "$(cat "$dir/minter/serve.pid")" 2>/dev/null || true
+		fi
 		rm -rf -- "$dir"
 	elif [ -n "$(ls -A -- "$dir")" ]; then
 		die "$dir is not empty and is not a test kit: nothing was changed"
@@ -180,7 +189,8 @@ echo "token agent-local (all three hosts) in $minter/token"
 here=$(dirname -- "$0")
 install -m 0755 "$here/minter.sh" "$dir/minter.sh"
 install -m 0755 "$here/container.sh" "$dir/container.sh"
-sed "s|@SRC@|$src|" "$here/compose.yaml" >"$dir/compose.yaml"
+project=mintmark-kit-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+sed -e "s|@SRC@|$src|" -e "s|@NAME@|$project|" "$here/compose.yaml" >"$dir/compose.yaml"
 
 echo "== check"
 mintmark policy check --repo "$repo" --data-dir "$minter/data"

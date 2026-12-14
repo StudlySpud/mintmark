@@ -11,9 +11,9 @@ anything unless given `--yes`. Every command that changes the repository finishe
 `mintmark verify`, and running it again after an interruption is safe.
 
 Examples use the hosts `app-host-01`, `app-host-02` and `lab-host` of the
-[local test kit](#trying-it-locally). This guide covers what milestone 3 ships: the operator's
-workstation and CI. The minter (`mintmark serve`) arrives in milestone 4 and `render` on the
-deploy hosts in milestone 6; where a runbook mentions them, it says what will happen.
+[local test kit](#trying-it-locally). This guide covers what milestone 4 ships: the operator's
+workstation, CI and the minter (`mintmark serve`). `render` on the deploy hosts arrives in
+milestone 6; where a runbook mentions it, it says what will happen.
 
 ## Contents
 
@@ -582,9 +582,10 @@ is free again: issue a new token under it when you need one.
 
 ## Replacing the minter's signing key
 
-**When:** the minter's signing key is lost (its data directory was lost without a backup), or
-may have been copied, or you want a new one (F34). The key is replaceable, not precious: losing
-it costs a re-pin, never a secret.
+**When:** the minter's signing key is lost (its data directory was lost without a backup), you
+want a new one on schedule, or it may have been copied (F34). The key is replaceable, not
+precious: losing it costs a re-pin, never a secret. **A copied key is different**: follow the
+steps below, but at step 3 remove its line rather than date it, and re-mint (see step 3).
 
 **You need:** your operator key, to merge the trust-file change.
 
@@ -599,20 +600,48 @@ it costs a re-pin, never a secret.
    docker exec mintmark mintmark signing-key show
    ```
 
-   With `signing_key_file` in `mintmark.yaml`, replace that file and its `.pub` instead.
+   With `signing_key_file` in `mintmark.yaml`, the minter does not generate a key: stop it,
+   move that file and its `.pub` aside, make a new pair in their place, and start it again:
 
-2. **Add the new line to `.mintmark/allowed_signers`**, keeping the old one, and merge it (a
-   trust-file change, so CI asks for your review). Files minted with the old key keep verifying
-   as long as its line stays.
-3. **Retire the old key**, if it may have been copied: give its line
-   `valid-before="<the time you replaced it>"` (for example `valid-before="20261214"`), so a
-   receipt it signs later is refused while older ones still verify. Delete
-   `signing_key.old` from the data directory once you are done.
+   ```bash
+   ssh-keygen -q -t ed25519 -N "" -C mint-01 -f <signing_key_file>
+   ```
+
+2. **Add the new line to `.mintmark/allowed_signers`**, keeping the old one for now, and merge
+   it (a trust-file change, so CI asks for your review). Files minted with the old key keep
+   verifying as long as its line stays.
+3. **Retire or remove the old key.**
+   - **Lost, or replaced on schedule:** give the old line `valid-before` set to the UTC time
+     you replaced it, ending in `Z`:
+
+     ```text
+     mint-01 namespaces="mintmark/v1",valid-before="20261214103000Z" ssh-ed25519 AAAA...
+     ```
+
+     Each receipt's signed `minted_at` is compared with it: receipts the old key signed before
+     then keep verifying, and any it signs after are refused. A whole day such as `20261214Z`
+     means midnight at the start of that day, so it also refuses receipts the old key signed
+     earlier that day.
+   - **May have been copied:** a `valid-before` date does **not** protect you. Whoever has a
+     copy can sign a receipt with any `minted_at`, before your cutoff, for a file holding a
+     value they chose. Remove the old line instead. Every file the old key minted then fails
+     `verify`, so mint each `rotation: allowed` one again (the same request with the same
+     service and names) and merge the new files with the line's removal. **Known gap:** a
+     `rotation: forbidden` file the old key minted cannot be re-minted without losing its
+     data, and there is no way yet to vouch for it in place of its receipt, so it fails
+     `verify` from the moment the old line goes.
+
+   Delete `signing_key.old` from the data directory once you are done.
 4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
-   `signing-key show` printed (milestone 6).
+   `signing-key show` printed (milestone 6); for a copied key, remove the old line there too.
+
+> A test runs these steps against the test kit's local minter (the `signing_key_file` case)
+> on every CI run, including the `valid-before` line above; it does not read this page, so a
+> change here needs the test changed too.
 
 **How to tell it worked:** a test mint's response names the new fingerprint, and its files pass
-CI's `verify --base`.
+CI's `verify --base`; `mintmark verify` still passes on files the old key minted before the
+cutoff.
 
 **If it fails halfway:** a minter whose key and `.pub` do not match refuses to start and says
 which is missing; put the pair back together, or move both aside to generate a new pair.
@@ -675,8 +704,9 @@ token in the state you expect.
 
 ## Moving a service
 
-> Walked through against the test kit's minted files in milestone 4 (issue #19); a test
-> follows it as written on every CI run.
+> Walked through by hand against the test kit's minted files in milestone 4 (issue #19). A
+> test runs the same commands against the kit on every CI run; it does not read this page, so
+> a change here needs the test changed too.
 
 **When:** a service, and its secrets, moves from one host to another.
 
@@ -700,8 +730,9 @@ re-seals and only then removes each source.
 
 ## Approving a forbidden rotation
 
-> Walked through against the test kit's minted files in milestone 4 (issue #19); a test
-> follows it as written on every CI run.
+> Walked through by hand against the test kit's minted files in milestone 4 (issue #19). A
+> test runs the same commands against the kit on every CI run; it does not read this page, so
+> a change here needs the test changed too.
 
 **When:** a secret marked `rotation: forbidden` must change on purpose, or a rotation must be
 rolled back (F83).

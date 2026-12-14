@@ -765,7 +765,13 @@ outside Mintmark.
   a new one, and the operator pins the new public key on every deploy host again (F58) and adds
   it to the repository's `allowed_signers`. Receipts signed by the old key keep verifying as long
   as the old public key stays in those files; SSH's `valid-before` option can mark it as no
-  longer accepted for new signatures. The README documents this rotation.
+  longer accepted for new signatures. That protects only against a key that is lost or retired:
+  the time it is compared with is the receipt's own signed `minted_at`, which anyone holding a
+  **copy** of the key can backdate. A key that may have been copied is removed, and every file
+  it minted with `rotation: allowed` is minted again. A `rotation: forbidden` file it minted has
+  no recovery path yet: once its receipt's key is removed, it fails verification until a later
+  milestone gives the operator a way to vouch for it. The operator guide documents this
+  rotation.
 - **F58 (must). Pinning the key on a deploy host.** `mintmark trust add` fetches the public key
   from a minter, shows its name and fingerprint, and writes it to the host's pinned file, with
   the name as its principal (F84), only after the operator confirms both match what
@@ -2164,7 +2170,7 @@ flowchart LR
 | Server-side request forgery | The minter makes no outbound requests (N7) |
 | **Compromise of the minter's host** | **Accepted risk.** An attacker controlling it sees values minted from then on and can sign arbitrary receipts. Not mitigated in v1. Previously minted secrets are not exposed, because the minter keeps no values and holds no decryption key. Run it on a host already trusted with comparable secrets |
 | Theft of the minter's TLS key, with native TLS (N22) | An attacker who can also intercept traffic sees tokens and ciphertext, never a value; a token mints only files the thief cannot decrypt; a forged response fails receipt verification against the pinned signing key (F58). Replace the certificate and key, and revoke tokens if interception is suspected (F24) |
-| Compromise of the signing key alone | Rotate it (F34): remove the old key from every host's pinned file and from `allowed_signers`, or give it a `valid-before` date |
+| Compromise of the signing key alone | An attacker with a copy can sign a receipt for a file holding a value they chose, dated any time, so a `valid-before` date does **not** protect against it. Rotate the key (F34) and remove the old one from every host's pinned file and from `allowed_signers`; then mint every `rotation: allowed` file it signed again. Known gap: a `rotation: forbidden` file it signed has no recovery path yet (F34) |
 | A future quantum computer opens files copied from the repository today, by working out a private key from a public key in `.sops.yaml` | Post-quantum recipients by default; a classic recipient is refused unless the operator signs a policy allowing it, because SOPS lets the weakest recipient open the file (F66) |
 | A re-key used to slip in a changed value, or a recipient the operator did not choose | The receipt still binds every line but the recipients, so any value or setting change fails (F65); the new recipients must match an operator-signed `.sops.yaml` (F59, F67); the minter never re-keys and holds no key that could (N1) |
 | A recipient line broken on purpose, so the file verifies but will not decrypt | Denial of service only, never disclosure (F65). With `--base`, recipient lines may change only with the recipient set (F67); the host fails closed and keeps the old `.env` (F71) |
@@ -2670,7 +2676,11 @@ own changes are in `CHANGELOG.md`.
   no test (F8); the reference deployment gives the minter a memory limit with no swap (N8, 7.4,
   N25). Decided by the operator in the same review. The reference compose entry gains a small
   `tmpfs` at `/tmp`, which the read-only minter needs for its private copy of `.sops.yaml`
-  (found building the milestone 4 test kit's container).
+  (found building the milestone 4 test kit's container). A `valid-before` date on the minter's
+  signing key protects only against a lost or retired key, never a copied one, which can
+  backdate `minted_at`: a copied key is removed and its rotatable files re-minted, and its
+  `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
+  phase 8 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

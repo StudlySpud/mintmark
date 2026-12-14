@@ -60,7 +60,8 @@ func TestKit_US7_1_Setup(t *testing.T) {
 	}
 	RegisterValue(t, strings.TrimSpace(string(tok)))
 	CheckNoLeak(t, []byte(out), nil) // the token is not in setup.sh's output
-	if b, _ := os.ReadFile(filepath.Join(dir, "compose.yaml")); strings.Contains(string(b), "@SRC@") || !strings.Contains(string(b), "memswap_limit: 256m") {
+	if b, _ := os.ReadFile(filepath.Join(dir, "compose.yaml")); strings.Contains(string(b), "@SRC@") || strings.Contains(string(b), "@NAME@") ||
+		!regexp.MustCompile(`(?m)^name: "mintmark-kit-[0-9a-f]{8}"$`).Match(b) || !strings.Contains(string(b), "memswap_limit: 256m") {
 		t.Errorf("compose.yaml not filled in:\n%s", b)
 	}
 	repo := filepath.Join(dir, "repo")

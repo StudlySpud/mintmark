@@ -62,8 +62,9 @@ examples/local/setup.sh [--fresh] <dir>
 `start` runs `mintmark serve --config minter/mintmark.yaml --policy repo/.mintmark/policy.yaml
 --sops-config repo/.sops.yaml --data-dir minter/data` in the background, logging to
 `minter/serve.log`, and waits until `GET /v1/signing-key` answers (at most 5 s), then says
-whether it is ready. `stop` sends `SIGTERM` and waits for in-flight requests. `status` exits 3
-when it is not running.
+whether it is ready. It refuses to start if something already answers on 127.0.0.1:8787 (an
+older kit's minter, say), which would otherwise answer in its place. `stop` sends `SIGTERM` and
+waits for in-flight requests. `status` exits 3 when it is not running.
 
 ```bash
 <dir>/minter.sh start
@@ -87,7 +88,16 @@ operator guide): it builds the image; on first run, it trusts the kit's operator
 `operator-key add` and issues `agent-container`'s token with `token create`, both inside the
 container (`docker compose run`); it starts the container, which generates its own signing key;
 and it pins that key, from `signing-key show`, in `repo/.mintmark/allowed_signers` as `mint-02`,
-committing the change. `down` keeps the volume; `reset` deletes it and the token.
+committing the change on `main`: if the kit repository is on another branch, `up` starts the
+container but refuses to pin, since a trust-file change in a branch of mints is what CI flags
+(F59). `up` also refuses if something else already answers on 127.0.0.1:8788. `down` keeps the
+volume; `reset` deletes it and the token.
+
+Each kit's `compose.yaml` has its own project name (`mintmark-kit-` and 8 random hex digits), so
+its volume is its own: two kits never share one, whatever their directories are called.
+`setup.sh --fresh` runs the old kit's `container.sh reset` (when Docker is running) and stops
+its local minter before deleting it, so a new kit's container never starts with the old one's
+keys, tokens and serial record.
 - Fake values are obviously fake (`fake-smtp-password-app-host-01`).
 
 ## Done when
@@ -95,6 +105,8 @@ committing the change. `down` keeps the volume; `reset` deletes it and the token
 `mintmark verify` passes in `<dir>/repo`, and `mintmark policy check --data-dir <dir>/minter/data`
 passes with both signatures checked. Go tests run the script in a temporary directory, start
 the local minter, mint, and check that the files pass `verify --base`; they also follow the
-operator guide's "Moving a service" and "Approving a forbidden rotation" against minted files.
-CI's image job runs `container.sh up`, mints through the container and verifies the files, then
-reads its core limit and `memory.swap.max` inside it.
+operator guide's "Moving a service", "Approving a forbidden rotation" and "Replacing the
+minter's signing key" against minted files (the last one reads its `valid-before` example from
+the guide). CI's image job runs `container.sh up`, mints through the container and verifies the
+files, then reads inside it its core limit, `memory.swap.max`, `memory.max`, user, and the
+mounts of `/` (read-only) and `/tmp` (tmpfs, 16m, `noexec,nosuid,nodev`).

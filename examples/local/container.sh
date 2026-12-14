@@ -42,6 +42,10 @@ up)
 		fi
 		mv "$token.new" "$token"
 	fi
+	# Another kit's container (or anything else) on the port would answer for this one.
+	if [ -z "$(dc ps -q mintmark 2>/dev/null)" ] && curl -sS -o /dev/null "$url/v1/signing-key" 2>/dev/null; then
+		die "something is already listening on 127.0.0.1:8788; stop it first"
+	fi
 	dc up -d
 	for _ in $(seq 100); do
 		curl -fsS -o /dev/null "$url/v1/signing-key" 2>/dev/null && break
@@ -51,6 +55,9 @@ up)
 	line=$(dc exec -T mintmark mintmark signing-key show | sed -n 's/^allowed_signers: //p')
 	[ -n "$line" ] || die "signing-key show gave no allowed_signers line"
 	if ! grep -qxF -- "$line" repo/.mintmark/allowed_signers; then
+		# A trust-file change belongs on main, not in a branch of mints (CI flags it there, F59).
+		branch=$(git -C repo symbolic-ref --quiet --short HEAD || true)
+		[ "$branch" = main ] || die "the container is running, but its signing key is not pinned: the pin is committed on main, and repo is on '${branch:-a detached HEAD}'. Check out main and run: $0 up"
 		echo "== pinning the container's signing key (mint-02) in repo/.mintmark/allowed_signers"
 		echo "$line" >>repo/.mintmark/allowed_signers
 		git -C repo add .mintmark/allowed_signers

@@ -147,7 +147,7 @@ jobs:
       # The test kit's minter in its hardened container (compose.yaml, section 7.4): set up as the
       # operator guide says, it mints with its token, and the files pass verify --base. Then what
       # the kernel enforces is read inside the running container, not only what compose asked
-      # for: no core dumps, and no swap (N8, FR-018).
+      # for: no core dumps, no swap, a read-only root and a noexec /tmp (N8, FR-018).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -182,7 +182,7 @@ jobs:
           git add -A && git -c user.name=ci -c user.email=ci@example.com commit -q -m "Mint in the container"
           mintmark verify --base main --repository local/infra
 
-      - name: The running container has no core dumps and no swap
+      - name: The running container has no core dumps, no swap and a read-only root
         run: |
           set -eu
           kit="$RUNNER_TEMP/kit"
@@ -194,5 +194,18 @@ jobs:
           mem=$(inside /usr/bin/cat /sys/fs/cgroup/memory.max)
           [ "$mem" = 268435456 ] || { echo "memory.max is '$mem', want 268435456 (256m)"; exit 1; }
           [ "$(inside /usr/bin/id -u)" = 65532 ] || { echo "the container does not run as 65532"; exit 1; }
+          mounts=$(inside /usr/bin/cat /proc/self/mounts)
+          root=$(echo "$mounts" | awk '$2 == "/" { print $4 }' | tail -n 1)
+          case ",$root," in *,ro,*) ;; *) echo "/ is mounted '$root', want read-only"; exit 1 ;; esac
+          tmp=$(echo "$mounts" | awk '$2 == "/tmp" { print $3 " " $4 }' | tail -n 1)
+          for want in tmpfs nosuid nodev noexec size=16384k; do
+            case " ${tmp//,/ } " in *" $want "*) ;; *) echo "/tmp is '$tmp', want $want"; exit 1 ;; esac
+          done
           "$kit/container.sh" logs | grep -q '"event":"ready"' || { echo "the container never logged ready"; exit 1; }
           "$kit/container.sh" down
+          # setup.sh --fresh deletes the old kit's data volume, so a new kit never inherits it.
+          project=$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")
+          docker volume inspect "${project}_data" >/dev/null || { echo "no volume ${project}_data to begin with"; exit 1; }
+          examples/local/setup.sh --fresh "$kit" >/dev/null
+          if docker volume inspect "${project}_data" >/dev/null 2>&1; then echo "--fresh left ${project}_data behind"; exit 1; fi
+          [ "$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")" != "$project" ] || { echo "the new kit reuses the project name"; exit 1; }

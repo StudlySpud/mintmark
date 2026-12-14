@@ -31,6 +31,10 @@ start)
 	fi
 	command -v mintmark >/dev/null || die "mintmark is not on PATH"
 	command -v curl >/dev/null || die "curl is not on PATH"
+	# Another minter (an older kit's, or one a test left behind) would answer for this one.
+	if curl -sS -o /dev/null "$url/v1/signing-key" 2>/dev/null; then
+		die "something is already listening on 127.0.0.1:8787; stop it first"
+	fi
 	mintmark serve --config "$m/mintmark.yaml" --policy "$kit/repo/.mintmark/policy.yaml" \
 		--sops-config "$kit/repo/.sops.yaml" --data-dir "$m/data" >>"$logfile" 2>&1 &
 	echo $! >"$pidfile"

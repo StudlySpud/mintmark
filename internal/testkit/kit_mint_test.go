@@ -8,8 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // kit is a test kit made by setup.sh, with its minter started by minter.sh.
@@ -129,6 +132,17 @@ const kitMyapp = `{"host":"app-host-01","service":"myapp","secrets":[
 // main, and the host's key decrypts them.
 func TestKit_US6_1_MintAndVerify(t *testing.T) {
 	k := startKit(t)
+	// A second minter.sh start, unaware of the first (as another kit's would be), refuses
+	// rather than report success against the minter already on the port.
+	pidfile := filepath.Join(k.dir, "minter", "serve.pid")
+	pid, _ := os.ReadFile(pidfile)
+	os.Remove(pidfile)
+	if out, err := k.minterSh("start"); err == nil || !strings.Contains(out, "already listening") {
+		t.Errorf("minter.sh start with the port taken: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(pidfile, pid, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	k.git("checkout", "-q", "-b", "mint-myapp")
 	k.mint(kitMyapp)
 	k.commit("Mint myapp's secrets")
@@ -143,7 +157,7 @@ func TestKit_US6_1_MintAndVerify(t *testing.T) {
 		t.Error("app-host-01's key does not decrypt the minted file")
 	}
 	RegisterValue(t, strings.TrimSpace(strings.TrimPrefix(string(out), "MYAPP_JWT_SECRET=")))
-	if st, err := k.minterSh("status"); err != nil || !strings.Contains(st, "ready") {
+	if st, err := k.minterSh("status"); err != nil || !strings.Contains(st, "and ready") {
 		t.Errorf("minter.sh status: %v %s", err, st)
 	}
 	if out, err := k.minterSh("stop"); err != nil || !strings.Contains(out, "stopped") {
@@ -219,4 +233,125 @@ func TestKit_US6_4_ApprovingAForbiddenRotation(t *testing.T) {
 	k.mint(`{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_DATA_KEY","type":"base64","bytes":32,"rotation":"forbidden"}]}`)
 	k.commit("Re-mint again")
 	k.verifyBase(1)
+}
+
+// guideSigningKeyExample is the valid-before line of the operator guide's "Replacing the
+// minter's signing key", read from the guide itself so the example cannot drift from what
+// verify accepts.
+func guideSigningKeyExample(t *testing.T) string {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	guide, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "docs", "operator-guide.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(guide), "\n## Replacing the minter's signing key\n")
+	if !ok {
+		t.Fatal("the operator guide has no \"Replacing the minter's signing key\"")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	m := regexp.MustCompile(`(?m)^\s*(mint-01 namespaces="mintmark/v1",valid-before="[0-9]{14}Z" ssh-ed25519 AAAA\.\.\.)$`).FindStringSubmatch(section)
+	if m == nil {
+		t.Fatalf("the runbook has no valid-before example of the form verify accepts (UTC, ending in Z):\n%s", section)
+	}
+	return m[1]
+}
+
+// TestKit_F34_ReplacingTheSigningKey: the operator guide's "Replacing the minter's signing
+// key", walked against the kit's local minter (signing_key_file): move the key aside, make a
+// new one with ssh-keygen and restart, pin the new line and give the old one the guide's valid-before
+// line. Files the old key minted before the cutoff still verify, a new mint verifies, and a
+// receipt the old key signs after the cutoff is refused. For a copied key the old line is
+// removed, and the files it minted fail until they are re-minted.
+func TestKit_F34_ReplacingTheSigningKey(t *testing.T) {
+	example := guideSigningKeyExample(t)
+	k := startKit(t)
+	k.mint(kitMyapp)
+	k.commit("Mint myapp's secrets with the old key")
+	if res := Verify(t, k.repo); res.Code != 0 {
+		t.Fatalf("verify before the rotation: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
+
+	// Step 1: move the key aside and start the minter, which generates a new one.
+	key := filepath.Join(k.dir, "keys", "minter-signing")
+	oldPub, err := os.ReadFile(key + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond) // minted_at has whole seconds
+	cutoff := time.Now().UTC().Truncate(time.Second)
+	if _, err := k.minterSh("stop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"", ".pub"} {
+		if err := os.Rename(key+s, key+".old"+s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// With signing_key_file the minter generates nothing: the guide's ssh-keygen line.
+	run(t, k.dir, nil, nil, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "mint-01", "-f", key)
+	if out, err := k.minterSh("start"); err != nil || !strings.Contains(out, "and ready") {
+		logs, _ := k.minterSh("logs")
+		t.Fatalf("minter.sh start with a new key: %v\n%s\n%s", err, out, logs)
+	}
+	show := RunEnv(t, k.repo, nil, "signing-key", "show", "--config", filepath.Join(k.dir, "minter", "mintmark.yaml"),
+		"--data-dir", filepath.Join(k.dir, "minter", "data"))
+	newLine, ok := strings.CutPrefix(regexp.MustCompile(`(?m)^allowed_signers: .*$`).FindString(string(show.Stdout)), "allowed_signers: ")
+	if show.Code != 0 || !ok {
+		t.Fatalf("signing-key show: exit %d\n%s%s", show.Code, show.Stdout, show.Stderr)
+	}
+	if strings.Contains(newLine, strings.Fields(string(oldPub))[1]) {
+		t.Fatal("the minter kept its old key")
+	}
+
+	// Steps 2 and 3: pin the new line, and give the old one the guide's valid-before line.
+	oldLine := strings.Replace(example, "ssh-ed25519 AAAA...", strings.TrimSpace(string(oldPub)), 1)
+	oldLine = regexp.MustCompile(`valid-before="[0-9]{14}Z"`).ReplaceAllString(oldLine,
+		`valid-before="`+cutoff.Format("20060102150405")+`Z"`)
+	signers := filepath.Join(k.repo, ".mintmark", "allowed_signers")
+	if err := os.WriteFile(signers, []byte(oldLine+"\n"+newLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k.commit("Replace the minter's signing key")
+	time.Sleep(1100 * time.Millisecond)
+	k.mint(`{"host":"app-host-02","service":"other","secrets":[{"name":"OTHER_TOKEN","type":"hex","bytes":16,"rotation":"allowed"}]}`)
+	k.commit("Mint with the new key")
+	if res := Verify(t, k.repo); res.Code != 0 {
+		t.Fatalf("verify after the rotation: exit %d, want 0 (old receipts before the cutoff and the new key's)\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
+
+	// The old key, used after the cutoff, is refused.
+	if _, err := k.minterSh("stop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"", ".pub"} {
+		if err := os.Rename(key+s, key+".new"+s); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(key+".old"+s, key+s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := k.minterSh("start"); err != nil || !strings.Contains(out, "and ready") {
+		t.Fatalf("minter.sh start with the old key: %v\n%s", err, out)
+	}
+	k.git("checkout", "-q", "-b", "old-key-after-cutoff")
+	k.mint(`{"host":"app-host-02","service":"late","secrets":[{"name":"LATE_TOKEN","type":"hex","bytes":16,"rotation":"allowed"}]}`)
+	k.commit("Mint with the old key after the cutoff")
+	res := Verify(t, k.repo)
+	if res.Code != 1 || !strings.Contains(string(res.Stdout)+string(res.Stderr), "LATE_TOKEN") {
+		t.Fatalf("verify with a receipt the old key signed after the cutoff: exit %d, want 1 naming LATE_TOKEN\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
+
+	// May have been copied: the old line is removed, and everything it minted fails until
+	// re-minted, which is why the runbook says so.
+	k.git("checkout", "-q", "main")
+	if err := os.WriteFile(signers, []byte(newLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k.commit("Remove the copied key")
+	res = Verify(t, k.repo)
+	if res.Code != 1 || !strings.Contains(string(res.Stdout)+string(res.Stderr), "MYAPP_DATA_KEY") {
+		t.Errorf("verify with the old line removed: exit %d, want 1 naming the old key's files\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
 }

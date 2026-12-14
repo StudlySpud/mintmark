@@ -33,7 +33,12 @@ Changes to `docs/reference/test-kit.md` (milestone 3). Everything there stands.
 - `container.sh up` builds the image, and on first run trusts the operator key and issues a
   token through `docker compose run`, the way the operator guide does it, then starts the
   container and pins its generated signing key in the repository's
-  `.mintmark/allowed_signers` with a commit. `reset` removes the container and its volume.
+  `.mintmark/allowed_signers` with a commit on `main` (it refuses to pin from another
+  branch). `reset` removes the container and its volume.
+- `compose.yaml` carries a project name of its own (`mintmark-kit-<8 hex>`), so each kit's
+  volume is its own; `setup.sh --fresh` resets the old kit's container and stops its minter
+  before deleting it. `minter.sh start` and `container.sh up` refuse when something already
+  answers on their port.
 - The policy's `sops_config_file` is `/repo/.sops.yaml`, as the container mounts it; `minter.sh`
   passes `--sops-config repo/.sops.yaml` to the local process.
 - Still no minted file or receipt is made by the script.
