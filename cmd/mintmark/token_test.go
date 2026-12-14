@@ -324,6 +324,35 @@ func TestToken_WrongUserRefused(t *testing.T) {
 	}
 }
 
+// TestToken_WrongUserCommandsRefuse: create, revoke and revoke --all run as another user than
+// the data directory's owner refuse and write nothing (Phase 5 re-review R1).
+func TestToken_WrongUserCommandsRefuse(t *testing.T) {
+	e := newTokenEnv(t)
+	r := e.create(t, "--name", "agent", "--hosts", "app-host-01")
+	wantCode(t, r, 0, "create as the owner")
+	id := createdID(t, r)
+	path := filepath.Join(e.data, tokens.StoreFile)
+	before := mustReadFile(t, path)
+	orig := geteuid
+	t.Cleanup(func() { geteuid = orig })
+	geteuid = func() int { return orig() + 1 }
+	for _, c := range []struct {
+		what string
+		run  func() result
+	}{
+		{"create", func() result { return e.create(t, "--name", "agent-2", "--hosts", "app-host-01") }},
+		{"revoke", func() result { return mm(t, "token", "revoke", "--data-dir", e.data, id) }},
+		{"revoke --all", func() result { return mm(t, "token", "revoke", "--all", "--yes", "--data-dir", e.data) }},
+	} {
+		res := c.run()
+		wantCode(t, res, 1, c.what)
+		wantOut(t, res, c.what, "docker exec without -u")
+	}
+	if string(mustReadFile(t, path)) != string(before) {
+		t.Fatal("a command run as another user changed tokens.json")
+	}
+}
+
 // TestToken_WritableStoreRefused: a token file others can write is refused by the commands
 // (Phase 5 review L2), and never rewritten.
 func TestToken_WritableStoreRefused(t *testing.T) {

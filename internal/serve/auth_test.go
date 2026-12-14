@@ -175,6 +175,7 @@ func TestServe_5_4_OneUnauthorizedForAll(t *testing.T) {
 	if !authenticated(t, m, good) {
 		t.Fatal("the good token was refused")
 	}
+	m.WaitEvents("mint", len(cases)+1)
 	refused := 0
 	for _, l := range logLines(t, m, "mint") {
 		if l["error"] == "unauthorized" {
@@ -248,14 +249,14 @@ func TestServe_TokenStoreUnreadableNotReady(t *testing.T) {
 			t.Fatalf("mint with the store unreadable: %d %s, want 503 not_ready", r.Status, r.Body)
 		}
 	}
-	if n := len(logLines(t, m, "token_store_unreadable")); n != 1 {
+	if n := m.WaitEvents("token_store_unreadable", 1); n != 1 {
 		t.Errorf("%d token_store_unreadable lines, want 1:\n%s", n, m.Output())
 	}
 	writeReplace(t, path, good)
 	if !authenticated(t, m, tok) {
 		t.Fatal("token refused after the store was restored")
 	}
-	if n := len(logLines(t, m, "token_store_readable")); n != 1 {
+	if n := m.WaitEvents("token_store_readable", 1); n != 1 {
 		t.Errorf("%d token_store_readable lines, want 1", n)
 	}
 	if string(mustRead(t, path)) != string(good) {
@@ -284,6 +285,7 @@ func TestServe_TokenStoreWritableRefused(t *testing.T) {
 	if r := m.Mint(tok, []byte(`{}`)); r.Status != 503 {
 		t.Fatalf("mint with a world-writable store: %d %s, want 503", r.Status, r.Body)
 	}
+	m.WaitEvents("token_store_unreadable", 2)
 	lines := logLines(t, m, "token_store_unreadable")
 	if len(lines) != 2 || !strings.Contains(asString(lines[0]["reason"]), "chmod 600") ||
 		!strings.Contains(asString(lines[0]["action"]), "revoke again") {
@@ -319,7 +321,7 @@ func TestServe_TokenStoreUnreadableAtStart(t *testing.T) {
 	f := newFixture(t)
 	writeReplace(t, filepath.Join(f.data, tokens.StoreFile), []byte(`not json`))
 	m := f.start()
-	if n := len(logLines(t, m, "token_store_unreadable")); n != 1 {
+	if n := m.WaitEvents("token_store_unreadable", 1); n != 1 {
 		t.Errorf("%d token_store_unreadable lines at startup, want 1:\n%s", n, m.Output())
 	}
 }

@@ -180,8 +180,10 @@ that, CI checks everything against the keys the base branch holds.
    revoke. It holds the token store `tokens.json`, the trusted operator keys, the minter's
    signing key and the policy serial record. A lost or damaged `tokens.json` cannot be rebuilt:
    without a backup, every agent needs a new token
-   ([Recovering an unreadable token store](#recovering-an-unreadable-token-store)). Keep the
-   backup as private as the minter: whoever can restore it can bring revoked tokens back.
+   ([Recovering an unreadable token store](#recovering-an-unreadable-token-store)). The backup
+   holds the minter's **private signing key** (unless you supply it with `signing_key_file`):
+   whoever can read it can sign receipts as the minter. Encrypt the backup and keep it as private
+   as the minter itself; it can also bring revoked tokens back if restored carelessly.
 
 **How to tell it worked:** `mintmark policy check --data-dir <minter data dir>` reports both
 signatures valid; `mintmark verify` passes; the CI run of step 4 passes.
@@ -500,12 +502,18 @@ so nothing is lost until you act.
    - "writable by group or others": `docker exec mintmark chmod 600 /data/tokens.json`. Anyone who
      can write the file could add a token of their own, so check nobody did:
      `docker exec mintmark mintmark token list`, and revoke any token you did not issue.
-   - "permission denied": the file belongs to another user, usually because a token command ran
-     with `docker exec -u root`. Give it back to the minter's user:
-     `docker exec -u root mintmark chown 65532:65532 /data/tokens.json /data/tokens.lock`.
+   - "permission denied": the file belongs to another user, usually because it was restored or
+     edited as root. Give the token files back to the minter's user:
+     `docker exec -u root mintmark chown 65532:65532 /data/tokens.json /data/tokens.lock /data/token-usage.json`.
    - Anything else (not valid, a duplicate, a field out of bounds): the file is damaged. Go on.
-2. **Restore `tokens.json` from your backup** of the data directory, as the minter's user, mode
-   0600. The minter reads it on the next request; no restart.
+2. **Restore `tokens.json` from your backup** of the data directory. The minter reads it on the
+   next request; no restart. A file copied in from the host belongs to whoever copied it, so give
+   it to the minter's user and mode 0600:
+
+   ```bash
+   docker exec -u root mintmark chown 65532:65532 /data/tokens.json
+   docker exec mintmark chmod 600 /data/tokens.json
+   ```
 3. **Revoke again everything revoked since the backup was taken.** A backup is a copy from the
    past: a token revoked after it, including every token an emergency stop revoked, is active
    again in the restored copy, and the minter accepts it. Run
@@ -521,9 +529,10 @@ Mintmark, can recover a token from its hash. Start a new store instead:
    `docker exec mintmark mv /data/tokens.json /data/tokens.json.broken`. The minter reads a
    missing store as an empty one on the next request: it is ready again, and every old token is
    refused with `401`.
-2. **Issue a new token for each agent** ([Issuing a token](#issuing-a-token)) and replace the token
-   wherever the agent reads it. Old names can be used again, since the record of them is gone;
-   new names make the logs easier to follow.
+2. **Issue a new token for each agent** ([Issuing a token](#issuing-a-token)), with a new name
+   (`agent-cloud-2` for `agent-cloud`), and replace the token wherever the agent reads it. Never
+   reuse an old name: receipts record the name of the token that asked, so a name must always
+   mean one credential (F19), and the old names are still in `tokens.json.broken`.
 
 Every old token stops working the moment the file is moved aside, so this is also a safe
 emergency stop when `revoke --all` itself cannot run.

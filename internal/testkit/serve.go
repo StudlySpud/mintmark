@@ -267,6 +267,26 @@ func (m *Minter) LogEvents() []string {
 	return evs
 }
 
+// WaitEvents waits up to 5 seconds until the log holds at least n lines of event, and returns
+// how many it holds. The minter logs before it answers, but its output reaches the test through
+// a pipe copied by another goroutine, so a line can arrive after the response: a test counting
+// lines of a running minter waits for them with this rather than reading the log at once.
+func (m *Minter) WaitEvents(event string, n int) int {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		count := 0
+		for _, e := range m.LogEvents() {
+			if e == event {
+				count++
+			}
+		}
+		if count >= n || time.Now().After(deadline) {
+			return count
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Response is one HTTP exchange with the minter.
 type Response struct {
 	Status int

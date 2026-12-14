@@ -100,6 +100,9 @@ func parseExpiry(s string) (time.Duration, bool) {
 	return d, d >= minExpiry && d <= maxExpiry
 }
 
+// geteuid is the effective user id, a variable so a test can run the commands as another user.
+var geteuid = os.Geteuid
+
 // checkOwner refuses a token command that writes as a user other than the data directory's
 // owner, the minter's user: the files it wrote would be that user's, mode 0600, and the minter
 // could no longer read them (Phase 5 review L3).
@@ -164,7 +167,7 @@ func runTokenCreate(args []string, stdout, stderr io.Writer) int {
 		life = d
 	}
 	dataDir := orDefault(data, serve.DefaultDataDir)
-	if err := checkOwner(dataDir, os.Geteuid()); err != nil {
+	if err := checkOwner(dataDir, geteuid()); err != nil {
 		fmt.Fprintf(stderr, "%s: %v. Nothing was created.\n", fs.Name(), err)
 		return exitFailed
 	}
@@ -335,7 +338,7 @@ func runTokenRevoke(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	dataDir := orDefault(data, serve.DefaultDataDir)
-	if err := checkOwner(dataDir, os.Geteuid()); err != nil {
+	if err := checkOwner(dataDir, geteuid()); err != nil {
 		fmt.Fprintf(stderr, "%s: %v. Nothing was changed.\n", fs.Name(), err)
 		return exitFailed
 	}
