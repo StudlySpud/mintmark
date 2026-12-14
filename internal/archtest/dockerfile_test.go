@@ -84,22 +84,37 @@ func TestRenovate_BaseImagesGrouped(t *testing.T) {
 			MatchDepTypes []string `json:"matchDepTypes"`
 			GroupName     string   `json:"groupName"`
 			PinDigests    *bool    `json:"pinDigests"`
+			Schedule      []string `json:"schedule"`
+			MatchUpdate   []string `json:"matchUpdateTypes"`
+			Automerge     *bool    `json:"automerge"`
 		} `json:"packageRules"`
+		Automerge *bool `json:"automerge"`
 	}
 	if err := json.Unmarshal([]byte(readFile(t, "renovate.json")), &cfg); err != nil {
 		t.Fatal(err)
 	}
+	if cfg.Automerge == nil || *cfg.Automerge {
+		t.Error("renovate.json does not turn automerge off by default (N10)")
+	}
 	bases, image, tool := -1, -1, -1
 	imageGroup, toolGroup := "", ""
+	var baseSchedule, toolSchedule []string
 	for i, r := range cfg.PackageRules {
+		if r.Automerge != nil && *r.Automerge {
+			// Only digest-only bumps of the Dockerfile's bases merge automatically (N10).
+			if !slices.Equal(r.MatchManagers, []string{"dockerfile"}) ||
+				!slices.Equal(r.MatchUpdate, []string{"digest", "pinDigest"}) || len(r.MatchDepNames) != 0 {
+				t.Errorf("rule %d automerges more than digest-only base image bumps", i)
+			}
+		}
 		if slices.Contains(r.MatchManagers, "dockerfile") && r.GroupName != "" && r.PinDigests != nil && *r.PinDigests {
-			bases = i
+			bases, baseSchedule = i, r.Schedule
 		}
 		if slices.Contains(r.MatchDepNames, "go") {
 			if !slices.Equal(r.MatchManagers, []string{"gomod"}) || !slices.Equal(r.MatchDepTypes, []string{"toolchain"}) {
 				t.Error("a rule matching go is not limited to go.mod's toolchain directive")
 			}
-			tool, toolGroup = i, r.GroupName
+			tool, toolGroup, toolSchedule = i, r.GroupName, r.Schedule
 		}
 		if slices.Contains(r.MatchDepNames, "golang") {
 			image, imageGroup = i, r.GroupName
@@ -107,6 +122,9 @@ func TestRenovate_BaseImagesGrouped(t *testing.T) {
 	}
 	if bases < 0 {
 		t.Error("renovate.json has no rule grouping the dockerfile bases with pinDigests")
+	}
+	if len(baseSchedule) != 1 || !slices.Equal(baseSchedule, toolSchedule) {
+		t.Error("the base images and go.mod's toolchain are not on the same monthly schedule")
 	}
 	if image < 0 || tool < 0 || imageGroup == "" || imageGroup != toolGroup {
 		t.Error("renovate.json does not group the golang image with go.mod's toolchain directive")

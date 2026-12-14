@@ -1688,9 +1688,15 @@ Two kinds of problem, handled differently:
 - **N9 (must).** Response headers: `Cache-Control: no-store` on every response; no server or
   version banner.
 - **N10 (must). Supply chain:** dependencies pinned and locked; the image built in CI from a
-  tagged release; an SBOM published with each release. **Updates** to Go modules, CI actions
-  and the pinned tool versions arrive as Renovate pull requests and pass CI like any change;
-  none merges automatically. Renovate groups the SOPS Go module and the `sops` command line into
+  tagged release; an SBOM published with each release. One named exception: the image's
+  distribution packages (`openssh-client`, N8) are installed at their current Debian version,
+  not pinned, so each build takes Debian's security fixes; a pinned version can vanish from the
+  mirror and break the build. What an operator runs stays fixed and reviewable, because a
+  released image is identified by its digest (N11, milestone 7). **Updates** to Go modules, CI
+  actions and the pinned tool versions arrive as Renovate pull requests and pass CI like any
+  change. The image's base images are grouped into one pull request a month; one that only moves
+  a base image's digest (the same tag, rebuilt upstream) merges automatically once CI passes.
+  Nothing else merges automatically. Renovate groups the SOPS Go module and the `sops` command line into
   one pull request, so they always move together. **SOPS upgrades** follow a written
   runbook (section 13): read the upstream release notes, move the Go module and the `sops`
   command line used in tests to the same new version together, pass the full test suite
@@ -2597,7 +2603,9 @@ own changes are in `CHANGELOG.md`.
   not name (F22). The image is Debian slim with `openssh-client` from Debian's packages, rather
   than distroless with hand-copied `ssh-keygen` libraries: mainstream, updated packages over a
   smaller but hand-maintained image; the hardening stays in how it runs (N8, section 7.4).
-  Decided while starting milestone 4.
+  Its Debian packages are a named exception to pinning, and base images update monthly, with
+  digest-only bumps merging automatically on a green build (N10). Decided while starting
+  milestone 4.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

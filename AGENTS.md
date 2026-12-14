@@ -104,7 +104,8 @@ is recorded in
 - **Nothing specific to one person's infrastructure.** Examples use generic names (`app-host-01`,
   `myapp`, `mint.example.com`).
 - **Minted-file fixtures keep LF line endings.** `.gitattributes` protects them; do not change it.
-- **Dependencies are pinned** and kept to what the product spec needs.
+- **Dependencies are pinned** and kept to what the product spec needs. The one named exception
+  is the image's Debian packages, installed at Debian's current version (product spec N10).
 - **Document as you build.** A milestone is not done until its as-built documentation is: its
   contracts copied into `docs/reference/`, and the README and operator guide updated for what
   it shipped (product spec section 14). Follow-ups that belong to a later milestone go in a

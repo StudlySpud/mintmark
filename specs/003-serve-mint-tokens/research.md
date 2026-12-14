@@ -150,7 +150,10 @@ no setuid or setgid file (with a control on the base image). Decided with the op
 a smaller distroless image with hand-copied libraries (product spec N8 changed first). The kit's
 `compose.yaml` follows section 7.4's reference entry (read-only, `cap_drop: [ALL]`,
 `no-new-privileges`, `ulimits.core: 0`). A CI job builds the image and runs a mint through it,
-checking that `ssh-keygen -Y sign` works under these restrictions. Renovate pins the two base
+checking that `ssh-keygen -Y sign` works under these restrictions. `openssh-client` is not
+pinned to a Debian version, the named exception in N10 (decided with the operator after the
+Phase 1 re-review): a rebuild takes Debian's security fixes, and released images are identified
+by digest. Renovate pins the two base
 images (N10), and moves the `golang` image together with go.mod's toolchain. The published, signed image is milestone 7's and reuses this file.
 
 **Alternatives**: building `ssh-keygen` from OpenSSH source `--without-openssl` and fully static
