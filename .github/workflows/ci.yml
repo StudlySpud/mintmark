@@ -116,6 +116,20 @@ jobs:
             || { echo "the image does not run as 65532"; exit 1; }
           [ "$(docker run --rm --entrypoint /usr/bin/id mintmark:ci -u)" = "65532" ] \
             || { echo "the image's process is not uid 65532"; exit 1; }
-          if docker run --rm --read-only --entrypoint /usr/bin/touch mintmark:ci /probe 2>/dev/null; then
+          # As root, so only --read-only can stop the write; the control without it must succeed,
+          # or the check proves nothing.
+          docker run --rm --user 0 --entrypoint /usr/bin/touch mintmark:ci /probe \
+            || { echo "control: root could not write / even without --read-only"; exit 1; }
+          if docker run --rm --read-only --user 0 --entrypoint /usr/bin/touch mintmark:ci /probe 2>/dev/null; then
             echo "the root filesystem is writable under --read-only"; exit 1
           fi
+
+      - name: The image has no setuid or setgid files
+        run: |
+          set -eu
+          suid() { docker run --rm --user 0 --entrypoint /usr/bin/find "$1" / -xdev -perm /6000 -type f; }
+          base=$(sed -n 's/^FROM \(debian:[^ ]*\).*/\1/p' Dockerfile)
+          # Control: the same find does see the base image's setuid files.
+          [ -n "$(suid "$base")" ] || { echo "control: find saw no setuid files in $base"; exit 1; }
+          left=$(suid mintmark:ci)
+          [ -z "$left" ] || { echo "setuid or setgid files remain:"; echo "$left"; exit 1; }

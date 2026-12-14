@@ -140,10 +140,13 @@ settings of 7.4 add the rest of N8 (R9).
 **Decision**: a two-stage `Dockerfile` at the repository root: build the static binary in a
 Go image pinned by digest; final stage `debian:13.x-slim` pinned by digest, with
 `openssh-client` installed by `apt` (Debian's own package and its security updates), a system
-user 65532 (ssh-keygen looks its user up), `/data` its only volume, entrypoint `/mintmark`,
-command `serve`. Hardening is in how it runs (7.4), and CI checks it: signing with the image's
-`ssh-keygen` under `--read-only --cap-drop ALL`, uid 65532, and a root filesystem that cannot be
-written. Decided with the operator after the Phase 1 review: mainstream, updated packages over
+user 65532 (ssh-keygen looks its user up), every setuid and setgid bit stripped and
+`ssh-keysign` removed (so the image is safe even run without `no-new-privileges`), a `/data`
+directory owned by that user but no `VOLUME` (a missing mount fails loudly on the read-only
+root), entrypoint `/mintmark`, command `serve`. Hardening is in how it runs (7.4), and CI checks
+it: signing with the image's `ssh-keygen` under `--read-only --cap-drop ALL`, uid 65532, a root
+filesystem that even root cannot write under `--read-only` (with a control run without it), and
+no setuid or setgid file (with a control on the base image). Decided with the operator after the Phase 1 review: mainstream, updated packages over
 a smaller distroless image with hand-copied libraries (product spec N8 changed first). The kit's
 `compose.yaml` follows section 7.4's reference entry (read-only, `cap_drop: [ALL]`,
 `no-new-privileges`, `ulimits.core: 0`). A CI job builds the image and runs a mint through it,

@@ -205,7 +205,8 @@ func (m *Minter) Wait(d time.Duration) int {
 	}
 }
 
-// Stop sends SIGTERM, waits up to 15 seconds (then kills), and returns the exit code. Calling it
+// Stop sends SIGTERM to the server's process group, so a child such as ssh-keygen is not left
+// behind, waits up to 15 seconds (then kills the group), and returns the exit code. Calling it
 // again returns the same code.
 func (m *Minter) Stop() int {
 	m.mu.Lock()
@@ -216,7 +217,7 @@ func (m *Minter) Stop() int {
 		select {
 		case <-m.done:
 		default:
-			_ = m.cmd.Process.Signal(syscall.SIGTERM)
+			_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-m.done:
 			case <-time.After(15 * time.Second):

@@ -42,8 +42,9 @@ func TestDockerfile_GoMatchesToolchain(t *testing.T) {
 
 // TestDockerfile_FinalStage_N8: the final stage is Debian slim with ssh-keygen from Debian's
 // openssh-client package (invariant 2: the minter signs through it; research R9), runs as the
-// non-root user 65532, which exists so ssh-keygen can look it up, keeps /data as its writable
-// volume, and starts mintmark serve (N23).
+// non-root user 65532, which exists so ssh-keygen can look it up, strips every setuid and setgid
+// bit and removes ssh-keysign (N8), declares no VOLUME so a missing /data mount fails loudly,
+// and starts mintmark serve (N23).
 func TestDockerfile_FinalStage_N8(t *testing.T) {
 	s := readFile(t, "Dockerfile")
 	i := strings.LastIndex(s, "\nFROM ")
@@ -53,7 +54,9 @@ func TestDockerfile_FinalStage_N8(t *testing.T) {
 	final := s[i:]
 	for _, want := range []string{
 		"FROM debian:", "-slim@sha256:", "apt-get install -y --no-install-recommends openssh-client",
-		"rm -rf /var/lib/apt/lists/*", "--uid 65532", "USER 65532:65532", `VOLUME ["/data"]`,
+		"rm -rf /var/lib/apt/lists/*", "--uid 65532", "USER 65532:65532",
+		"rm -f /usr/lib/openssh/ssh-keysign", "find / -xdev -perm /6000 -type f -exec chmod a-s {} +",
+		"install -d -o 65532 -g 65532 -m 0700 /data",
 		`ENTRYPOINT ["/mintmark"]`, `CMD ["serve"]`,
 	} {
 		if !strings.Contains(final, want) {
@@ -63,17 +66,22 @@ func TestDockerfile_FinalStage_N8(t *testing.T) {
 	if strings.Contains(final, "USER root") || strings.Contains(final, "USER 0") {
 		t.Error("the final stage runs as root")
 	}
+	if strings.Contains(final, "\nVOLUME") {
+		t.Error("the final stage declares a VOLUME, so a missing /data mount would not fail")
+	}
 }
 
 // TestRenovate_BaseImagesGrouped: Renovate raises the Dockerfile's bases as one grouped pull
-// request with digests pinned (N10), and the golang image together with go.mod's toolchain, in
-// a rule after the base-image one so it wins (Renovate applies later rules over earlier), so
-// TestDockerfile_GoMatchesToolchain can hold on every update.
+// request with digests pinned (N10), and the golang image together with go.mod's toolchain
+// directive (not its go directive, the minimum Go version), in rules after the base-image one so
+// they win (Renovate applies later rules over earlier), so TestDockerfile_GoMatchesToolchain can
+// hold on every update.
 func TestRenovate_BaseImagesGrouped(t *testing.T) {
 	var cfg struct {
 		PackageRules []struct {
 			MatchManagers []string `json:"matchManagers"`
 			MatchDepNames []string `json:"matchDepNames"`
+			MatchDepTypes []string `json:"matchDepTypes"`
 			GroupName     string   `json:"groupName"`
 			PinDigests    *bool    `json:"pinDigests"`
 		} `json:"packageRules"`
@@ -81,22 +89,29 @@ func TestRenovate_BaseImagesGrouped(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, "renovate.json")), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	bases, gotool := -1, -1
+	bases, image, tool := -1, -1, -1
+	imageGroup, toolGroup := "", ""
 	for i, r := range cfg.PackageRules {
 		if slices.Contains(r.MatchManagers, "dockerfile") && r.GroupName != "" && r.PinDigests != nil && *r.PinDigests {
 			bases = i
 		}
-		if slices.Contains(r.MatchDepNames, "golang") && slices.Contains(r.MatchDepNames, "go") && r.GroupName != "" {
-			gotool = i
+		if slices.Contains(r.MatchDepNames, "go") {
+			if !slices.Equal(r.MatchManagers, []string{"gomod"}) || !slices.Equal(r.MatchDepTypes, []string{"toolchain"}) {
+				t.Error("a rule matching go is not limited to go.mod's toolchain directive")
+			}
+			tool, toolGroup = i, r.GroupName
+		}
+		if slices.Contains(r.MatchDepNames, "golang") {
+			image, imageGroup = i, r.GroupName
 		}
 	}
 	if bases < 0 {
 		t.Error("renovate.json has no rule grouping the dockerfile bases with pinDigests")
 	}
-	if gotool < 0 {
-		t.Error("renovate.json does not group the golang image with go.mod's Go toolchain")
+	if image < 0 || tool < 0 || imageGroup == "" || imageGroup != toolGroup {
+		t.Error("renovate.json does not group the golang image with go.mod's toolchain directive")
 	}
-	if bases >= 0 && gotool >= 0 && gotool < bases {
-		t.Error("the golang/go rule comes before the base-image rule, so it does not win")
+	if bases >= 0 && (image < bases || tool < bases) {
+		t.Error("a golang/go rule comes before the base-image rule, so it does not win")
 	}
 }

@@ -1,12 +1,14 @@
 package testkit
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -143,15 +145,31 @@ func TestRunServe_ExitCodeAndOutput(t *testing.T) {
 
 var (
 	fakeOnce sync.Once
+	fakeDir  string
 	fakeBin  string
 	fakeErr  error
 )
 
-// fakeServe builds testdata/fakeserve once.
+// TestMain removes the fakeserve build, if one was made, once the package's tests are done.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fakeDir != "" {
+		_ = os.RemoveAll(fakeDir)
+	}
+	os.Exit(code)
+}
+
+// fakeServe builds testdata/fakeserve once, into a directory TestMain removes.
 func fakeServe(t *testing.T) string {
 	t.Helper()
 	fakeOnce.Do(func() {
-		fakeBin = filepath.Join(os.TempDir(), fmt.Sprintf("mintmark-fakeserve-%d", os.Getpid()))
+		dir, err := os.MkdirTemp("", "mintmark-fakeserve-")
+		if err != nil {
+			fakeErr = err
+			return
+		}
+		fakeDir = dir
+		fakeBin = filepath.Join(dir, "fakeserve")
 		out, err := exec.Command("go", "build", "-o", fakeBin, "./testdata/fakeserve").CombinedOutput()
 		if err != nil {
 			fakeErr = fmt.Errorf("%v\n%s", err, out)
@@ -208,6 +226,44 @@ func TestStartServe_NotListeningIsNotReady(t *testing.T) {
 	if !callFatal(f, func() { StartServe(f, fakeOpts(t, "silent")) }) {
 		t.Fatal("StartServe took a server that never logged ready")
 	}
+}
+
+// TestStop_SignalsTheGroup: Stop's SIGTERM reaches the server's children too, so a child
+// such as ssh-keygen is not orphaned when the server exits cleanly (re-review nit 4).
+func TestStop_SignalsTheGroup(t *testing.T) {
+	m := StartServe(t, fakeOpts(t, "orphan"))
+	var child struct {
+		Event string `json:"event"`
+		Pid   int    `json:"child_pid"`
+	}
+	for _, l := range strings.Split(string(m.Output()), "\n") {
+		if json.Unmarshal([]byte(l), &child) == nil && child.Event == "child_started" {
+			break
+		}
+	}
+	if child.Pid == 0 {
+		t.Fatal("fakeserve logged no child_pid")
+	}
+	m.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for alive(child.Pid) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(child.Pid, syscall.SIGKILL)
+			t.Fatal("the server's child outlived Stop")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// alive reports whether pid is a running process (a zombie counts as gone).
+func alive(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	return i < 0 || i+2 >= len(s) || s[i+2] != 'Z'
 }
 
 // TestStop_KillsChildrenAndReturns: a server whose child holds the output pipe open and which

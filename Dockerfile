@@ -21,15 +21,21 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mintmark ./cmd/min
 
 FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # ssh-keygen looks its user up (getpwuid), so the minter's uid has an entry; no home, no login.
+# No file keeps a setuid or setgid bit (su, mount, passwd, ...), and ssh-keysign, which only
+# host-based ssh logins use, is removed: the image stays safe even when run without
+# no-new-privileges (N8). CI checks that none remain.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client \
  && rm -rf /var/lib/apt/lists/* \
+ && rm -f /usr/lib/openssh/ssh-keysign \
+ && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
  && useradd --system --uid 65532 --user-group --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin mintmark \
  && install -d -o 65532 -g 65532 -m 0700 /data
 COPY --from=build /out/mintmark /mintmark
 USER 65532:65532
-VOLUME ["/data"]
+# No VOLUME for /data: run read-only without a /data mount and the minter fails loudly at
+# startup, rather than writing to an anonymous volume that the next container loses.
 EXPOSE 8080
 ENTRYPOINT ["/mintmark"]
 CMD ["serve"]

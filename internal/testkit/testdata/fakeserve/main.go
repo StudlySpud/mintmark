@@ -5,6 +5,7 @@
 //	ok      log a ready event, serve /v1/signing-key
 //	hang    log a ready event, accept connections and never answer
 //	child   as ok, plus a child process that holds stdout open and ignores SIGTERM
+//	orphan  as ok, plus a child process (pid logged as child_pid) that outlives a clean exit
 //	silent  serve but never log a ready event
 package main
 
@@ -52,6 +53,12 @@ func main() {
 		c := exec.Command("sleep", "300")
 		c.Stdout = os.Stdout
 		_ = c.Start()
+	}
+	if mode == "orphan" {
+		c := exec.Command("sleep", "300")
+		if err := c.Start(); err == nil {
+			fmt.Printf("{\"event\":\"child_started\",\"child_pid\":%d}\n", c.Process.Pid)
+		}
 	}
 	if mode != "silent" {
 		fmt.Println(`{"event":"ready"}`)

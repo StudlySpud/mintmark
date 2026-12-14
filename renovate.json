@@ -28,8 +28,15 @@
       "groupName": "container base images"
     },
     {
-      "description": "The golang builder image and go.mod's Go toolchain move together in one pull request, so TestDockerfile_GoMatchesToolchain holds on every update. Listed after the base-image rule so it wins for golang.",
-      "matchDepNames": ["golang", "go"],
+      "description": "The golang builder image moves with go.mod's toolchain directive in one pull request, so TestDockerfile_GoMatchesToolchain holds on every update. Listed after the base-image rule so it wins for golang.",
+      "matchDepNames": ["golang"],
+      "groupName": "go toolchain"
+    },
+    {
+      "description": "go.mod's toolchain directive only, not its go directive (the minimum Go version), joins the golang image's pull request.",
+      "matchManagers": ["gomod"],
+      "matchDepNames": ["go"],
+      "matchDepTypes": ["toolchain"],
       "groupName": "go toolchain"
     }
   ]

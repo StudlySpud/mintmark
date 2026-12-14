@@ -1680,7 +1680,7 @@ Two kinds of problem, handled differently:
   image: a mainstream base (Debian slim, pinned by digest) with only the packages the minter needs,
   installed from the distribution so they get its security updates (`openssh-client`, for
   `ssh-keygen`, invariant 2). Hand-copied binaries and libraries are avoided: they drift from
-  any upstream and no package manager updates them. At startup the minter makes itself non-dumpable
+  any upstream and no package manager updates them. The image keeps no setuid or setgid file. At startup the minter makes itself non-dumpable
   and sets its core-dump limit to zero, whatever the host's settings, so plaintext held briefly
   in memory (F8) never reaches a crash dump, and other unprivileged processes cannot attach to
   it and read its memory. Root on the host still can; that is outside what any process can
