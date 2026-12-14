@@ -43,7 +43,9 @@ Admin events carry: `token_id`, `token_name`, `hosts`, `expires` (create, rotate
 
 `config_reload`: `outcome` (`applied`, `refused`, `needs_restart`), `files` changed, and for
 trust: `serial`, `policy_sha256`, `sops_config_sha256`, signers; for refusals `reason`.
-`policy_rejected`: `reasons` (milestone 4's not-ready reasons), the hashes of the rejected files.
+`policy_rejected`: `reasons` (milestone 4's not-ready reasons), `files` changed, the hashes of the
+rejected files (`policy_sha256`, `sops_config_sha256`), and `kept`: when a trust stays in force, also
+`kept_serial`, `kept_policy_sha256` and `kept_sops_config_sha256` naming it.
 
 ## Files
 

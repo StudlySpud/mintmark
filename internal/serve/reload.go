@@ -30,6 +30,13 @@ type reloadMemory struct {
 	trustSeen   []hashedFile // the trust inputs as last read
 	trustLoaded bool         // those inputs loaded; false: the loop tries them again each pass
 	trustFailed string       // the trust failure last logged (inputs and reasons), logged once
+	inForce     keptTrust    // the trust in force, for policy_rejected; zero when none
+}
+
+// keptTrust names the trust in force in a policy_rejected line (phase 3 review L2).
+type keptTrust struct {
+	serial                   uint64
+	policySHA256, sopsSHA256 string
 }
 
 // hashedFile is one file's path and the hash of its content, or a marker when it is missing
@@ -106,10 +113,12 @@ func (s *Server) reloadTrust() {
 		return
 	}
 	s.rl.trustSeen = in
+	// Not loaded until the swap below is done: a pass interrupted part-way is retried by the
+	// next (phase 3 review L1).
+	s.rl.trustLoaded = false
 	wasReady := s.ready()
 	loaded, reasons := s.tryLoadTrust()
 	if len(reasons) > 0 {
-		s.rl.trustLoaded = false
 		if !wasReady {
 			s.setNotReady(reasons)
 		}
@@ -118,21 +127,32 @@ func (s *Server) reloadTrust() {
 			return
 		}
 		s.rl.trustFailed = key
-		kept := "none: the minter stays not ready"
+		fields := []Field{F("reasons", reasons), F("files", nonNil(changed)),
+			F("policy_sha256", in[0].hash), F("sops_config_sha256", in[2].hash)}
 		if wasReady {
-			kept = "the policy and .sops.yaml in force"
+			k := s.rl.inForce
+			fields = append(fields, F("kept", "the policy and .sops.yaml in force"), F("kept_serial", k.serial),
+				F("kept_policy_sha256", k.policySHA256), F("kept_sops_config_sha256", k.sopsSHA256))
+		} else {
+			fields = append(fields, F("kept", "none: the minter stays not ready"))
 		}
-		s.log.Warn("policy_rejected", F("reasons", reasons), F("files", nonNil(changed)),
-			F("policy_sha256", in[0].hash), F("sops_config_sha256", in[2].hash), F("kept", kept))
+		s.log.Warn("policy_rejected", fields...)
 		return
 	}
-	s.rl.trustLoaded, s.rl.trustFailed = true, ""
+	s.rl.trustFailed = ""
 	s.log.Info("config_reload", F("outcome", "applied"), F("files", nonNil(changed)),
 		F("serial", loaded.Policy.Serial), F("policy_sha256", loaded.PolicyAt.SHA256), F("sops_config_sha256", loaded.SopsAt.SHA256),
 		F("policy_signer", loaded.PolicyAt.Signer), F("sops_config_signer", loaded.SopsAt.Signer))
 	if !wasReady {
 		s.logReady(loaded)
 	}
+	s.putInForce(loaded)
+	s.rl.trustLoaded = true
+}
+
+// putInForce swaps loaded in as the trust and remembers what it is for later log lines.
+func (s *Server) putInForce(loaded *policy.Loaded) {
+	s.rl.inForce = keptTrust{loaded.Policy.Serial, loaded.PolicyAt.SHA256, loaded.SopsAt.SHA256}
 	s.swapTrust(newTrustRef(loaded))
 }
 

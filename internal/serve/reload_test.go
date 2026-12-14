@@ -169,11 +169,17 @@ func TestReload_US3_AC2_RejectedPolicyKeepsLast(t *testing.T) {
 			tok := f.storeToken("agent", nil)
 			m := f.start()
 			before := recipientsOf(t, m, tok)
+			keptSerial, keptSHA := policySerial(t, f), fileSHA(t, f.repo.Path(".mintmark/policy.yaml"))
+			keptSops := fileSHA(t, f.repo.Path(".sops.yaml"))
 			c.deploy(t, f)
 			ev := hup(t, m, "policy_rejected")
 			if !strings.Contains(asString(ev["reasons"]), c.want) || ev["kept"] != "the policy and .sops.yaml in force" ||
 				ev["sops_config_sha256"] != fileSHA(t, f.repo.Path(".sops.yaml")) {
 				t.Fatalf("policy_rejected naming %q: %v", c.want, ev)
+			}
+			// Which policy stays in force, for the operator mid-incident (phase 3 review L2).
+			if ev["kept_serial"] != float64(keptSerial) || ev["kept_policy_sha256"] != keptSHA || ev["kept_sops_config_sha256"] != keptSops {
+				t.Errorf("policy_rejected does not name the kept trust (serial %d, %s, %s): %v", keptSerial, keptSHA, keptSops, ev)
 			}
 			if h, _ := ev["policy_sha256"].(string); len(h) != 64 {
 				t.Errorf("policy_sha256 %v is not the rejected file's hash", ev["policy_sha256"])

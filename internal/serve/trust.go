@@ -33,9 +33,9 @@ func (s *Server) loadTrust() {
 		s.log.Warn("not_ready", F("reasons", reasons), F("action", notReadyAction))
 		return
 	}
-	s.rl.trustLoaded = true
 	s.logReady(loaded)
-	s.swapTrust(newTrustRef(loaded))
+	s.putInForce(loaded)
+	s.rl.trustLoaded = true
 }
 
 // logReady logs the trust just loaded, from that trust itself, never from a second acquire
