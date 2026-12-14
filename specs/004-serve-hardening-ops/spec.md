@@ -34,6 +34,10 @@ requirement below says otherwise.
   30 seconds and reloads only what changed, and also reloads at once on `SIGHUP`. No reliance on
   the operating system's file-change notifications, which miss files replaced under a Docker
   mount (F30).
+- Q: Where should the audit record go when an admin command runs through `docker exec`? → A: Both.
+  The command appends its event to `/data/audit.jsonl` at once; the running minter, noticing the
+  change to the token store or operator keys within 30 seconds, writes a matching event to its own
+  log, so the container's log view shows it too (N19, N20).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -210,9 +214,11 @@ and that no generated value appears in either at any log level.
    `rate_limited` included) or `failed`, in the shape of N18 (N18).
 2. **Given** `token create`, `rotate` or `revoke`, or `operator-key add` or `remove`, **Then** an
    audit event records who (token id and name, operator key name and fingerprint) and what, never a
-   token or its hash (N19). [NEEDS CLARIFICATION: these commands run as their own process through
-   `docker exec`, not inside the running minter, so their output does not reach the container's
-   log. Where should their audit events go so the operator sees them in Komodo or `docker logs`?]
+   token or its hash, appended by the command itself to `/data/audit.jsonl` (N19, N20).
+   **And** the running minter, within 30 seconds, writes a matching event to its own log, naming
+   what changed (token ids and names created, rotated or revoked; operator keys added or removed),
+   so it shows in the container's log view; the minter writes that event to stdout only, so the
+   file holds each change once.
 3. **Given** a reload or a rejected policy, **Then** an audit event records it (N19).
 4. **Given** the minter restarts or its container is recreated, **Then** earlier audit events are
    still in `/data/audit.jsonl`, one JSON object per line (N20).
@@ -417,8 +423,10 @@ each too-broad range.
   in the shape of N18, including refusals before authentication (`unauthorized`, `rate_limited`),
   where token fields are absent.
 - **FR-017**: Token administration, operator-key changes, reloads and rejected policies MUST be
-  audit events (N19); where they are recorded when the command runs outside the minter's process:
-  [see User Story 5, scenario 2].
+  audit events (N19). An admin command MUST append its own event to `/data/audit.jsonl`; the
+  running minter MUST notice the change to the token store or operator keys within 30 seconds and
+  write a matching event to stdout (not to the file again), so the change appears in the
+  container's log. The event carries ids, names, hosts and fingerprints, never a token or hash.
 - **FR-018**: Every audit event MUST also be appended to `/data/audit.jsonl`, mode 0600, one event
   per line, safe against the minter and an admin command writing at once (N20). Failure to write
   it MUST NOT stop minting; it is logged.
