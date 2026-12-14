@@ -41,9 +41,14 @@ func TestReplacements_F46(t *testing.T) {
 			change: []Secret{sec("app-host-02", "myapp", "K", "allowed", p2)},
 			want:   map[ID]ID{},
 		},
-		"forbidden, another service with the same name: not a replacement": {
+		"forbidden, the service renamed: still a replacement": {
 			base:   []Secret{sec("app-host-01", "myapp", "K", "forbidden", p1)},
-			change: []Secret{sec("app-host-02", "other", "K", "forbidden", "hosts/app-host-02/secrets/other/K.env.sops")},
+			change: []Secret{sec("app-host-02", "myapp2", "K", "forbidden", "hosts/app-host-02/secrets/myapp2/K.env.sops")},
+			want:   map[ID]ID{{"app-host-02", "K"}: {"app-host-01", "K"}},
+		},
+		"forbidden, another name: not a replacement": {
+			base:   []Secret{sec("app-host-01", "myapp", "K", "forbidden", p1)},
+			change: []Secret{sec("app-host-02", "myapp", "L", "forbidden", "hosts/app-host-02/secrets/myapp/L.env.sops")},
 			want:   map[ID]ID{},
 		},
 		"the old secret is still in the change, elsewhere: nothing replaced": {

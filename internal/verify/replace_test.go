@@ -33,7 +33,7 @@ func remintFor2(f *sealFixture, rot string) (p, to string) {
 
 // TestVerify_F46_Replacement: a secret new in the change replaces one gone from it, under the
 // rule shared with accept (internal/rotation): at the old path, or, for a forbidden secret, with
-// the same service and name under any host. The pair is judged as one secret.
+// the same name under any host and service. The pair is judged as one secret.
 func TestVerify_F46_Replacement(t *testing.T) {
 	const msg = "MYAPP_DATA_KEY for app-host-02 is rotation: forbidden at main"
 
@@ -57,6 +57,14 @@ func TestVerify_F46_Replacement(t *testing.T) {
 		f.remove(old)
 		f.remove(old + ".mint")
 		p, _ := remintFor2(f, "forbidden")
+		expectFail(t, f.verify("--base", "main"), CheckRotation, p, msg, "At main it is "+old)
+	})
+	t.Run("forbidden, deleted and minted under another host and a renamed service: fails", func(t *testing.T) {
+		f, old, _ := replaceFixture(t, "forbidden", false)
+		f.remove(old)
+		f.remove(old + ".mint")
+		p := "hosts/app-host-02/secrets/myapp2/MYAPP_DATA_KEY.env.sops"
+		f.mintAt(p, "MYAPP_DATA_KEY", testkit.Fields{MintedFor: "app-host-02", Service: "myapp2", Rotation: "forbidden"})
 		expectFail(t, f.verify("--base", "main"), CheckRotation, p, msg, "At main it is "+old)
 	})
 	t.Run("forbidden, deleted and minted under another host, approved: passes", func(t *testing.T) {

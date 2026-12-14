@@ -26,8 +26,10 @@ type Secret struct {
 //
 //  1. the new file is at a path where the base had the old secret's file (a re-mint after a
 //     move: the moved receipt keeps its old minted_for, the new one names the new host);
-//  2. the old secret is rotation: forbidden and has the same service and name, under any host
-//     (a service "moved" by deleting it and minting it again elsewhere, F47).
+//  2. the old secret is rotation: forbidden and has the same name, under any host and service
+//     (a service "moved" by deleting it and minting it again elsewhere, F47; the service is not
+//     compared, so renaming it, where the policy does not require the service prefix, does not
+//     escape the rule).
 //
 // New identities are taken in path order, so the result does not depend on map order.
 func Replacements(base, change []Secret) map[ID]ID {
@@ -71,7 +73,7 @@ func Replacements(base, change []Secret) map[ID]ID {
 	}
 	match(func(n, o Secret) bool { return n.Path == o.Path })
 	match(func(n, o Secret) bool {
-		return o.Rotation == Forbidden && n.Service == o.Service && n.Name == o.Name
+		return o.Rotation == Forbidden && n.Name == o.Name
 	})
 	return out
 }

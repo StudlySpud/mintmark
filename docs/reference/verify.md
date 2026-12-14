@@ -121,8 +121,8 @@ forbidden secrets; then added, rotated, re-keyed, moved, deleted, each sorted
 by host then name. A secret both moved and re-keyed is listed as moved. A secret is matched
 across the two sides by `minted_for` and `name`. A new one replaces a base secret that is gone
 from the change when its file takes that secret's path (a re-mint after a move, whose receipt
-names the new host), or, for a `rotation: forbidden` secret, when it has the same `service` and
-`name` under any host. It is then listed as `rotated`; a replaced forbidden secret needs an
+names the new host), or, for a `rotation: forbidden` secret, when it has the same `name` under
+any host and service. It is then listed as `rotated`; a replaced forbidden secret needs an
 approval, which `mintmark accept` writes for it, and its new receipt must still say
 `rotation: forbidden` (F46, F47). Deleting a forbidden secret in one change and minting it
 elsewhere in a later one is not caught by CI, which sees one change at a time: the first change
