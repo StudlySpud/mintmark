@@ -236,3 +236,27 @@ func TestSign_F86_PolicyFile(t *testing.T) {
 		t.Error("policy.yaml.sig was written")
 	}
 }
+
+// TestPolicyCheck_F86_PreviewWithoutKeys: re-review leftover 2. With no operator keys and a
+// stale signature beside an edited policy, policy check still previews it rather than report an
+// F86 error it cannot tell from editing.
+func TestPolicyCheck_F86_PreviewWithoutKeys(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := aliceRepo(t, k)
+	t.Setenv("MINTMARK_POLICY", "")
+	wantCode(t, mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", r.Path(".mintmark/policy.yaml"), r.Path(".sops.yaml")), exitOK, "sign")
+	if err := os.Remove(r.Path(".mintmark/operator_signers")); err != nil {
+		t.Fatal(err)
+	}
+	res := mm(t, "policy", "check", "--repo", r.Dir)
+	wantCode(t, res, exitOK, "signed, no keys")
+	if strings.Contains(res.all(), "checked as mintmark sign will write it") {
+		t.Errorf("a signed policy naming this .sops.yaml was previewed:\n%s", res.all())
+	}
+	r.WriteFile(".sops.yaml", append(r.ReadFile(".sops.yaml"), "# edited\n"...))
+	res = mm(t, "policy", "check", "--repo", r.Dir)
+	wantOut(t, res, "edited, no keys", "checked as mintmark sign will write it", "policy check: 0 errors", "signatures not checked")
+	if strings.Contains(res.all(), "error: F86") {
+		t.Errorf("an F86 error without operator keys:\n%s", res.all())
+	}
+}

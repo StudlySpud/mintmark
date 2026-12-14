@@ -71,7 +71,7 @@ func PolicyCheck(io *IO, o PolicyCheckOptions) int {
 	// mintmark sign will write it, with the next serial and this .sops.yaml's hash. A signed
 	// policy is checked as it is, so a .sops.yaml it does not name is an error.
 	label := ""
-	if !policySigned(policyPath, data, signers) {
+	if !policySigned(policyPath, data, signers) || (signers == nil && !bindsSops(data, sopsData)) {
 		stamped, _, err := policy.SetSigned(data, policy.SHA256(sopsData))
 		if err != nil {
 			fmt.Fprintf(io.Stdout, "error: %s: %v. Fix the policy; nothing is guessed or repaired.\n", policyPath, err)
@@ -126,7 +126,9 @@ func loadOperatorSigners(path string) ([]sshsig.Signer, error) {
 }
 
 // policySigned reports whether path.sig is a valid signature over data by one of the operator
-// keys; without operator keys, whether there is a signature at all.
+// keys; without operator keys, whether there is a signature at all. Without keys a stale
+// signature cannot be told apart, so PolicyCheck also previews a policy that does not name
+// .sops.yaml's hash.
 func policySigned(path string, data []byte, ss []sshsig.Signer) bool {
 	sig, err := os.ReadFile(path + ".sig")
 	if err != nil {
