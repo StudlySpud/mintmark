@@ -223,12 +223,12 @@ of work).
 
 ## Phase 9: Polish and cross-cutting concerns
 
-- [ ] T063 [P] Extend `internal/archtest`: `net/http` server code only in `internal/serve`; `crypto/rand` the only randomness in `internal/mint` and `internal/tokens` (no `math/rand`); `ssh-keygen` still only from `internal/sign`; in `internal/archtest/keys_test.go`
-- [ ] T064 [P] Write `TestServe_SC004_Performance` (1 secret under 1 s, 32 under 5 s, start under 1 s, idle RSS under 50 MB; skipped with `-short`) in `internal/serve/perf_test.go`
-- [ ] T065 [P] Copy the contracts into `docs/reference/` (`mint-api.md`, `mintmark-config.md`, `token-commands.md`), fold `policy-format-changes.md` into `docs/reference/policy-format.md` and `test-kit.md` into `docs/reference/test-kit.md`, and update `docs/reference/README.md`
-- [ ] T066 [P] Update `README.md` (quick start with the kit's minter, configuration, token administration and the emergency stop, signing-key pinning, reverse proxy now and native TLS in milestone 5, host advice per N25: the container's no-swap memory limit with `docker run --memory 256m --memory-swap 256m` for plain Docker, no or encrypted host swap otherwise, and that root on the host can read the minter's memory) and `AGENTS.md`'s "Building and testing" for milestone 4
-- [ ] T067 [P] Add the milestone's lines under *Unreleased* in `CHANGELOG.md`
-- [ ] T068 Open GitHub issues naming milestone 5 for anything deferred while building (at least: native TLS with reload, per the clarification), and close issues #10 and #19 with links
+- [X] T063 [P] Extend `internal/archtest`: `net/http` server code only in `internal/serve`; `crypto/rand` the only randomness in `internal/mint` and `internal/tokens` (no `math/rand`); `ssh-keygen` still only from `internal/sign`; in `internal/archtest/keys_test.go`
+- [X] T064 [P] Write `TestServe_SC004_Performance` (1 secret under 1 s, 32 under 5 s, start under 1 s, idle RSS under 50 MB; skipped with `-short`) in `internal/serve/perf_test.go`
+- [X] T065 [P] Copy the contracts into `docs/reference/` (`mint-api.md`, `mintmark-config.md`, `token-commands.md`), fold `policy-format-changes.md` into `docs/reference/policy-format.md` and `test-kit.md` into `docs/reference/test-kit.md`, and update `docs/reference/README.md`
+- [X] T066 [P] Update `README.md` (quick start with the kit's minter, configuration, token administration and the emergency stop, signing-key pinning, reverse proxy now and native TLS in milestone 5, host advice per N25: the container's no-swap memory limit with `docker run --memory 256m --memory-swap 256m` for plain Docker, no or encrypted host swap otherwise, and that root on the host can read the minter's memory) and `AGENTS.md`'s "Building and testing" for milestone 4
+- [X] T067 [P] Add the milestone's lines under *Unreleased* in `CHANGELOG.md`
+- [X] T068 Open GitHub issues naming milestone 5 for anything deferred while building (at least: native TLS with reload, per the clarification), and close issues #10 and #19 with links (done: #25 opened for native TLS with reload; #10, #19 and #20 are closed by the milestone pull request, "Closes", so they close when it merges)
 - [ ] T069 Finish the milestone (AGENTS.md step 4): `/speckit-converge` and its appended tasks; `/code-review` and `/security-review` on the branch with every confirmed finding fixed by a regression test shown to fail without its fix; prove the new tests bite (step 3), and the deliberately failing draft pull request for CI only with the operator's go-ahead; walk `quickstart.md` by hand against the built binary; then the milestone pull request
 
 ---

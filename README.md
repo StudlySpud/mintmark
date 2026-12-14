@@ -77,9 +77,13 @@ milestones (section 14) are the build order. Built so far:
   make them (`policy check`, `sign`, `seal`, `accept`, `edit`, `rekey`, `move`). See
   [the operator's side](#the-operators-side) and the
   [operator guide](docs/operator-guide.md).
+- **Milestone 4:** **the minter**, `mintmark serve`: an agent with an API token asks for secrets
+  over HTTP and gets back encrypted files and signed receipts that `verify` accepts. With it,
+  API tokens (`mintmark token`) and the minter's signing key. See
+  [running the minter](#running-the-minter).
 
-The minter itself (`mintmark serve`) and `mintmark render` on deploy hosts come in later
-milestones. The exact formats and commands as built are in
+Rate limits, the other API endpoints and native TLS come in milestone 5, and `mintmark render`
+on deploy hosts in milestone 6. The exact formats and commands as built are in
 [docs/reference/](docs/reference/README.md).
 
 ## Checking a repository with `mintmark verify`
@@ -160,7 +164,7 @@ key, and `verify` refuses a key listed as both.
 
 - **The policy** (`.mintmark/policy.yaml`) lists the hosts and where their recipients come from.
   `mintmark policy check` checks it against `.sops.yaml`; `mintmark sign` checks it again and
-  signs both files. The minter (milestone 4) will refuse an unsigned policy.
+  signs both files. The minter refuses an unsigned policy.
 - **Seals** let hand-written secret files (an SMTP password, a vendor token), of any SOPS format,
   pass `verify`: `mintmark seal` signs a file's content hash, and its variable names for a dotenv
   file, after checking it as `verify` would. To adopt Mintmark in a repository that already has
@@ -211,10 +215,60 @@ than the hand check, never looser.
 ### Trying it locally
 
 `examples/local/setup.sh <dir>` makes a throwaway setup in one directory: keys, a signed policy
-and `.sops.yaml`, and a test repository with a sealed file per host. It needs the tools
-`scripts/install-tools.sh` installs and the built `mintmark` on `PATH`. The
-[operator guide](docs/operator-guide.md) has a runbook for every operator task, most of which
-can be followed against it.
+and `.sops.yaml`, a test repository with a sealed file per host, and a minter with a token for
+every host. It needs the tools `scripts/install-tools.sh` installs, `curl`, and the built
+`mintmark` on `PATH`.
+
+```bash
+examples/local/setup.sh ~/mintmark-kit
+. ~/mintmark-kit/env.sh && ~/mintmark-kit/minter.sh start
+curl -sS -H "Authorization: Bearer $(cat ~/mintmark-kit/minter/token)" \
+  -H 'Content-Type: application/json' http://127.0.0.1:8787/v1/mint \
+  -d '{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_JWT_SECRET","type":"base64","bytes":32,"rotation":"allowed"}]}'
+```
+
+Write the `file` and `receipt` it returns to their `path` and `receipt_path` in
+`~/mintmark-kit/repo`, and `mintmark verify` passes. `container.sh up` runs the same minter in
+its hardened container. The [operator guide](docs/operator-guide.md) has a runbook for every
+operator task, and each can be followed against the kit.
+
+## Running the minter
+
+The minter is the same binary, run as `mintmark serve`, in a container: one per environment,
+reachable only by the agents that mint. Build the image from a checkout
+(`docker build -t mintmark .`; published images come later) and run it hardened, as section 7.4
+of the product spec shows for compose:
+
+```bash
+docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
+  --cap-drop ALL --security-opt no-new-privileges --ulimit core=0 \
+  --memory 256m --memory-swap 256m \
+  -v /srv/mintmark/config:/config:ro -v mintmark-data:/data -p 127.0.0.1:8080:8080 mintmark
+```
+
+- **Configuration** is `/config/mintmark.yaml` (`name`, `repository`, and optionally `listen`)
+  beside the signed `policy.yaml`, `.sops.yaml` and their signatures
+  ([reference](docs/reference/mintmark-config.md)). The minter starts **not ready** and logs why
+  until it trusts an operator key (`docker exec mintmark mintmark operator-key add ...`) and has
+  a validly signed policy and `.sops.yaml`.
+- **Its signing key** is generated on first start. `docker exec mintmark mintmark signing-key
+  show` prints the line to add to `.mintmark/allowed_signers`, so CI can check its receipts.
+- **Tokens:** `docker exec mintmark mintmark token create --name agent-cloud --hosts
+  app-host-01` issues one, shown once, for the named hosts only. `token list`, `token rotate`
+  and `token revoke` manage them; **`token revoke --all` is the emergency stop**, effective from
+  the next request.
+- **Minting:** `POST /v1/mint` with `Authorization: Bearer <token>`
+  ([API reference](docs/reference/mint-api.md)). The requester commits the files and receipts
+  it gets back; CI's `verify --base` checks them.
+- **TLS:** put it behind a reverse proxy that terminates TLS for now; native TLS, with
+  certificate reload, comes in milestone 5. Keep it off the public internet either way.
+- **Its host:** the minter holds each value in memory for an instant. The flags above turn off
+  crash dumps and swap for the container (`--memory` equal to `--memory-swap`); without a
+  container, turn swap off on the host or encrypt it. Root on the host can read the minter's
+  memory, so treat the host like any that holds credentials.
+
+The [operator guide](docs/operator-guide.md) has the full first setup, and runbooks for issuing,
+rotating and revoking tokens and for replacing the minter's signing key.
 
 ## Please read before relying on it
 

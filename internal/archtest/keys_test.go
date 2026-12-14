@@ -206,3 +206,87 @@ func TestNoFeatureSpecNumbersInOutput(t *testing.T) {
 		})
 	}
 }
+
+// confinedImports: packages that only some product directories may import (product spec N8,
+// F1). The minter's HTTP server lives in internal/serve alone, so no other package grows an
+// endpoint; and no product code imports math/rand, so every minted value and token comes from
+// crypto/rand.
+var confinedImports = map[string][]string{
+	"net/http":     {"internal/serve/"},
+	"math/rand":    nil,
+	"math/rand/v2": nil,
+}
+
+// importViolations returns, for the import paths of a file at r, the confined ones r may not
+// import.
+func importViolations(r string, paths []string) []string {
+	var bad []string
+	for _, path := range paths {
+		dirs, confined := confinedImports[path]
+		if !confined {
+			continue
+		}
+		ok := false
+		for _, d := range dirs {
+			ok = ok || strings.HasPrefix(r, d)
+		}
+		if !ok {
+			bad = append(bad, path)
+		}
+	}
+	return bad
+}
+
+// TestConfinedImports: net/http only in internal/serve, math/rand nowhere; and the minted
+// values (internal/mint) and tokens (internal/tokens) do draw on crypto/rand.
+func TestConfinedImports(t *testing.T) {
+	fset := token.NewFileSet()
+	cryptoRand := map[string]bool{}
+	for _, p := range productFiles(t) {
+		f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := rel(p)
+		var paths []string
+		for _, imp := range f.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			paths = append(paths, path)
+			if path == "crypto/rand" {
+				cryptoRand[filepath.ToSlash(filepath.Dir(r))] = true
+			}
+		}
+		for _, bad := range importViolations(r, paths) {
+			if dirs := confinedImports[bad]; len(dirs) > 0 {
+				t.Errorf("%s imports %s, which only %s may", r, bad, strings.Join(dirs, ", "))
+			} else {
+				t.Errorf("%s imports %s, which no product code may: use crypto/rand", r, bad)
+			}
+		}
+	}
+	for _, d := range []string{"internal/mint", "internal/tokens"} {
+		if !cryptoRand[d] {
+			t.Errorf("%s does not import crypto/rand: where does its randomness come from?", d)
+		}
+	}
+}
+
+// TestConfinedImportsIsLive: the rule refuses what it should, so a passing TestConfinedImports
+// means something.
+func TestConfinedImportsIsLive(t *testing.T) {
+	for _, c := range []struct {
+		file, path string
+		bad        bool
+	}{
+		{"internal/serve/http.go", "net/http", false},
+		{"internal/verify/verify.go", "net/http", true},
+		{"cmd/mintmark/main.go", "net/http", true},
+		{"internal/mint/generate.go", "math/rand", true},
+		{"internal/tokens/token.go", "math/rand/v2", true},
+		{"internal/mint/generate.go", "crypto/rand", false},
+	} {
+		if got := len(importViolations(c.file, []string{c.path})) > 0; got != c.bad {
+			t.Errorf("%s importing %s: refused %v, want %v", c.file, c.path, got, c.bad)
+		}
+	}
+}

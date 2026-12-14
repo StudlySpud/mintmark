@@ -98,6 +98,28 @@ signed policy.
 `policy check` reports **every** error and warning it finds, not only the first, so an operator
 fixes a policy in one pass.
 
+## Order (F86)
+
+Signed policies are ordered by `serial`, so an older signed pair (policy and `.sops.yaml`)
+cannot be restored from history:
+
+- **`verify --base`**: when a change edits the policy (under F59's signed exception), its
+  `serial` must be greater than the base's, else `"policy serial N is not greater than the
+  base's M: an older policy may have been restored"`. When the base has no policy (first
+  setup), any serial passes. A base policy that does not parse, or is a symbolic link, fails;
+  so does a `--policy` outside the repository, which has no base to compare with.
+- **The minter** keeps `policy-state.json` in its data directory
+  ([mintmark-config.md](mintmark-config.md)): the serial and SHA-256 of the last policy it
+  accepted. With no record it accepts the policy and logs `policy_serial_first`; a lower serial,
+  or the same serial with other bytes, leaves it not ready; a higher one is accepted and
+  recorded. `token create` reads the record the same way and never writes it.
+- **Writing them**: `mintmark sign` given the policy sets `serial` to the current value plus 1
+  (1 when the key is missing) and `sops_config_sha256` to the hash of the `.sops.yaml` it signs
+  alongside, rewriting only those two lines (or appending them after the last top-level key),
+  keeping their comments and every other byte, and leaving `repository` as written. It shows
+  both in its plan. Given `.sops.yaml` without the policy, it refuses. `mintmark rekey` always
+  does both.
+
 ## Signature
 
 `policy.yaml.sig` is the armored SSH signature (as `ssh-keygen -Y sign` writes it, milestone 2's
