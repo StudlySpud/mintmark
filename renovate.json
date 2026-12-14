@@ -20,6 +20,12 @@
       "description": "The SOPS Go module and the sops command line always move together (product spec N10).",
       "matchPackageNames": ["github.com/getsops/sops/v3", "getsops/sops"],
       "groupName": "sops"
+    },
+    {
+      "description": "The Dockerfile's base images, pinned by digest, in one pull request (product spec N10). The golang image's version must equal go.mod's toolchain; an archtest fails until both move.",
+      "matchManagers": ["dockerfile"],
+      "pinDigests": true,
+      "groupName": "container base images"
     }
   ]
 }

@@ -1,7 +1,8 @@
 # Builds, vets, tests and scans every push and pull request (product spec N10), and once a
 # week, so a newly published vulnerability is found without waiting for the next change.
-# Three jobs run side by side, so a failure says what kind it is: build (format, compile, vet),
-# test (the race-enabled tests, with the pinned tools), and vulncheck (govulncheck).
+# Four jobs run side by side, so a failure says what kind it is: build (format, compile, vet),
+# test (the race-enabled tests, with the pinned tools), vulncheck (govulncheck), and image (the
+# minter's container image, built from the Dockerfile's digest-pinned bases; not pushed).
 # Every action is pinned by commit; tool versions and checksums live in scripts/install-tools.sh.
 name: CI
 
@@ -87,3 +88,24 @@ jobs:
 
       - name: Vulnerability scan
         run: govulncheck ./...
+
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build --pull -t mintmark:ci .
+
+      - name: The image holds a working ssh-keygen and runs as non-root
+        run: |
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:uid=65532 --entrypoint /usr/bin/ssh-keygen mintmark:ci \
+            -q -t ed25519 -N "" -f /tmp/probe \
+            || { echo "ssh-keygen does not run in the image"; exit 1; }
+          [ "$(docker image inspect -f '{{.Config.User}}' mintmark:ci)" = "65532:65532" ] \
+            || { echo "the image does not run as 65532"; exit 1; }
