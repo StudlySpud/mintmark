@@ -33,7 +33,7 @@
 
 - The three [NEEDS CLARIFICATION] markers and two open points were resolved by `/speckit-clarify`
   on 2026-12-14 (too-broad `trusted_proxies`, reload trigger, admin-command audit, path prefix,
-  audit file growth). One proposal awaits the operator: a size warning on `/data/audit.jsonl`.
+  audit file growth), plus a follow-up: `/readyz` warnings for monitors, approved 2026-12-14.
 - As in milestones 2 to 4, the spec names the product's own commands, endpoints and file formats,
   which are the user-facing product here. Go's standard TLS library is named because invariant 2's
   one exception (N22, constitution 3.0.0) is defined by it.
