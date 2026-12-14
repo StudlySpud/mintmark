@@ -98,7 +98,10 @@ func TestMint_F3_DecryptsToRequestedTypeAndSize(t *testing.T) {
 			b, err := base64.RawURLEncoding.DecodeString(v)
 			return err == nil && len(b) == 48
 		},
-		"MYAPP_HEX":   func(v string) bool { b, err := hex.DecodeString(v); return err == nil && len(b) == 16 && strings.ToLower(v) == v },
+		"MYAPP_HEX": func(v string) bool {
+			b, err := hex.DecodeString(v)
+			return err == nil && len(b) == 16 && strings.ToLower(v) == v
+		},
 		"MYAPP_ALNUM": regexp.MustCompile(`^[A-Za-z0-9]{128}$`).MatchString,
 		"MYAPP_ID":    regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString,
 	}
