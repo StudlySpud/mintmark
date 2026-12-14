@@ -139,12 +139,12 @@ settings of 7.4 add the rest of N8 (R9).
 
 **Decision**: a multi-stage `Dockerfile` at the repository root: build the static binary in a
 Go image pinned by digest; take `ssh-keygen` and the shared libraries it needs from a Debian
-image pinned by digest (`openssh-client`); final stage `gcr.io/distroless/base-debian12:nonroot`
+image pinned by digest (Debian 13, `openssh-client`), each copied under its soname into its directory's resolved path, since both images are merged-usr; final stage `gcr.io/distroless/base-debian13:nonroot`
 pinned by digest, user 65532, entrypoint `/mintmark`, command `serve`, no shell. The kit's
 `compose.yaml` follows section 7.4's reference entry (read-only, `cap_drop: [ALL]`,
 `no-new-privileges`, `ulimits.core: 0`). A CI job builds the image and runs a mint through it,
 checking that `ssh-keygen -Y sign` works under these restrictions. Renovate pins the three base
-images (N10). The published, signed image is milestone 7's and reuses this file.
+images (N10), and moves the `golang` image together with go.mod's toolchain. The published, signed image is milestone 7's and reuses this file.
 
 **Alternatives**: building `ssh-keygen` from OpenSSH source `--without-openssl` and fully static
 (smaller, but a C build to maintain); `scratch` (no libc for `ssh-keygen`).

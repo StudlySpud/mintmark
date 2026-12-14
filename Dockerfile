@@ -20,13 +20,17 @@ FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client \
  && rm -rf /var/lib/apt/lists/*
-# Copy ssh-keygen and every library ldd names, at their own paths, into /out.
+# Copy ssh-keygen and every library ldd names into /out, under the name the loader asks for
+# (the soname) in its directory's resolved path: Debian and distroless are merged-usr, so /lib
+# and /lib64 are symlinks into /usr and a real /out/lib directory could not be copied over them.
+# The loader stays reachable at /lib64/... through the final image's own symlink.
 RUN set -eu; \
     mkdir -p /out/usr/bin; \
     cp /usr/bin/ssh-keygen /out/usr/bin/; \
     for lib in $(ldd /usr/bin/ssh-keygen | grep -o '/[^ ]*'); do \
-      mkdir -p "/out$(dirname "$lib")"; \
-      cp -L "$lib" "/out$lib"; \
+      dir=$(readlink -f "$(dirname "$lib")"); \
+      mkdir -p "/out$dir"; \
+      cp -L "$lib" "/out$dir/$(basename "$lib")"; \
     done
 
 FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75

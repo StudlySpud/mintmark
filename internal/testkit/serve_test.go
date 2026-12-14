@@ -1,6 +1,12 @@
 package testkit
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,7 +28,7 @@ func (f *fakeTB) Errorf(format string, args ...any) {
 // by CheckNoLeak anywhere in output, and output without it passes (research R13).
 func TestRegisterValue_CheckNoLeakFindsIt(t *testing.T) {
 	v := "Zm9vYmFyYmF6cXV4cXV1eHh5enp5MTIzNDU2Nzg5MA=="
-	RegisterValue(v)
+	RegisterValue(t, v)
 	f := &fakeTB{TB: t}
 	CheckNoLeak(f, []byte("ok"), []byte(`{"detail":"x"} `+v+"\n"))
 	if !f.failed {
@@ -35,15 +41,53 @@ func TestRegisterValue_CheckNoLeakFindsIt(t *testing.T) {
 	}
 }
 
-// TestRegisterValue_TooShortRefused: a value too short to scan for reliably is refused, so a
-// test cannot believe it is checking something it is not.
-func TestRegisterValue_TooShortRefused(t *testing.T) {
+// fatalStop is what fakeTB.Fatalf panics with, so a test can stop the helper it calls.
+type fatalStop struct{}
+
+func (f *fakeTB) Fatalf(format string, args ...any) {
+	f.failed = true
+	f.msgs = append(f.msgs, fmt.Sprintf(format, args...))
+	panic(fatalStop{})
+}
+
+// callFatal runs fn with f and reports whether it called Fatalf.
+func callFatal(f *fakeTB, fn func()) (fatal bool) {
 	defer func() {
-		if recover() == nil {
-			t.Fatal("RegisterValue accepted a 3-character value")
+		if r := recover(); r != nil {
+			if _, ok := r.(fatalStop); !ok {
+				panic(r)
+			}
+			fatal = true
 		}
 	}()
-	RegisterValue("abc")
+	fn()
+	return false
+}
+
+// TestRegisterValue_TooShortRefused: a value too short to scan for reliably fails the test, so
+// a test cannot believe it is checking something it is not.
+func TestRegisterValue_TooShortRefused(t *testing.T) {
+	f := &fakeTB{TB: t}
+	if !callFatal(f, func() { RegisterValue(f, "abc") }) {
+		t.Fatal("RegisterValue accepted a 3-character value")
+	}
+}
+
+// TestParseDecrypted_BadLineWithheld: a decrypted line that is not NAME=value fails the test
+// without printing the line, which may be a value (invariant 3, review finding 4).
+func TestParseDecrypted_BadLineWithheld(t *testing.T) {
+	secret := "c2VjcmV0LXZhbHVlLXdpdGgtbm8tZXF1YWxzLXNpZ24"
+	for _, out := range []string{"MYAPP_A=" + "x1234567890\n" + secret + "\n", "=" + secret + "\n"} {
+		f := &fakeTB{TB: t}
+		if !callFatal(f, func() { parseDecrypted(f, []byte(out)) }) {
+			t.Fatalf("a bad line was accepted")
+		}
+		for _, m := range f.msgs {
+			if strings.Contains(m, secret) {
+				t.Errorf("the failure message prints the line: %s", m)
+			}
+		}
+	}
 }
 
 // TestDecryptValues_RegistersEveryValue: decrypting a minted-style file returns its one
@@ -81,5 +125,90 @@ func TestRunServe_ExitCodeAndOutput(t *testing.T) {
 	}
 	if m.Stop() != code {
 		t.Fatal("Stop after exit changed the code")
+	}
+}
+
+var (
+	fakeOnce sync.Once
+	fakeBin  string
+	fakeErr  error
+)
+
+// fakeServe builds testdata/fakeserve once.
+func fakeServe(t *testing.T) string {
+	t.Helper()
+	fakeOnce.Do(func() {
+		fakeBin = filepath.Join(os.TempDir(), fmt.Sprintf("mintmark-fakeserve-%d", os.Getpid()))
+		out, err := exec.Command("go", "build", "-o", fakeBin, "./testdata/fakeserve").CombinedOutput()
+		if err != nil {
+			fakeErr = fmt.Errorf("%v\n%s", err, out)
+		}
+	})
+	if fakeErr != nil {
+		t.Fatal(fakeErr)
+	}
+	return fakeBin
+}
+
+func fakeOpts(t *testing.T, mode string) ServeOptions {
+	return ServeOptions{Config: "listen: \"{{listen}}\"\n", Env: []string{"FAKESERVE_MODE=" + mode}, binary: fakeServe(t)}
+}
+
+// TestStartServe_ReadyAndProbeKept: StartServe returns once the server has logged that it is
+// listening and answered; the probe's body is kept for the leak check (review finding 8).
+func TestStartServe_ReadyAndProbeKept(t *testing.T) {
+	m := StartServe(t, fakeOpts(t, "ok"))
+	if len(m.bodies) != 1 || !strings.Contains(string(m.bodies[0]), "fake") {
+		t.Fatalf("probe body not kept: %q", m.bodies)
+	}
+	if r := m.Do("GET", "/v1/signing-key", "", "", nil); r.Status != 200 {
+		t.Fatalf("Do: %d", r.Status)
+	}
+	if code := m.Stop(); code != 0 && code != -1 {
+		t.Logf("exit %d after SIGTERM", code)
+	}
+}
+
+// TestStartServe_HangFailsInBoundedTime: a server that accepts and never answers fails the
+// test within the wait, instead of hanging it (review finding 6).
+func TestStartServe_HangFailsInBoundedTime(t *testing.T) {
+	old := startWait
+	startWait = 2 * time.Second
+	defer func() { startWait = old }()
+	f := &fakeTB{TB: t}
+	start := time.Now()
+	if !callFatal(f, func() { StartServe(f, fakeOpts(t, "hang")) }) {
+		t.Fatal("StartServe accepted a server that never answers")
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("StartServe took %s to give up", d)
+	}
+}
+
+// TestStartServe_NotListeningIsNotReady: a server on the port that has not logged its listen
+// events is not taken for the minter (review finding 6, the port race).
+func TestStartServe_NotListeningIsNotReady(t *testing.T) {
+	old := startWait
+	startWait = 2 * time.Second
+	defer func() { startWait = old }()
+	f := &fakeTB{TB: t}
+	if !callFatal(f, func() { StartServe(f, fakeOpts(t, "silent")) }) {
+		t.Fatal("StartServe took a server that never logged ready")
+	}
+}
+
+// TestStop_KillsChildrenAndReturns: a server whose child holds the output pipe open and which
+// ignores SIGTERM is still stopped, child included (review finding 7).
+func TestStop_KillsChildrenAndReturns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the 15s SIGTERM grace")
+	}
+	m := StartServe(t, fakeOpts(t, "child"))
+	done := make(chan int)
+	go func() { done <- m.Stop() }()
+	select {
+	case <-done:
+	case <-time.After(40 * time.Second):
+		t.Fatal("Stop did not return")
 	}
 }

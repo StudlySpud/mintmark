@@ -31,13 +31,21 @@ func DecryptValues(t testing.TB, file []byte, keyFile string) map[string]string 
 	}
 	out := run(t, dir, []string{"SOPS_AGE_KEY_FILE=" + keyFile}, nil, "sops", "--disable-version-check",
 		"decrypt", "--input-type", "dotenv", "--output-type", "dotenv", p)
+	return parseDecrypted(t, out)
+}
+
+// parseDecrypted splits decrypted dotenv into NAME=value pairs and registers every value. A
+// line that is not NAME=value fails the test naming only its number and length, since the line
+// may be a value (invariant 3).
+func parseDecrypted(t testing.TB, out []byte) map[string]string {
+	t.Helper()
 	vals := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+	for i, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
 		name, v, ok := strings.Cut(line, "=")
-		if !ok {
-			t.Fatalf("decrypted file has a line that is not NAME=value (line %q withheld)", name)
+		if !ok || name == "" {
+			t.Fatalf("decrypted file line %d (%d bytes, withheld) is not NAME=value", i+1, len(line))
 		}
-		RegisterValue(v)
+		RegisterValue(t, v)
 		vals[name] = v
 	}
 	return vals
@@ -53,6 +61,9 @@ type ServeOptions struct {
 	SopsConfig string
 	DataDir    string
 	Env        []string // added to the tool environment
+
+	// binary replaces the mintmark binary, for the test kit's own tests of these helpers.
+	binary string
 }
 
 // Minter is a running mintmark serve started by StartServe.
@@ -77,7 +88,16 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	return w.m.out.Write(p)
 }
 
-// freeAddr returns a loopback address with a port that was free a moment ago.
+// client is used for every request to a minter under test, so a server that accepts a
+// connection and never answers fails the test instead of hanging it.
+var client = &http.Client{Timeout: 5 * time.Second}
+
+// startWait bounds how long StartServe waits for a minter to answer.
+var startWait = 10 * time.Second
+
+// freeAddr returns a loopback address with a port that was free a moment ago. Another process
+// can take it before serve binds it; StartServe therefore also waits for serve's own log to say
+// it got past listening, so a different server on the port is never mistaken for it.
 func freeAddr(t testing.TB) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -88,26 +108,33 @@ func freeAddr(t testing.TB) string {
 	return l.Addr().String()
 }
 
-// StartServe writes the configuration, runs the built binary's serve, and waits until it answers
-// HTTP (any status) or exits. If it exits first, the test fails with its output. On cleanup it is
-// stopped and its output and every response body read through Do are checked with CheckNoLeak.
+// StartServe writes the configuration, runs the built binary's serve, and waits until its log
+// shows it is listening (a "ready" or "not_ready" event, which serve logs only after binding,
+// contract mintmark-config.md) and it answers HTTP with any status. If it exits first, the test
+// fails with its output. On cleanup it is stopped and its output and every response body,
+// readiness probes included, are checked with CheckNoLeak.
 func StartServe(t testing.TB, o ServeOptions) *Minter {
 	t.Helper()
 	m := RunServe(t, o)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(startWait)
 	for {
 		select {
 		case <-m.done:
 			t.Fatalf("mintmark serve exited with %d before answering:\n%s", m.code, m.Output())
 		default:
 		}
-		resp, err := http.Get(m.URL + "/v1/signing-key")
-		if err == nil {
-			resp.Body.Close()
-			return m
+		if m.listening() {
+			if resp, err := client.Get(m.URL + "/v1/signing-key"); err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				m.mu.Lock()
+				m.bodies = append(m.bodies, b)
+				m.mu.Unlock()
+				return m
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("mintmark serve did not answer within 10s:\n%s", m.Output())
+			t.Fatalf("mintmark serve did not answer within %s:\n%s", startWait, m.Output())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -133,8 +160,16 @@ func RunServe(t testing.TB, o ServeOptions) *Minter {
 		args = append(args, "--data-dir", o.DataDir)
 	}
 	m := &Minter{URL: "http://" + addr, t: t, done: make(chan struct{})}
-	m.cmd = exec.Command(Binary(t), args...)
+	bin := o.binary
+	if bin == "" {
+		bin = Binary(t)
+	}
+	m.cmd = exec.Command(bin, args...)
 	m.cmd.Env = toolEnv(o.Env)
+	// Its own process group, so Stop can kill serve's children (ssh-keygen) too, and a bounded
+	// wait for the output pipes, which a surviving child would otherwise hold open for ever.
+	m.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	m.cmd.WaitDelay = 5 * time.Second
 	m.cmd.Stdout, m.cmd.Stderr = lockedWriter{m}, lockedWriter{m}
 	if err := m.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -185,13 +220,23 @@ func (m *Minter) Stop() int {
 			select {
 			case <-m.done:
 			case <-time.After(15 * time.Second):
-				_ = m.cmd.Process.Kill()
+				_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
 				<-m.done
 			}
 		}
 	}
 	<-m.done
 	return m.code
+}
+
+// listening reports whether serve has logged an event it logs only after binding its port.
+func (m *Minter) listening() bool {
+	for _, e := range m.LogEvents() {
+		if e == "ready" || e == "not_ready" {
+			return true
+		}
+	}
+	return false
 }
 
 // Pid is the server's process id.
@@ -242,7 +287,7 @@ func (m *Minter) Do(method, path, token, contentType string, body []byte) Respon
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		m.t.Fatalf("%s %s: %v\n%s", method, path, err, m.Output())
 	}

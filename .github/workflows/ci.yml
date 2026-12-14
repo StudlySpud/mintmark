@@ -101,11 +101,21 @@ jobs:
       - name: Build the image
         run: docker build --pull -t mintmark:ci .
 
-      - name: The image holds a working ssh-keygen and runs as non-root
+      - name: The image signs with ssh-keygen, runs as non-root and has no shell
         run: |
-          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-            --tmpfs /tmp:uid=65532 --entrypoint /usr/bin/ssh-keygen mintmark:ci \
-            -q -t ed25519 -N "" -f /tmp/probe \
-            || { echo "ssh-keygen does not run in the image"; exit 1; }
+          set -eu
+          w=$(mktemp -d); chmod 0777 "$w"
+          run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+                    -v "$w:/w" --entrypoint /usr/bin/ssh-keygen mintmark:ci "$@"; }
+          run -q -t ed25519 -N "" -C probe -f /w/probe
+          printf 'mintmark image probe\n' > "$w/msg"
+          run -Y sign -f /w/probe -n mintmark/v1 /w/msg
+          printf 'probe namespaces="mintmark/v1" %s\n' "$(cat "$w/probe.pub")" > "$w/allowed"
+          ssh-keygen -Y verify -f "$w/allowed" -I probe -n mintmark/v1 -s "$w/msg.sig" < "$w/msg"
           [ "$(docker image inspect -f '{{.Config.User}}' mintmark:ci)" = "65532:65532" ] \
             || { echo "the image does not run as 65532"; exit 1; }
+          for sh in /bin/sh /bin/bash /bin/dash /busybox/sh; do
+            if docker run --rm --entrypoint "$sh" mintmark:ci -c true 2>/dev/null; then
+              echo "the image has a shell at $sh (N8)"; exit 1
+            fi
+          done

@@ -66,11 +66,14 @@ func TestDockerfile_FinalStage_N8(t *testing.T) {
 }
 
 // TestRenovate_BaseImagesGrouped: Renovate raises the Dockerfile's bases as one grouped pull
-// request, never merged by itself (N10).
+// request with digests pinned (N10), and the golang image together with go.mod's toolchain, in
+// a rule after the base-image one so it wins (Renovate applies later rules over earlier), so
+// TestDockerfile_GoMatchesToolchain can hold on every update.
 func TestRenovate_BaseImagesGrouped(t *testing.T) {
 	var cfg struct {
 		PackageRules []struct {
 			MatchManagers []string `json:"matchManagers"`
+			MatchDepNames []string `json:"matchDepNames"`
 			GroupName     string   `json:"groupName"`
 			PinDigests    *bool    `json:"pinDigests"`
 		} `json:"packageRules"`
@@ -78,10 +81,22 @@ func TestRenovate_BaseImagesGrouped(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, "renovate.json")), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range cfg.PackageRules {
+	bases, gotool := -1, -1
+	for i, r := range cfg.PackageRules {
 		if slices.Contains(r.MatchManagers, "dockerfile") && r.GroupName != "" && r.PinDigests != nil && *r.PinDigests {
-			return
+			bases = i
+		}
+		if slices.Contains(r.MatchDepNames, "golang") && slices.Contains(r.MatchDepNames, "go") && r.GroupName != "" {
+			gotool = i
 		}
 	}
-	t.Error("renovate.json has no rule grouping the dockerfile bases with pinDigests")
+	if bases < 0 {
+		t.Error("renovate.json has no rule grouping the dockerfile bases with pinDigests")
+	}
+	if gotool < 0 {
+		t.Error("renovate.json does not group the golang image with go.mod's Go toolchain")
+	}
+	if bases >= 0 && gotool >= 0 && gotool < bases {
+		t.Error("the golang/go rule comes before the base-image rule, so it does not win")
+	}
 }

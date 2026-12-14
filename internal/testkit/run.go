@@ -54,10 +54,11 @@ var registered []string
 // RegisterValue remembers a secret value that did not come from Canary, such as one the minter
 // generated and a test learned by decrypting its file, so that CheckNoLeak finds it too
 // (research R13 of milestone 4). A value shorter than 8 bytes cannot be scanned for reliably
-// and is refused.
-func RegisterValue(v string) {
+// and fails the test.
+func RegisterValue(t testing.TB, v string) {
+	t.Helper()
 	if len(v) < 8 {
-		panic("testkit.RegisterValue: value too short to scan for")
+		t.Fatalf("testkit.RegisterValue: a %d-byte value is too short to scan for", len(v))
 	}
 	canaryMu.Lock()
 	registered = append(registered, v)

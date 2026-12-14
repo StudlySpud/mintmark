@@ -22,10 +22,15 @@
       "groupName": "sops"
     },
     {
-      "description": "The Dockerfile's base images, pinned by digest, in one pull request (product spec N10). The golang image's version must equal go.mod's toolchain; an archtest fails until both move.",
+      "description": "The Dockerfile's base images, pinned by digest, in one pull request (product spec N10).",
       "matchManagers": ["dockerfile"],
       "pinDigests": true,
       "groupName": "container base images"
+    },
+    {
+      "description": "The golang builder image and go.mod's Go toolchain move together in one pull request, so TestDockerfile_GoMatchesToolchain holds on every update. Listed after the base-image rule so it wins for golang.",
+      "matchDepNames": ["golang", "go"],
+      "groupName": "go toolchain"
     }
   ]
 }
