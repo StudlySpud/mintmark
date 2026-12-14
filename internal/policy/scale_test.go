@@ -25,7 +25,7 @@ func TestPolicy_SC006_FiftyHosts(t *testing.T) {
 	}
 	op, master := recipient(), recipient()
 	var pol, sops strings.Builder
-	pol.WriteString("output:\n  path_template: \"hosts/{host}/secrets/{service}/{name}.env.sops\"\nsops_config_file: /repo/.sops.yaml\noperator_recipients:\n  - " + op + "\n  - " + master + "\nhosts:\n")
+	pol.WriteString(f86Keys + "output:\n  path_template: \"hosts/{host}/secrets/{service}/{name}.env.sops\"\nsops_config_file: /repo/.sops.yaml\noperator_recipients:\n  - " + op + "\n  - " + master + "\nhosts:\n")
 	sops.WriteString("creation_rules:\n")
 	for i := range 50 {
 		h := fmt.Sprintf("app-host-%02d", i)

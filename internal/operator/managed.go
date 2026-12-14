@@ -134,11 +134,9 @@ func (o *operator) reseal(repo, rel string) error {
 }
 
 // signWhole writes path.sig, the operator's signature over the whole file in namespace ns.
-func (o *operator) signWhole(path, ns string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+// signData writes path.sig, a signature over data, the bytes the caller checked and wrote at
+// path, never a fresh read of it.
+func (o *operator) signData(path, ns string, data []byte) error {
 	sig, err := o.signVerified(ns, data)
 	if err != nil {
 		return err

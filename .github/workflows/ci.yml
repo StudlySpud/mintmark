@@ -1,7 +1,8 @@
 # Builds, vets, tests and scans every push and pull request (product spec N10), and once a
 # week, so a newly published vulnerability is found without waiting for the next change.
-# Three jobs run side by side, so a failure says what kind it is: build (format, compile, vet),
-# test (the race-enabled tests, with the pinned tools), and vulncheck (govulncheck).
+# Four jobs run side by side, so a failure says what kind it is: build (format, compile, vet),
+# test (the race-enabled tests, with the pinned tools), vulncheck (govulncheck), and image (the
+# minter's container image, built from the Dockerfile's digest-pinned bases; not pushed).
 # Every action is pinned by commit; tool versions and checksums live in scripts/install-tools.sh.
 name: CI
 
@@ -64,8 +65,18 @@ jobs:
           scripts/install-tools.sh --prefix "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # The audit-file test needs unprivileged user namespaces, which Ubuntu restricts by default
+      # through AppArmor (6.3). It fails rather than skips in CI.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Test
         run: go test -race ./...
+
+      # The process-protection and audit-file tests, again with -v so the log shows they ran,
+      # not skipped (N8, 6.3).
+      - name: Security startup tests, shown
+        run: go test -count=1 -v -run 'TestServe_N8_NotDumpableNoCore|TestServe_6_3_AuditFileFatal' ./internal/serve
 
   vulncheck:
     runs-on: ubuntu-26.04
@@ -87,3 +98,114 @@ jobs:
 
       - name: Vulnerability scan
         run: govulncheck ./...
+
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build --pull -t mintmark:ci .
+
+      - name: The image signs with ssh-keygen read-only, as non-root
+        run: |
+          set -eu
+          w=$(mktemp -d); chmod 0777 "$w"
+          run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+                    -v "$w:/w" --entrypoint /usr/bin/ssh-keygen mintmark:ci "$@"; }
+          run -q -t ed25519 -N "" -C probe -f /w/probe
+          printf 'mintmark image probe\n' > "$w/msg"
+          run -Y sign -f /w/probe -n mintmark/v1 /w/msg
+          printf 'probe namespaces="mintmark/v1" %s\n' "$(cat "$w/probe.pub")" > "$w/allowed"
+          ssh-keygen -Y verify -f "$w/allowed" -I probe -n mintmark/v1 -s "$w/msg.sig" < "$w/msg"
+          [ "$(docker image inspect -f '{{.Config.User}}' mintmark:ci)" = "65532:65532" ] \
+            || { echo "the image does not run as 65532"; exit 1; }
+          [ "$(docker run --rm --entrypoint /usr/bin/id mintmark:ci -u)" = "65532" ] \
+            || { echo "the image's process is not uid 65532"; exit 1; }
+          # As root, so only --read-only can stop the write; the control without it must succeed,
+          # or the check proves nothing.
+          docker run --rm --user 0 --entrypoint /usr/bin/touch mintmark:ci /probe \
+            || { echo "control: root could not write / even without --read-only"; exit 1; }
+          if docker run --rm --read-only --user 0 --entrypoint /usr/bin/touch mintmark:ci /probe 2>/dev/null; then
+            echo "the root filesystem is writable under --read-only"; exit 1
+          fi
+
+      - name: The image has no setuid or setgid files
+        run: |
+          set -eu
+          suid() { docker run --rm --user 0 --entrypoint /usr/bin/find "$1" / -xdev -perm /6000 -type f; }
+          base=$(sed -n 's/^FROM \(debian:[^ ]*\).*/\1/p' Dockerfile)
+          # Control: the same find does see the base image's setuid files.
+          [ -n "$(suid "$base")" ] || { echo "control: find saw no setuid files in $base"; exit 1; }
+          left=$(suid mintmark:ci)
+          [ -z "$left" ] || { echo "setuid or setgid files remain:"; echo "$left"; exit 1; }
+
+      # The test kit's minter in its hardened container (compose.yaml, section 7.4): set up as the
+      # operator guide says, it mints with its token, and the files pass verify --base. Then what
+      # the kernel enforces is read inside the running container, not only what compose asked
+      # for: no core dumps, no swap, a read-only root and a noexec /tmp (N8, FR-018).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install pinned tools and mintmark
+        run: |
+          scripts/install-tools.sh --prefix "$HOME/.local/bin"
+          go build -o "$HOME/.local/bin/mintmark" ./cmd/mintmark
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: The kit's container mints, and its files verify
+        run: |
+          set -eu
+          kit="$RUNNER_TEMP/kit"
+          examples/local/setup.sh "$kit"
+          "$kit/container.sh" up
+          cd "$kit/repo"
+          git checkout -q -b mint-in-container
+          curl -fsS -H "Authorization: Bearer $(cat "$kit/minter/container-token")" \
+            -H 'Content-Type: application/json' http://127.0.0.1:8788/v1/mint \
+            -d '{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_JWT_SECRET","type":"base64","bytes":32,"rotation":"allowed"}]}' \
+            > "$RUNNER_TEMP/minted.json"
+          n=$(jq '.files | length' "$RUNNER_TEMP/minted.json")
+          [ "$n" = 1 ] || { echo "minted $n files, want 1"; exit 1; }
+          for i in $(seq 0 $((n - 1))); do
+            p=$(jq -r ".files[$i].path" "$RUNNER_TEMP/minted.json")
+            mkdir -p "$(dirname "$p")"
+            jq -j ".files[$i].file" "$RUNNER_TEMP/minted.json" > "$p"
+            jq -j ".files[$i].receipt" "$RUNNER_TEMP/minted.json" > "$p.mint"
+          done
+          rm -f "$RUNNER_TEMP/minted.json"
+          git add -A && git -c user.name=ci -c user.email=ci@example.com commit -q -m "Mint in the container"
+          mintmark verify --base main --repository local/infra
+
+      - name: The running container has no core dumps, no swap and a read-only root
+        run: |
+          set -eu
+          kit="$RUNNER_TEMP/kit"
+          inside() { docker compose --project-directory "$kit" -f "$kit/compose.yaml" exec -T mintmark "$@"; }
+          core=$(inside /usr/bin/cat /proc/1/limits | sed -n 's/^Max core file size *\([^ ]*\) *\([^ ]*\).*/\1 \2/p')
+          [ "$core" = "0 0" ] || { echo "core limit is '$core', want 0 0"; exit 1; }
+          swap=$(inside /usr/bin/cat /sys/fs/cgroup/memory.swap.max)
+          [ "$swap" = 0 ] || { echo "memory.swap.max is '$swap', want 0: swap is not off"; exit 1; }
+          mem=$(inside /usr/bin/cat /sys/fs/cgroup/memory.max)
+          [ "$mem" = 268435456 ] || { echo "memory.max is '$mem', want 268435456 (256m)"; exit 1; }
+          [ "$(inside /usr/bin/id -u)" = 65532 ] || { echo "the container does not run as 65532"; exit 1; }
+          mounts=$(inside /usr/bin/cat /proc/self/mounts)
+          root=$(echo "$mounts" | awk '$2 == "/" { print $4 }' | tail -n 1)
+          case ",$root," in *,ro,*) ;; *) echo "/ is mounted '$root', want read-only"; exit 1 ;; esac
+          tmp=$(echo "$mounts" | awk '$2 == "/tmp" { print $3 " " $4 }' | tail -n 1)
+          for want in tmpfs nosuid nodev noexec size=16384k; do
+            case " ${tmp//,/ } " in *" $want "*) ;; *) echo "/tmp is '$tmp', want $want"; exit 1 ;; esac
+          done
+          "$kit/container.sh" logs | grep -q '"event":"ready"' || { echo "the container never logged ready"; exit 1; }
+          "$kit/container.sh" down
+          # setup.sh --fresh deletes the old kit's data volume, so a new kit never inherits it.
+          project=$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")
+          docker volume inspect "${project}_data" >/dev/null || { echo "no volume ${project}_data to begin with"; exit 1; }
+          examples/local/setup.sh --fresh "$kit" >/dev/null
+          if docker volume inspect "${project}_data" >/dev/null 2>&1; then echo "--fresh left ${project}_data behind"; exit 1; fi
+          [ "$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")" != "$project" ] || { echo "the new kit reuses the project name"; exit 1; }

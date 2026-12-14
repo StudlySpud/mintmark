@@ -1,0 +1,351 @@
+// Package serve is mintmark serve, the minter (product spec sections 4 to 6; contracts
+// mintmark-config.md and mint-api.md of specs/003-serve-mint-tokens). It holds no decryption key
+// and decrypts nothing (invariant 1); it signs through ssh-keygen and never opens its signing
+// key (invariant 2).
+package serve
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
+
+	"github.com/StudlySpud/mintmark/internal/config"
+	"github.com/StudlySpud/mintmark/internal/sign"
+	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"github.com/StudlySpud/mintmark/internal/tokens"
+)
+
+// Defaults of the serve command (contract mintmark-config.md).
+const (
+	DefaultConfig  = "/config/mintmark.yaml"
+	DefaultPolicy  = "/config/policy.yaml"
+	DefaultDataDir = "/data"
+)
+
+// auditFile is SOPS's own audit configuration, out of scope (section 10): its presence is fatal.
+const auditFile = "/etc/sops/audit.yaml"
+
+// ReceiptNamespace is the namespace the minter signs receipts in.
+const ReceiptNamespace = "mintmark/v1"
+
+// probeNamespace signs startup's probe message. No verifier trusts it, so the probe's signature
+// is good for nothing else.
+const probeNamespace = "mintmark-startup-probe@mintmark"
+
+// keygenTimeout bounds each ssh-keygen run at startup.
+const keygenTimeout = 30 * time.Second
+
+// Options are serve's flags.
+type Options struct {
+	Config     string // mintmark.yaml
+	Policy     string // the signed policy; its signature is Policy+".sig"
+	SopsConfig string // .sops.yaml; empty: the policy's sops_config_file
+	DataDir    string
+}
+
+// Exit codes (contract mintmark-config.md).
+const (
+	ExitOK    = 0
+	ExitFatal = 1
+)
+
+// fatal is a startup problem that stops the process (6.3).
+type fatal struct{ msg string }
+
+func (f *fatal) Error() string { return f.msg }
+
+func fatalf(format string, a ...any) error { return &fatal{fmt.Sprintf(format, a...)} }
+
+// SigningKey is the minter's signing key: the path ssh-keygen signs with, and its public half,
+// the only half Mintmark reads (data-model.md Signing key).
+type SigningKey struct {
+	Path      string
+	Public    ssh.PublicKey
+	Generated bool
+}
+
+// Line is the public key as an authorized_keys line, without a comment.
+func (k *SigningKey) Line() string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public)))
+}
+
+// Fingerprint is the key's SHA256 fingerprint, as ssh-keygen -l prints it.
+func (k *SigningKey) Fingerprint() string { return sshsig.Fingerprint(k.Public) }
+
+// AllowedSigners is the allowed_signers line that trusts this key for receipts signed as name.
+func (k *SigningKey) AllowedSigners(name string) string {
+	return name + ` namespaces="` + ReceiptNamespace + `" ` + k.Line()
+}
+
+// Run starts the minter and serves until ctx ends: startup steps 1 to 7 of the contract, then
+// HTTP. A fatal startup problem is written to stderr and returns ExitFatal; stopping returns
+// ExitOK once in-flight requests finish.
+func Run(ctx context.Context, o Options, stdout, stderr io.Writer) int {
+	s, l, err := start(ctx, o, stdout)
+	if err != nil {
+		fmt.Fprintf(stderr, "mintmark serve: %v\n", err)
+		return ExitFatal
+	}
+	return s.serve(ctx, l)
+}
+
+// start runs startup steps 1 to 8 and returns the server and its listener.
+func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Listener, error) {
+	// 1. Process protections (N8).
+	if err := harden(); err != nil {
+		return nil, nil, err
+	}
+	// 2. SOPS's audit feature is out of scope.
+	if _, err := os.Lstat(auditFile); err == nil {
+		return nil, nil, fatalf("%s exists: SOPS's audit feature is not supported (section 10); remove it from the minter's filesystem", auditFile)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fatalf("cannot check for %s: %v", auditFile, err)
+	}
+	// 3. Configuration.
+	cfg, err := readConfig(o.Config)
+	if err != nil {
+		return nil, nil, err
+	}
+	log := NewLogger(stdout, cfg.LogLevel)
+	// 4. Data directory: writable by the minter, by no one else, and used by this minter alone.
+	if err := probeDataDir(o.DataDir); err != nil {
+		return nil, nil, err
+	}
+	lock, err := lockDataDir(o.DataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	// 5. Signing key.
+	key, err := loadSigningKey(ctx, cfg, o.DataDir, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	// 6. Listen.
+	l, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
+	}
+	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock,
+		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
+	// 7. Trust. Not being ready is logged and leaves the process up.
+	s.loadTrust()
+	// 8. The token store: unreadable is logged now, and checked again on every request.
+	_, err = s.tokens.Get()
+	s.noteStore(err)
+	return s, l, nil
+}
+
+// readConfig reads and parses mintmark.yaml, refusing tls until milestone 5.
+func readConfig(path string) (*config.Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fatalf("cannot read the configuration: %v", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, config.MaxSize+1))
+	if err != nil {
+		return nil, fatalf("cannot read the configuration %s: %v", path, err)
+	}
+	if len(data) > config.MaxSize {
+		return nil, fatalf("%s: larger than 64 KiB", path)
+	}
+	cfg, err := config.Parse(data)
+	if err != nil {
+		return nil, fatalf("%s: %v", path, err)
+	}
+	if cfg.TLS != nil {
+		return nil, fatalf("%s: tls: native TLS arrives in milestone 5; use a reverse proxy", path)
+	}
+	return cfg, nil
+}
+
+// probeDataDir checks the data directory is a writable directory by creating and removing a
+// file in it.
+func probeDataDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fatalf("the data directory: %v", err)
+	}
+	if !fi.IsDir() {
+		return fatalf("the data directory %s is not a directory", dir)
+	}
+	// The operator keys in it are the minter's root of trust (invariant 7): no one but the minter
+	// may change them.
+	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
+		return fatalf("the data directory %s is writable by group or others (mode %04o): chmod go-w %s", dir, perm, dir)
+	}
+	ops := filepath.Join(dir, operatorSignersFile)
+	if ofi, err := os.Lstat(ops); err == nil {
+		if !ofi.Mode().IsRegular() {
+			return fatalf("%s is not a regular file", ops)
+		}
+		if perm := ofi.Mode().Perm(); perm&0o022 != 0 {
+			return fatalf("%s is writable by group or others (mode %04o): chmod 600 %s", ops, perm, ops)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fatalf("%s: %v", ops, err)
+	}
+	f, err := os.CreateTemp(dir, ".write-probe-*")
+	if err != nil {
+		return fatalf("the data directory %s is not writable: %v", dir, err)
+	}
+	name := f.Name()
+	f.Close()
+	if err := os.Remove(name); err != nil {
+		return fatalf("the data directory %s: cannot remove %s: %v", dir, name, err)
+	}
+	return nil
+}
+
+// lockFile is held, locked, for as long as a minter runs on a data directory.
+const lockFile = "serve.lock"
+
+// lockDataDir takes an exclusive lock on the data directory for the life of the process, so two
+// minters never race on generating the key or on the serial record. The returned file holds
+// the lock; the kernel releases it when the process ends.
+func lockDataDir(dir string) (*os.File, error) {
+	p := filepath.Join(dir, lockFile)
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fatalf("cannot open %s: %v", p, err)
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, fatalf("another minter is using the data directory %s: run one minter per data directory", dir)
+		}
+		return nil, fatalf("cannot lock %s: %v", p, err)
+	}
+	return f, nil
+}
+
+// loadSigningKey is startup step 5: the supplied key, or the generated one in the data
+// directory, made on first start. Its mode is checked with stat and its .pub read; the private
+// key is never opened (invariant 2). It then signs a probe message and verifies it against the
+// .pub, so a key ssh-keygen cannot use unattended, or a .pub that is not its own, is fatal now
+// rather than at the first mint.
+func loadSigningKey(ctx context.Context, cfg *config.Config, dataDir string, log *Logger) (*SigningKey, error) {
+	k := &SigningKey{Path: cfg.SigningKeyFile}
+	if k.Path == "" {
+		k.Path = filepath.Join(dataDir, "signing_key")
+		_, keyErr := os.Lstat(k.Path)
+		_, pubErr := os.Lstat(k.Path + ".pub")
+		switch {
+		case errors.Is(keyErr, fs.ErrNotExist) && errors.Is(pubErr, fs.ErrNotExist):
+			gctx, cancel := context.WithTimeout(ctx, keygenTimeout)
+			err := sign.GenerateKey(gctx, k.Path, cfg.Name)
+			cancel()
+			if err != nil {
+				return nil, fatalf("%v", err)
+			}
+			k.Generated = true
+		case errors.Is(keyErr, fs.ErrNotExist):
+			return nil, fatalf("%s.pub exists without %s: remove the .pub so a new key is generated, or restore the key", k.Path, k.Path)
+		case errors.Is(pubErr, fs.ErrNotExist):
+			return nil, fatalf("%s exists without %s.pub, perhaps from an interrupted first start: remove %s so a new key is generated, or restore its .pub", k.Path, k.Path, k.Path)
+		case keyErr != nil:
+			return nil, fatalf("the signing key: %v", keyErr)
+		}
+	}
+	fi, err := os.Stat(k.Path)
+	if err != nil {
+		return nil, fatalf("the signing key: %v", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fatalf("the signing key %s is not a regular file", k.Path)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fatalf("the signing key %s is readable by group or others (mode %04o): chmod 600 it", k.Path, perm)
+	}
+	pub, err := readPublicKey(k.Path + ".pub")
+	if err != nil {
+		return nil, fatalf("%v", err)
+	}
+	k.Public = pub
+	if err := probe(ctx, k); err != nil {
+		return nil, err
+	}
+	if k.Generated {
+		log.Info("signing_key_generated", F("name", cfg.Name), F("public_key", k.Line()), F("fingerprint", k.Fingerprint()),
+			F("allowed_signers", k.AllowedSigners(cfg.Name)))
+	}
+	return k, nil
+}
+
+// readPublicKey reads exactly one ed25519 public key from an authorized_keys-format file.
+func readPublicKey(path string) (ssh.PublicKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("the signing key's public key: %v", err)
+	}
+	pub, _, _, rest, err := ssh.ParseAuthorizedKey(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not an SSH public key: %v", path, err)
+	}
+	if strings.TrimSpace(string(rest)) != "" {
+		return nil, fmt.Errorf("%s holds more than one key", path)
+	}
+	if pub.Type() != ssh.KeyAlgoED25519 {
+		return nil, fmt.Errorf("%s is a %s key: the signing key must be ed25519", path, pub.Type())
+	}
+	return pub, nil
+}
+
+// probe signs a fixed message with the key through ssh-keygen and verifies it against the .pub.
+func probe(ctx context.Context, k *SigningKey) error {
+	msg := []byte("mintmark startup probe\n")
+	pctx, cancel := context.WithTimeout(ctx, keygenTimeout)
+	defer cancel()
+	armored, err := sign.SignAs(pctx, k.Path, probeNamespace, msg)
+	if err != nil {
+		return fatalf("the signing key cannot sign unattended (%v): it must be an ed25519 key with no passphrase, with its own public key in %s.pub", err, k.Path)
+	}
+	signers, err := sshsig.ParseAllowedSigners([]byte(`probe namespaces="` + probeNamespace + `" ` + k.Line() + "\n"))
+	if err != nil {
+		return fatalf("the signing key's public key: %v", err)
+	}
+	blob, err := sshsig.Unarmor(armored)
+	if err == nil {
+		var sig *sshsig.Signature
+		if sig, err = sshsig.ParseSignature(blob); err == nil {
+			_, err = sshsig.Verify(msg, sig, probeNamespace, "probe", time.Now(), signers)
+		}
+	}
+	if err != nil {
+		return fatalf("%s.pub is not the public key of %s: a probe signature does not verify (%v)", k.Path, k.Path, err)
+	}
+	return nil
+}
+
+// ErrNoSigningKey is ShowSigningKey's answer before a key exists.
+var ErrNoSigningKey = errors.New("no signing key yet: start mintmark serve once")
+
+// ShowSigningKey reads the configuration and the signing key's public half, for mintmark
+// signing-key show. It generates nothing and never opens the private key (F33).
+func ShowSigningKey(configPath, dataDir string) (*config.Config, *SigningKey, error) {
+	cfg, err := readConfig(configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	k := &SigningKey{Path: cfg.SigningKeyFile}
+	if k.Path == "" {
+		k.Path = filepath.Join(dataDir, "signing_key")
+		if _, err := os.Lstat(k.Path + ".pub"); errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, ErrNoSigningKey
+		}
+	}
+	if k.Public, err = readPublicKey(k.Path + ".pub"); err != nil {
+		return nil, nil, err
+	}
+	return cfg, k, nil
+}

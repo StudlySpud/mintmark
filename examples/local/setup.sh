@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Mintmark's local test kit (milestone 3): throwaway keys, a signed policy and .sops.yaml, and a
-# test repository with a sealed hand-written secret file per host, all in one directory.
+# Mintmark's local test kit: throwaway keys, a signed policy and .sops.yaml, a test repository
+# with a sealed hand-written secret file per host, and a minter to mint into it (milestone 4),
+# all in one directory.
 #
 #   examples/local/setup.sh [--fresh] <dir>
 #
 # Everything is made the way an operator would make it: keys with age-keygen and ssh-keygen,
-# signatures with `mintmark sign` and `mintmark seal`. It writes nothing outside <dir>, and makes
-# no minted file or receipt: those need the minter, which joins the kit in milestone 4.
-# Every key it makes is throwaway: never use one for anything real.
-# Contract: specs/002-operator-signed-policy/contracts/test-kit.md.
+# signatures with `mintmark sign` and `mintmark seal`, the minter's token with `mintmark token
+# create`. It writes nothing outside <dir>, and makes no minted file or receipt: run the minter
+# (minter.sh start, or container.sh up with Docker) and mint. Every key and token it makes is
+# throwaway: never use one for anything real.
+# Contract: docs/reference/test-kit.md.
 set -euo pipefail
 
 usage() {
@@ -36,7 +38,7 @@ marker=.mintmark-local-kit
 hosts=(app-host-01 app-host-02 lab-host)
 
 # Tools, before anything is written.
-for tool in age-keygen ssh-keygen sops git mintmark; do
+for tool in age-keygen ssh-keygen sops git mintmark curl; do
 	command -v "$tool" >/dev/null || die "$tool is not on PATH (scripts/install-tools.sh installs the pinned versions)"
 done
 agever=$(age-keygen --version 2>/dev/null | sed 's/^v//')
@@ -55,6 +57,16 @@ if [ -e "$dir" ]; then
 	[ -d "$dir" ] || die "$dir exists and is not a directory"
 	if [ -e "$dir/$marker" ]; then
 		[ "$fresh" = 1 ] || die "$dir already holds a test kit. Use it as it is, or give --fresh to delete it and start again"
+		# The old kit's container keeps its data in a Docker volume outside the directory:
+		# delete it too, or a new kit's container would start with the old one's keys.
+		if [ -x "$dir/container.sh" ] && [ -f "$dir/compose.yaml" ] && command -v docker >/dev/null &&
+			docker info >/dev/null 2>&1; then
+			"$dir/container.sh" reset >/dev/null 2>&1 || echo "note: could not remove the old kit's container data; see: docker volume ls" >&2
+		fi
+		# minter.sh stops the old kit's minter only if its saved pid is still that minter.
+		if [ -x "$dir/minter.sh" ]; then
+			"$dir/minter.sh" stop >/dev/null 2>&1 || true
+		fi
 		rm -rf -- "$dir"
 	elif [ -n "$(ls -A -- "$dir")" ]; then
 		die "$dir is not empty and is not a test kit: nothing was changed"
@@ -66,7 +78,9 @@ echo "Mintmark local test kit (throwaway keys: never use them for anything real)
 
 keys=$dir/keys repo=$dir/repo
 mkdir -m 0700 "$keys"
-mkdir -p "$dir/data" "$repo/.mintmark"
+minter=$dir/minter
+mkdir -p "$repo/.mintmark"
+mkdir -m 0700 "$minter" "$minter/data"
 
 echo "== keys"
 recipient() { age-keygen -y "$keys/$1.age"; }
@@ -89,7 +103,9 @@ git -C "$repo" config user.email "kit@example.com"
 		echo "    age: '$(recipient "$h"),$op,$master'"
 	done
 } >"$repo/.sops.yaml"
+# mintmark sign adds serial and sops_config_sha256 (F86); repository names this repository.
 cat >"$repo/.mintmark/policy.yaml" <<POLICY
+repository: local/infra
 output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
 sops_config_file: /repo/.sops.yaml
@@ -114,7 +130,7 @@ echo "mint-01 namespaces=\"mintmark/v1\" $(cat "$keys/minter-signing.pub")" >"$r
 
 echo "== operator key trusted by the minter, each host and the repository"
 opkey=$(cat "$keys/operator.pub")
-mintmark operator-key add --data-dir "$dir/data" "$opkey"
+mintmark operator-key add --data-dir "$minter/data" "$opkey"
 mintmark trust add-operator --yes --out "$repo/.mintmark/operator_signers" "$opkey"
 for h in "${hosts[@]}"; do
 	mkdir -p "$dir/hosts/$h"
@@ -144,8 +160,42 @@ export SOPS_AGE_KEY_FILE="$keys/operator.age"
 export MINTMARK_OPERATOR_KEY="$keys/operator"
 ENV
 
+echo "== the minter: configuration, and a token made the real way"
+src=$(cd -- "$(dirname -- "$0")/../.." && pwd) # the Mintmark source, for the container's build
+cat >"$minter/mintmark.yaml" <<CONFIG
+# The kit's minter as a local process (minter.sh). Its signing key is the kit's, already in
+# repo/.mintmark/allowed_signers as mint-01.
+name: mint-01
+repository: local/infra
+listen: "127.0.0.1:8787"
+signing_key_file: $keys/minter-signing
+CONFIG
+cat >"$minter/mintmark.compose.yaml" <<CONFIG
+# The kit's minter in a container (container.sh, compose.yaml). It generates its own signing
+# key in its data volume on first start, as a real deployment does; container.sh adds the key
+# to repo/.mintmark/allowed_signers as mint-02.
+name: mint-02
+repository: local/infra
+listen: ":8080"
+CONFIG
+# The token goes to minter/token (mode 0600) and nowhere else; what token create says about it
+# (its id, name and hosts) is shown only if it fails.
+if ! notes=$( (umask 077 && mintmark token create --name agent-local --hosts "$(IFS=,; echo "${hosts[*]}")" \
+	--config "$minter/mintmark.yaml" --policy "$repo/.mintmark/policy.yaml" \
+	--sops-config "$repo/.sops.yaml" --data-dir "$minter/data" >"$minter/token") 2>&1); then
+	die "mintmark token create failed: $notes"
+fi
+echo "token agent-local (all three hosts) in $minter/token"
+
+here=$(dirname -- "$0")
+install -m 0755 "$here/minter.sh" "$dir/minter.sh"
+install -m 0755 "$here/container.sh" "$dir/container.sh"
+project=mintmark-kit-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+sed -e "s|@SRC@|$src|" -e "s|@NAME@|$project|" "$here/compose.yaml" >"$dir/compose.yaml"
+
 echo "== check"
-mintmark policy check --repo "$repo" --data-dir "$dir/data"
+mintmark policy check --repo "$repo" --data-dir "$minter/data"
 mintmark verify --repo "$repo"
 echo
 echo "Done. To work in the kit: . $dir/env.sh && cd $repo"
+echo "To mint: $dir/minter.sh start, then POST to http://127.0.0.1:8787/v1/mint with the token in $minter/token."

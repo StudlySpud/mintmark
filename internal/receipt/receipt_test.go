@@ -48,7 +48,8 @@ func TestParse_F11_ValidReceipt(t *testing.T) {
 	}
 	want := Fields{
 		ContentSHA256: testkit.ContentHash(file), Name: "MYAPP_JWT_SECRET", Service: "myapp",
-		MintedFor: "app-host-01", Rotation: "allowed", Requester: "agent-cloud", MintedBy: "mint-01",
+		MintedFor: "app-host-01", Rotation: "allowed", Requester: "agent-cloud",
+		RequesterID: "tok_7Q2mX4pLr9WcK3vN8sYd1B", MintedBy: "mint-01",
 		RequestID: "0b7d6c1e-5a4f-4c2e-9d1b-7e3f2a9c3f2a", MintedAt: time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC),
 		Comment: "Signs login sessions. Changing it logs everyone out.",
 	}
@@ -68,7 +69,7 @@ func TestEmit_RoundTrip(t *testing.T) {
 	for _, comment := range []string{"", "Café ✓ — 日本語", strings.Repeat("x", 200)} {
 		f := Fields{
 			ContentSHA256: strings.Repeat("ab", 32), Name: "A", Service: "s", MintedFor: "h.example",
-			Rotation: RotationForbidden, Requester: "r", MintedBy: "m", RequestID: testkit.NewRequestID(),
+			Rotation: RotationForbidden, Requester: "r", RequesterID: "tok_aaaaaaaaaaaaaaaaaaaaaa", MintedBy: "m", RequestID: testkit.NewRequestID(),
 			MintedAt: time.Date(2027, 2, 28, 23, 59, 59, 0, time.UTC), Comment: comment,
 		}
 		manifest := Emit(f)
@@ -115,6 +116,10 @@ func TestParse_F13_Rejects(t *testing.T) {
 		"minted_for too long":        {set("minted_for", strings.Repeat("a", 64)), "minted_for is not"},
 		"rotation other":             {set("rotation", "sometimes"), "rotation is not"},
 		"requester with dot":         {set("requester", "agent.cloud"), "requester is not"},
+		"requester_id short":         {set("requester_id", "tok_7Q2mX4"), "requester_id is not"},
+		"requester_id no prefix":     {set("requester_id", "7Q2mX4pLr9WcK3vN8sYd1Bxx"), "requester_id is not"},
+		"requester_id with dash":     {set("requester_id", "tok_7Q2mX4pLr9WcK3vN8sYd-B"), "requester_id is not"},
+		"missing requester_id":       {replace("requester_id: tok_7Q2mX4pLr9WcK3vN8sYd1B\n", ""), "requester_id is missing"},
 		"minted_by underscore":       {set("minted_by", "mint_01"), "minted_by is not"},
 		"request_id upper case":      {set("request_id", "0B7D6C1E-5A4F-4C2E-9D1B-7E3F2A9C3F2A"), "request_id is not"},
 		"request_id version 1":       {set("request_id", "0b7d6c1e-5a4f-1c2e-9d1b-7e3f2a9c3f2a"), "request_id is not"},

@@ -27,6 +27,9 @@ Exactly these keys, in any order. Any other key fails, naming it.
 
 | Key | Required | Type | Default | Rule |
 |---|---|---|---|---|
+| `repository` | yes | string | | the repository this policy belongs to, exactly as its host shows it, such as `acme/app` or `acme/.github`: 2 to 8 `/`-separated segments of `[A-Za-z0-9_.][A-Za-z0-9._-]*` (each at most 100 bytes, never `.` or `..`), at most 255 bytes; compared exactly, case included; written once by the operator, and again after a rename (F86) |
+| `serial` | yes | integer | | 1 to 9007199254740991, plain; set by `mintmark sign` and `rekey`, one more each time (F86) |
+| `sops_config_sha256` | yes | string | | 64 lowercase hex, unquoted: SHA-256 of the `.sops.yaml` signed with the policy; set by `mintmark sign` and `rekey` (F86) |
 | `output` | yes | mapping | | see below |
 | `require_service_prefix` | no | bool | `true` | F64 |
 | `sops_config_file` | if any host uses `sops_config` | string | | absolute path, at most 4096 bytes, no NUL; the path **inside the minter's container**; only the minter reads it |
@@ -76,10 +79,46 @@ and do not.
 | 5 | Each host has at least one of `operator_recipients` | `error` under `operator_recipient_check: error`, a warning under `warn`, naming the host | F68 |
 | 6 | No two hosts have identical recipient sets | error, naming both hosts | F74 |
 | 7 | No recipient outside `operator_recipients` belongs to two hosts | warning, naming the hosts and the recipient | F74 |
-| 8 | Every `.sops.yaml` rule matches at least one host's sample path | warning, naming the rule's `path_regex` | spec edge case |
+| 8 | Every `.sops.yaml` rule matches at least one host's sample path; no rule gives a host's path with another host's name as its service other recipients than the host's own (the shape of a rule that catches other hosts' paths, such as `app-host-02/` or `^.*app-host-02/`); and every `path_regex` starts with `^` | warning, naming the rule's `path_regex` (and the hosts) | spec edge case |
+| 9 | `.sops.yaml`'s SHA-256 equals `sops_config_sha256` | error, saying to sign the two together | F86 |
+
+A host's recipients are those of its sample path, for every file of the host. The minter
+encrypts a file only when `.sops.yaml` gives the file's own path that same set, and refuses the
+request otherwise (`403 host_not_permitted`, the cause in its log), so the service and names a
+request chooses cannot steer a file to another rule's keys. `verify` (check 4) holds every secret
+file under a host's directory (the template up to `{host}/`, at any depth) to that host's
+recipients in the same way.
+
+Where there is an expected repository (`verify --repository`, the minter's `repository`), the
+policy's `repository` must equal it exactly, or the policy is refused (F86). `policy check` has
+none: it prints the policy's `repository` and `serial`. A policy that is not signed yet, or was
+edited since, is checked as `mintmark sign` will write it, saying so, so check 9 only fails a
+signed policy.
 
 `policy check` reports **every** error and warning it finds, not only the first, so an operator
 fixes a policy in one pass.
+
+## Order (F86)
+
+Signed policies are ordered by `serial`, so an older signed pair (policy and `.sops.yaml`)
+cannot be restored from history:
+
+- **`verify --base`**: when a change edits the policy (under F59's signed exception), its
+  `serial` must be greater than the base's, else `"policy serial N is not greater than the
+  base's M: an older policy may have been restored"`. When the base has no policy (first
+  setup), any serial passes. A base policy that does not parse, or is a symbolic link, fails;
+  so does a `--policy` outside the repository, which has no base to compare with.
+- **The minter** keeps `policy-state.json` in its data directory
+  ([mintmark-config.md](mintmark-config.md)): the serial and SHA-256 of the last policy it
+  accepted. With no record it accepts the policy and logs `policy_serial_first`; a lower serial,
+  or the same serial with other bytes, leaves it not ready; a higher one is accepted and
+  recorded. `token create` reads the record the same way and never writes it.
+- **Writing them**: `mintmark sign` given the policy sets `serial` to the current value plus 1
+  (1 when the key is missing) and `sops_config_sha256` to the hash of the `.sops.yaml` it signs
+  alongside, rewriting only those two lines (or appending them after the last top-level key),
+  keeping their comments and every other byte, and leaving `repository` as written. It shows
+  both in its plan. Given `.sops.yaml` without the policy, it refuses. `mintmark rekey` always
+  does both.
 
 ## Signature
 

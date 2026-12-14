@@ -98,9 +98,10 @@ func TestSign_F75_FailingPolicySignsNothing(t *testing.T) {
 		t.Error(".sops.yaml.sig was written")
 	}
 
-	// .sops.yaml alone is checked against the policy too.
-	res = mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", r.Path(".sops.yaml"))
-	wantCode(t, res, exitFailed, ".sops.yaml alone")
+	// The policy alone signs .sops.yaml with it, so it is checked against the edited .sops.yaml.
+	res = mm(t, "sign", "--repo", r.Dir, "--key", k.Private, "--yes", r.Path(".mintmark/policy.yaml"))
+	wantCode(t, res, exitFailed, "policy alone")
+	wantOut(t, res, "policy alone", "error: check 6", "Nothing was signed")
 }
 
 // TestSign_Refusals: an unrecognised file, no key, a key with no operator signer entry, and no
@@ -161,9 +162,12 @@ func TestSign_F39_AgentKey(t *testing.T) {
 	r := aliceRepo(t, k)
 	agent := testkit.NewAgent(t, k)
 	t.Setenv("SSH_AUTH_SOCK", strings.TrimPrefix(agent[0], "SSH_AUTH_SOCK="))
-	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Public, "--yes", r.Path(".sops.yaml"))
+	res := mm(t, "sign", "--repo", r.Dir, "--key", k.Public, "--yes", r.Path(".mintmark/policy.yaml"), r.Path(".sops.yaml"))
 	wantCode(t, res, exitOK, "agent")
 	if err := sshVerify(t, k.PublicKey, "alice", testkit.NSSops, r.Path(".sops.yaml"), r.Path(".sops.yaml.sig")); err != nil {
+		t.Error(err)
+	}
+	if err := sshVerify(t, k.PublicKey, "alice", testkit.NSPolicy, r.Path(".mintmark/policy.yaml"), r.Path(".mintmark/policy.yaml.sig")); err != nil {
 		t.Error(err)
 	}
 }

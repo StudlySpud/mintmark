@@ -36,7 +36,7 @@ func sopsYAML(rules ...string) string {
 
 // goodPolicy is section 6.2's example with real recipients: two sops_config hosts and one inline.
 func goodPolicy(k keys, extra string) string {
-	return `output:
+	return "serial: 1\nsops_config_sha256: " + zeroHash + "\nrepository: acme/app\n" + `output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
 sops_config_file: /repo/.sops.yaml
 allow_classic_recipients: false
@@ -224,6 +224,57 @@ func TestCheck_UnusedRuleWarned(t *testing.T) {
 	want(t, fs, 8, SeverityWarning, "^shared/")
 	if fs.HasErrors() {
 		t.Errorf("an unused rule is a warning only: %v", fs)
+	}
+}
+
+// TestCheck_UnanchoredRuleWarned: check 8: a rule that catches another host's paths, unanchored
+// or anchored only in form (^.*), is a warning naming it (phase 6 review H1, re-review R2); an
+// unanchored rule that catches nothing is still warned about.
+func TestCheck_UnanchoredRuleWarned(t *testing.T) {
+	k := newKeys(t)
+	for _, re := range []string{`app-host-02/`, `^.*app-host-02/`} {
+		s := sopsYAML(
+			re, k.b+","+k.op,
+			`^hosts/app-host-01/`, k.a+","+k.op,
+			`^hosts/lab-host/`, k.lab+","+k.op,
+		)
+		fs := check(t, goodPolicy(k, ""), s)
+		want(t, fs, 8, SeverityWarning, re, "host app-host-01's path", "hosts/app-host-01/secrets/app-host-02/")
+		if fs.HasErrors() {
+			t.Errorf("%s: a warning only: %v", re, fs)
+		}
+	}
+	s := sopsYAML(
+		`^hosts/app-host-01/`, k.a+","+k.op,
+		`hosts/app-host-02/`, k.b+","+k.op,
+		`^hosts/lab-host/`, k.lab+","+k.op,
+	)
+	want(t, check(t, goodPolicy(k, ""), s), 8, SeverityWarning, "hosts/app-host-02/", "not anchored")
+	if fs := check(t, goodPolicy(k, ""), goodSops(k)); len(fs) != 0 {
+		t.Errorf("anchored rules warned about: %v", fs)
+	}
+}
+
+// TestPolicy_H1_HostOfDir: a path under a host's directory, at any depth, names the host.
+func TestPolicy_H1_HostOfDir(t *testing.T) {
+	p := &Policy{PathTemplate: "hosts/{host}/secrets/{service}/{name}.env.sops"}
+	for path, want := range map[string]string{
+		"hosts/app-host-01/secrets/myapp/MYAPP_X.env.sops":   "app-host-01",
+		"hosts/app-host-01/secrets/x/app-host-02/X.env.sops": "app-host-01",
+		"hosts/app-host-01/app-host-02/X.env.sops":           "app-host-01",
+		"hosts/app-host-01/secrets/app-host-02/.env.sops":    "app-host-01",
+		"hosts/app-host-01/hand/config.yaml":                 "app-host-01",
+		"hosts/app-host-01":                                  "",
+		"other/app-host-01/secrets/myapp/MYAPP_X.env.sops":   "",
+		"hosts//secrets/myapp/MYAPP_X.env.sops":              "",
+	} {
+		if got, ok := p.HostOfDir(path); got != want || ok != (want != "") {
+			t.Errorf("%s: %q %v, want %q", path, got, ok, want)
+		}
+	}
+	q := &Policy{PathTemplate: "{service}/{host}/{name}.env.sops"}
+	if got, ok := q.HostOfDir("myapp/app-host-01/X.env.sops"); !ok || got != "app-host-01" {
+		t.Errorf("service before host: %q %v", got, ok)
 	}
 }
 

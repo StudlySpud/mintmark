@@ -257,7 +257,7 @@ it, and why it exists. The requirements in section 4 define each in detail.
 |---|---|---|---|
 | `policy.yaml` and `policy.yaml.sig` | the operator: mounted from the repository's `.mintmark/`, or copied in | an operator key | The policy the minter serves (F38, F39) |
 | `mintmark.yaml` | the operator | none | Operational settings: listen address, proxies, limits, logging (F38) |
-| `/data` | the minter | none | Token store, trusted operator public keys, the signing **private** key, audit log (N24) |
+| `/data` | the minter | none | Token store, trusted operator public keys, the policy `serial` record (F86), the signing **private** key, audit log (N24) |
 
 **On each deploy host:**
 
@@ -270,11 +270,13 @@ it, and why it exists. The requirements in section 4 define each in detail.
 | `.env` | `render` | The decrypted secrets for Docker Compose, mode 0600, never committed (F71, section 8) |
 
 **The private keys, and who uses them.** No Mintmark code reads any of them: decryption goes
-through `sops` and signing through `ssh-keygen` (section 4.15).
+through `sops` and signing through `ssh-keygen` (section 4.15). The one exception is the
+minter's TLS key, which only protects the connection (N22).
 
 | Key | Where it lives | Used for | Used by |
 |---|---|---|---|
-| Minter signing key (SSH) | the minter's `/data` | Signing receipts | the minter only |
+| Minter signing key (SSH) | the minter's `/data` | Signing receipts | `ssh-keygen`, run by the minter |
+| Minter TLS key, with native TLS only | the minter's `/config` | Serving HTTPS | Go's standard TLS library, in the minter: the one named exception (N22) |
 | Operator key (SSH, ideally a security key) | the operator's workstation or security key | Signing the policy, `.sops.yaml`, seals and approvals | `ssh-keygen`, run by `mintmark sign`, `seal`, `edit`, `rekey`, `accept` |
 | Operator age key, and an offline master key | the operator's workstation; the master key offline | Opening any secret file to re-key, move or edit it | `sops`, run by `mintmark edit`, `rekey`, `move` |
 | Host age key | each deploy host | Decrypting that host's secret files | `sops`, run by `mintmark render` |
@@ -333,7 +335,12 @@ v1 unless it proves costly; **May** is optional.
 - **F7 (must).** Produce a signed **receipt** (section 4.2) and return it with the file.
 - **F8 (must).** Persist **no** plaintext value: not on disk, not in logs, not in error messages,
   not in crash output. Plaintext exists only in memory for the duration of the request, and is
-  overwritten after encryption where the implementation language allows.
+  overwritten after encryption where the implementation language allows. This wiping is **best
+  effort** and has no test: the minter overwrites the buffers it owns (the random bytes, the
+  encoded value, the rendered line and the data key), but Go strings cannot be overwritten, and
+  SOPS makes its own string copies of the value. What keeps the value from being read is that
+  nothing can read the minter's memory or write it to disk (N8: non-dumpable, no core files,
+  no swap in the reference deployment).
 - **F9 (must).** Support a **dry run** (`"dry_run": true`): validate the request and the host's
   configuration, return the path that would be written, generate nothing.
 - **F10 (should).** Mint a fresh value on every request. There is no idempotency or caching: a
@@ -361,6 +368,7 @@ receipt closes this gap.
   minted_for: app-host-02
   rotation: allowed
   requester: agent-cloud
+  requester_id: tok_7Q2mX4pLr9WcK3vN8sYd1B
   minted_by: mint-01
   request_id: 0b7d6c1e-...-3f2a
   minted_at: 2026-12-03T04:05:06Z
@@ -574,9 +582,10 @@ Git host's settings, so those are where the roots of trust sit.
   signers file itself always fails. The operator's signature is the same proof the minter
   already requires before it trusts `.sops.yaml` or the policy (F41, F42), so CI asks for
   nothing less than the minter does. A passing run lists every trust file accepted this way,
-  prominently, so a reviewer cannot mistake it for a run where no trust file changed: the
-  signature is not bound to a version, so an older signed `.sops.yaml` or policy restored from
-  history is accepted too (issue #20).
+  prominently, so a reviewer cannot mistake it for a run where no trust file changed. A signed
+  file restored from history is not accepted: the changed policy must carry a greater `serial`
+  than the base's, and a changed `.sops.yaml` must match the policy's `sops_config_sha256`
+  (F86, issue #20).
 - **F60 (must). Line endings.** The content hash covers the file's exact bytes, line endings
   included, but Git on Windows can convert line endings when it checks files out
   (`core.autocrlf`), which would change the hash of a perfectly good file. So:
@@ -624,25 +633,31 @@ Git host's settings, so those are where the roots of trust sit.
   ```
 
   ```bash
-  docker exec mintmark mintmark token revoke tok_7Q2mX4
+  docker exec mintmark mintmark token revoke tok_7Q2mX4pLr9WcK3vN8sYd1B
   ```
 
   `token list` shows, for every token: its id, its **name** (who it was issued to), permitted
   hosts, created, expires, last used, and whether it is revoked. Never the token itself.
 
-  A token's name matches `^[a-z0-9][a-z0-9-]{0,62}$` and is **unique among every token ever
-  created**, revoked ones included, so a name always means one credential. It is what a
-  receipt's `requester` records (F11); the receipt's `request_id` leads to the token's id
-  through the audit log.
+  A token's name matches `^[a-z0-9][a-z0-9-]{0,62}$` and says who the token is for. It is held
+  by **one token at a time**: a name can be issued again once its token is revoked, or replaced
+  in one step with `token rotate` (F25). The token's **id** is unique for ever, so the pair always
+  means one credential: a receipt records both, `requester` (the name) and `requester_id` (the
+  id) (F11), and so do the audit events (N18).
 
-- **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a short public identifier used in
-  logs; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
+- **F20 (must).** Token format `mmk_<id>_<secret>`: `<id>` is a public identifier used in logs
+  and receipts, `tok_` and 22 random letters and digits, so no two ids ever repeat, even after a
+  lost token store is started again; `<secret>` is 32 random bytes, base64url. The prefix lets secret scanners
   (GitHub's, gitleaks and others) recognise a leaked token.
 - **F21 (must).** The full token is printed **once**, at creation, and never again. The minter
   stores only its SHA-256 hash (sufficient for a 256-bit random secret; a slow password hash
   adds nothing) with: id, name, permitted hosts, created, expires, revoked.
 - **F22 (must).** Each token is scoped to a **list of permitted hosts**. A request for any other
-  host is refused.
+  host is refused. `token create` refuses a host that the minter's validly signed policy does not
+  name, so a mistyped host fails when the token is made, not at its first mint; a token for a new
+  host is issued after the signed policy adds it. With no valid policy loaded, it refuses and says
+  to sign the policy first. A host removed from the policy later leaves tokens naming it harmless:
+  the policy alone decides what is served (F27).
 - **F23 (must).** Tokens expire. The default is 365 days. A token that never expires needs an
   explicit `--no-expiry` flag and shows as such in `token list`.
 - **F24 (must).** Revocation takes effect on the next request, without a restart.
@@ -650,8 +665,10 @@ Git host's settings, so those are where the roots of trust sit.
   stopping the container, it survives the container being redeployed or restarted by a
   deployment tool, and it needs no extra feature.
 - **F25 (should).** One token per requester (each agent environment, each person, each script),
-  so the audit log says who asked. Rotating a token is: create the new one, switch the requester
-  over, revoke the old one.
+  so the audit log says who asked. `token rotate <name>` replaces a token in one step: a new
+  token with the same name and hosts (each still in the signed policy), and the old one revoked,
+  so receipts keep the requester's name and their `requester_id` tells the two apart. Then
+  switch the requester over to the new token.
 - **F26 (should).** `token list` shows each token's last-used time, so unused tokens can be
   found and revoked.
 
@@ -692,6 +709,13 @@ outside Mintmark.
   uses, the repository's `.sops.yaml` must assign the same recipients to the host's paths,
   because `mintmark verify`, `render` and `sops` itself all read `.sops.yaml`; `mintmark policy
   check` and the minter refuse a host whose inline recipients differ from it.
+
+  A host's recipients are those its **sample path** gets, for every file of the host. The
+  requester chooses the service and names, and so the path, so a path whose first matching rule
+  gives other recipients (an unanchored rule written for another host, say) must not steer the
+  file there: the minter refuses such a request with the same `403` as a host the token may not
+  use, and `verify` refuses a file anywhere under a host's directory that is not encrypted to
+  that host's recipients. Several rules for one host's paths are fine when they give the same keys.
 - **F29 (must).** Recipients are native age public keys only in v1: hybrid post-quantum
   (`age1pq1…`, ML-KEM-768 with X25519) and, only where the policy allows them (F66), classic
   X25519 (`age1…`). Any other recipient type in a matched rule (PGP, cloud KMS, an age plugin
@@ -741,7 +765,13 @@ outside Mintmark.
   a new one, and the operator pins the new public key on every deploy host again (F58) and adds
   it to the repository's `allowed_signers`. Receipts signed by the old key keep verifying as long
   as the old public key stays in those files; SSH's `valid-before` option can mark it as no
-  longer accepted for new signatures. The README documents this rotation.
+  longer accepted for new signatures. That protects only against a key that is lost or retired:
+  the time it is compared with is the receipt's own signed `minted_at`, which anyone holding a
+  **copy** of the key can backdate. A key that may have been copied is removed, and every file
+  it minted with `rotation: allowed` is minted again. A `rotation: forbidden` file it minted has
+  no recovery path yet: once its receipt's key is removed, it fails verification until a later
+  milestone gives the operator a way to vouch for it. The operator guide documents this
+  rotation.
 - **F58 (must). Pinning the key on a deploy host.** `mintmark trust add` fetches the public key
   from a minter, shows its name and fingerprint, and writes it to the host's pinned file, with
   the name as its principal (F84), only after the operator confirms both match what
@@ -837,6 +867,46 @@ or a recipient unless the operator signed it.
   signature too (`.sops.yaml.sig`, namespace `mintmark-sops/v1`). Otherwise an unsigned file would
   decide who can decrypt, and the policy signature would guard only half of the trust decision.
   An invalid signature is treated as in F41.
+- **F86 (must). Signed trust files are ordered.** An SSH signature covers only a file's bytes,
+  so without more, every policy and `.sops.yaml` an operator ever signed, with a key still
+  trusted, would stay valid for good, and Git history keeps them all. One restored from history
+  could bring back a recipient removed because it leaked (issue #20). And one operator key may
+  sign policies for several repositories, so a policy signed for one could be copied into
+  another. So the policy carries three more keys, all covered by its signature and all required:
+  - **`serial`**: a positive integer, greater in each newly signed policy than in the one before;
+  - **`sops_config_sha256`**: the SHA-256 of the exact `.sops.yaml` the policy was signed with;
+  - **`repository`**: the repository the policy belongs to, as its host names it (`acme/app`;
+    2 to 8 `/`-separated segments of `[A-Za-z0-9_.][A-Za-z0-9._-]*`, never `.` or `..`), compared exactly.
+
+  Every reader of the policy (the minter, `mintmark policy check`, `verify`'s check 8) refuses
+  it when `.sops.yaml` does not match `sops_config_sha256`, naming both files and saying to sign
+  them together. `.sops.yaml` is therefore tied to one policy, and the policy's `serial` orders
+  them both. A policy naming another `repository` than the one being checked is refused too.
+  The expected repository never comes from the change itself:
+  - **CI**: `verify --base` needs `--repository`, which the workflow takes from the CI system
+    (`--repository "$GITHUB_REPOSITORY"`); without `--base` it is optional. Under F59's signed
+    exception, a changed policy must have a `serial` greater than the base's; a policy new in
+    the change (none in the base) is first setup and may have any `serial`. A changed `.sops.yaml` needs a changed policy, since its hash is in it. Restoring an
+    older pair fails on the `serial`; restoring an older `.sops.yaml` alone fails on the hash. Where
+    the policy is kept outside the repository (F38), CI has no policy to order by: a restored
+    `.sops.yaml` passes CI, and only the minter refuses it, when it next loads. The option stays,
+    and the operator guide recommends the policy in the repository and warns of this limit. `verify --base`
+    given a `--policy` outside the repository fails, since it cannot compare it with the base's.
+    The repository is compared exactly, case included: after renaming or moving the repository,
+    the operator updates `repository` and signs the policy again.
+  - **The minter** takes the expected repository from `repository` in `mintmark.yaml`
+    (section 6.2), and `mintmark token create` checks hosts against a policy that passes the
+    same check. It records, in its data directory, the greatest `serial` it has loaded, with the
+    policy's hash. It refuses, as in F41, a policy with a lower `serial`, or the same `serial`
+    with different bytes. A minter started with an empty data directory accepts any validly
+    signed policy and logs its `serial`; the operator checks it against the repository (F82).
+
+  `mintmark sign` (F75) and `mintmark rekey` (F78) set `serial` and `sops_config_sha256`
+  whenever they sign the policy, so the operator never edits them by hand; `sign` refuses
+  `.sops.yaml` without the policy, and `rekey` signs the policy every time it signs `.sops.yaml`.
+  The operator writes `repository` once, when creating the policy. There is no grammar without
+  these keys: Mintmark had no deployment before them. The signatures themselves are unchanged (`mintmark-policy/v1`,
+  `mintmark-sops/v1`), and the policy still carries no signed time (F70).
 - **F43 (should).** `mintmark verify --operator-signers <file>` checks the `.sops.yaml` and policy
   signatures in CI as well, against an operator `allowed_signers` file in the repository. That file is then
   as review-critical as `.sops.yaml` itself (section 8, item 5).
@@ -915,7 +985,8 @@ or a recipient unless the operator signed it.
 
 - **F75 (should). `mintmark sign`.** One command signs the policy, `.sops.yaml` and seals,
   using `ssh-keygen -Y sign` underneath with the right namespace for each, so the operator never
-  types a namespace and cannot sign a file under the wrong one. It runs `mintmark policy check`
+  types a namespace and cannot sign a file under the wrong one. Before signing the policy it
+  sets its `serial` and `sops_config_sha256` (F86). It runs `mintmark policy check`
   first and signs nothing if that fails. With a security-key operator key, each signature needs
   a touch.
 
@@ -944,11 +1015,18 @@ that gets past CI still cannot destroy data.
 - **F46 (must).** `mintmark verify --base <ref>` refuses any change that gives a secret whose
   receipt at `<ref>` says `rotation: forbidden` different content (F65), or a different receipt.
   The secret is identified by its receipt's `minted_for` and `name` (F14, check 7), so moving
-  or renaming its file does not escape the check. A re-key changes neither the content nor the
-  receipt, and is accepted as F67 describes. A change the operator has approved with a signed
-  approval (F83) is accepted.
+  or renaming its file does not escape the check. A secret that is gone from the change is
+  **replaced** by a new one in the same change, and the new one is judged as its rotation, when
+  the new file takes the old one's path (a re-mint after a move, whose new receipt names the new
+  host), or, for a forbidden secret, when the new one has the same `name` under any host and
+  service (a service "moved" by deleting it and minting it again elsewhere, perhaps renamed). A re-key changes
+  neither the content nor the receipt, and is accepted as F67 describes. A change the operator
+  has approved with a signed approval (F83) is accepted, but never one whose new receipt says
+  `rotation: allowed`: a forbidden secret stays forbidden after a rotation, because what it
+  protects still depends on it. `verify` and `mintmark accept` apply the same matching rule.
 - **F47 (must).** **Deleting** a forbidden secret is allowed, because removing a service is
-  legitimate, but the verifier's summary lists it first and prominently. A deliberate **rotation**
+  legitimate, but the verifier's summary lists it first and prominently. Deleting it and adding
+  one with the same name in the same change is a replacement (F46), not a deletion. A deliberate **rotation**
   of a forbidden secret (after a suspected leak, say, accepting the data loss or migrating the
   data first) needs the operator's signed approval (F83): the requester mints the new value with
   `--replace`, the operator runs `mintmark accept`, and both go in one pull request that CI
@@ -1386,8 +1464,9 @@ All of them share these rules:
      only (F66), operator recipients present (F68), no two hosts identical (F74).
   2. Shows, per host, the recipients added and removed and how many minted and sealed files are
      affected, and asks for confirmation.
-  3. Signs `.sops.yaml` (F42), and the policy too when it changed since it was last signed (an
-     inline host's new key, F67), both shown in the plan of step 2.
+  3. Signs `.sops.yaml` (F42), and the policy with it, with the next `serial` and the new
+     `.sops.yaml`'s hash (F86), and any change to the policy itself (an inline host's new key,
+     F67), all shown in the plan of step 2.
   4. Runs `sops updatekeys` on every secret file whose recipients differ from what `.sops.yaml`
      now assigns to it, and seals again each sealed file that is not dotenv, whose whole-file
      seal the re-key changes (F72): one touch per such file.
@@ -1586,6 +1665,7 @@ hosts:                                     # no two may have identical recipient
 
 ```yaml
 name: mint-01            # this minter's name, in every receipt it signs (F84)
+repository: acme/infra   # the repository whose signed policy it serves (F86)
 listen: ":8080"
 
 # Requests arriving from these addresses may set X-Forwarded-For / X-Forwarded-Proto.
@@ -1609,7 +1689,8 @@ log:
 Two kinds of problem, handled differently:
 
 - **Fatal: the process exits.** The operational configuration does not parse, has unknown
-  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84); a supplied signing key file is readable by group or others; the data directory is
+  keys, or lacks a `name` matching `^[a-z0-9][a-z0-9.-]{0,62}$` (F84) or a valid `repository`
+  (F86); a supplied signing key file or the TLS key file is readable by group or others; the data directory is
   not writable; or `/etc/sops/audit.yaml` exists (SOPS's own audit feature, out of scope,
   section 10). Nothing can be fixed from inside the container, so exiting is the honest signal.
 - **Not ready: the process stays up but mints nothing.** No operator key is trusted yet; the
@@ -1642,17 +1723,30 @@ Two kinds of problem, handled differently:
   construction.
 - **N8 (must). Least privilege in the container:** runs as a non-root user, read-only root
   filesystem, all Linux capabilities dropped, `no-new-privileges`, no Docker socket, a minimal
-  image (distroless or scratch) with no shell. At startup the minter makes itself non-dumpable
+  image: a mainstream base (Debian slim, pinned by digest) with only the packages the minter needs,
+  installed from the distribution so they get its security updates (`openssh-client`, for
+  `ssh-keygen`, invariant 2). Hand-copied binaries and libraries are avoided: they drift from
+  any upstream and no package manager updates them. The image keeps no setuid or setgid file. At startup the minter makes itself non-dumpable
   and sets its core-dump limit to zero, whatever the host's settings, so plaintext held briefly
   in memory (F8) never reaches a crash dump, and other unprivileged processes cannot attach to
   it and read its memory. Root on the host still can; that is outside what any process can
-  prevent (section 9).
+  prevent (section 9), so the minter's host must itself be locked down. The reference
+  deployment also gives the container a memory limit with **no swap** (`memswap_limit` equal to
+  `mem_limit`; `docker run --memory 256m --memory-swap 256m`), so its memory is never written
+  to a swap device whatever the host's settings. Locking memory (`mlockall`) is not used: it
+  needs a capability the container otherwise drops.
 - **N9 (must).** Response headers: `Cache-Control: no-store` on every response; no server or
   version banner.
 - **N10 (must). Supply chain:** dependencies pinned and locked; the image built in CI from a
-  tagged release; an SBOM published with each release. **Updates** to Go modules, CI actions
-  and the pinned tool versions arrive as Renovate pull requests and pass CI like any change;
-  none merges automatically. Renovate groups the SOPS Go module and the `sops` command line into
+  tagged release; an SBOM published with each release. One named exception: the image's
+  distribution packages (`openssh-client`, N8) are installed at their current Debian version,
+  not pinned, so each build takes Debian's security fixes; a pinned version can vanish from the
+  mirror and break the build. What an operator runs stays fixed and reviewable, because a
+  released image is identified by its digest (N11, milestone 7). **Updates** to Go modules, CI
+  actions and the pinned tool versions arrive as Renovate pull requests and pass CI like any
+  change. The image's base images are grouped into one pull request a month; one that only moves
+  a base image's digest (the same tag, rebuilt upstream) merges automatically once CI passes.
+  Nothing else merges automatically. Renovate groups the SOPS Go module and the `sops` command line into
   one pull request, so they always move together. **SOPS upgrades** follow a written
   runbook (section 13): read the upstream release notes, move the Go module and the `sops`
   command line used in tests to the same new version together, pass the full test suite
@@ -1748,7 +1842,7 @@ Two kinds of problem, handled differently:
   check as `ok` or `failing`, and the SHA-256 and signer of the loaded policy and `.sops.yaml`
   (F82), which are public; any other detail goes to the log.
 - **N15 (must).** The binary has a `mintmark healthcheck` subcommand that calls `/readyz` locally
-  and exits 0 or 1, so the image's `HEALTHCHECK` works in an image with no shell or `curl`.
+  and exits 0 or 1, so the image's `HEALTHCHECK` needs no shell or `curl`.
 - **N16 (should).** Both health endpoints are cheap enough for an external monitor to poll every
   minute.
 
@@ -1760,7 +1854,7 @@ Two kinds of problem, handled differently:
 
   ```json
   {"ts":"2026-12-03T04:05:06Z","level":"info","event":"mint","outcome":"minted",
-   "request_id":"0b7d...","token_id":"tok_7Q2mX4","token_name":"agent-cloud",
+   "request_id":"0b7d...","token_id":"tok_7Q2mX4pLr9WcK3vN8sYd1B","token_name":"agent-cloud",
    "client":"203.0.113.9","host":"app-host-02","service":"myapp",
    "secrets":[{"name":"MYAPP_JWT_SECRET","rotation":"allowed","content_sha256":"9f2c...e41a"},
               {"name":"MYAPP_DB_PASSWORD","rotation":"allowed","content_sha256":"77ab...0c19"}],
@@ -1781,8 +1875,18 @@ Two kinds of problem, handled differently:
   names an exact version and an update is a deliberate change.
 - **N22 (must).** Designed to sit behind a reverse proxy: plain HTTP by default, correct
   handling of `X-Forwarded-For` and `X-Forwarded-Proto` from trusted proxies only, and an optional
-  path prefix. Optional native TLS for use without a proxy. How the operator exposes it, and what
-  protection sits in front, is outside the minter's design.
+  path prefix. **Native TLS is supported too**, for use without a proxy (`tls:` in
+  `mintmark.yaml`, section 6.2), and reloads a renewed certificate and key without a restart
+  (F30). The two are equal choices for whoever deploys it, and the README documents both. How
+  the operator exposes it, and what protection sits in front, is outside the minter's design.
+
+  One named exception (section 3.4, constitution principle I): the minter's own **TLS
+  private key**, when the operator chooses native TLS, is loaded by Go's standard TLS library in
+  one package and nowhere else, never logged, and refused at startup when readable by group or
+  others (section 6.3). It protects the connection only: it decrypts no secret and signs nothing
+  that verification trusts. A stolen one exposes tokens, which mint only files the thief cannot
+  decrypt (section 4.4), and cannot forge a response that passes, because receipts are checked
+  against the pinned signing key (F58), not the TLS identity.
 - **N23 (must).** One static binary for every role: the service (`mintmark serve`), the client
   (`mintmark mint`), the verifier (`mintmark verify`), the deploy step (`mintmark render`), the
   operator's commands (`sign`, `seal`, `edit`, `rekey`, `move`, `policy check`, `trust`) and the
@@ -1790,9 +1894,11 @@ Two kinds of problem, handled differently:
   50 MB; starts in under a second. The image's start command is `mintmark serve`, so nobody types
   it. Running `mintmark` with no subcommand prints help and starts nothing, so the binary never
   starts a server by accident in CI or on a workstation.
-- **N24 (must).** State is three things in `/data`: the token store, the trusted operator public
-  keys and, if generated, the signing key. All are **replaceable**: lose them and the recovery is
-  to issue new tokens, add the operator key again, and register a new signing key. Backing up
+- **N24 (must).** State is four things in `/data`: the token store, the trusted operator public
+  keys, the record of the greatest policy `serial` loaded (F86) and, if generated, the signing
+  key. All are **replaceable**: lose them and the recovery is to issue new tokens, add the
+  operator key again, register a new signing key, and check the `serial` of the first policy
+  loaded against the repository (F86). Backing up
   `/data` saves that effort; it is not required for safety.
 
 Reference compose entry:
@@ -1808,6 +1914,9 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ulimits: { core: 0 }                        # no crash dumps (N8)
+    mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
+    memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]  # the private copy of .sops.yaml
     ports:
       - "8080:8080"
     volumes:
@@ -1817,7 +1926,7 @@ services:
       - ../../.sops.yaml:/repo/.sops.yaml:ro
       - ../../.sops.yaml.sig:/repo/.sops.yaml.sig:ro
       - ./data/mintmark:/data
-    healthcheck:
+    healthcheck:                                # from milestone 5 (N15); leave it out before
       test: ["CMD", "/mintmark", "healthcheck"]
       interval: 60s
       timeout: 5s
@@ -1831,8 +1940,10 @@ services:
   emergency stop; integrating with a repository (section 8), with a Komodo walkthrough;
   choosing `rotation`; adding, rotating, moving and deleting a secret, pointing to the operator
   guide's runbooks (F80); verifying a receipt by hand; signing-key rotation; installing the binary; installing the skill; and host
-  advice for the minter: no swap, or encrypted swap, since plaintext briefly in memory (F8)
-  could otherwise be written to disk.
+  advice for the minter: the container's memory limit with no swap (N8), and, for any other way
+  of running it, no swap or encrypted swap on the host, since plaintext briefly in memory (F8)
+  could otherwise be written to disk; and that root on the minter's host can read its memory,
+  so the host is locked down like any machine holding credentials.
 - **N26 (must). The binary installs as an ordinary command,** runnable from any directory:
   - each release publishes prebuilt binaries for Linux, macOS and Windows (amd64 and arm64),
     with SHA-256 checksums and signatures;
@@ -2056,6 +2167,7 @@ flowchart LR
 | A newly minted secret never deploys, because the deploy tool does not track its file | The secrets index changes with every mint and is the file the deploy tool tracks; the verifier keeps it exact (F81) |
 | Requester edits `.sops.yaml` (who can decrypt) in its own branch | CI fails on the changed trust file (F59); code-owner review (section 8, item 5); and the minter refuses it without a valid operator signature (F42) |
 | Requester edits the minter's policy, where it is deployed from the same repository (adding a host, or an inline recipient) | The minter refuses any policy not signed by a trusted operator key, and keeps its last valid one (F41). The operator key can only be changed from inside the container (F40) |
+| An older signed `.sops.yaml` or policy restored from Git history, bringing back a removed recipient | The policy's signed `serial` must increase, in CI and at the minter, and `.sops.yaml` must match the hash the policy names (F86); a passing CI run lists every trust file it accepted (F59); code-owner review (section 8, item 5) |
 | Requester adds a container that reads an existing secret via compose interpolation | **Outside the minter.** Review of compose changes before merge (section 3.2) |
 | Stolen API token | Token can only mint files the thief cannot decrypt; scoped to hosts; expires; revocable individually, or all at once as an emergency stop (F24); rate-limited; every use audited |
 | Compromise of the operator's key | The attacker can sign a policy, a `.sops.yaml` or a seal, but still needs a change deployed to the minter or merged, every change still passes through CI and review, and re-keying or moving a file needs an age private key, which the operator key is not. A forged seal on a hand-written file is the most direct use of a stolen key, which is why it should be a security key. Re-sign with a trusted key, then revoke the stolen one in all three places (F70). A security-key operator key cannot be copied, only stolen with the device and its PIN (F39) |
@@ -2064,7 +2176,8 @@ flowchart LR
 | Malformed input exploiting the parser | Strict schema, size and time limits, fuzzing (N3, N6, N12) |
 | Server-side request forgery | The minter makes no outbound requests (N7) |
 | **Compromise of the minter's host** | **Accepted risk.** An attacker controlling it sees values minted from then on and can sign arbitrary receipts. Not mitigated in v1. Previously minted secrets are not exposed, because the minter keeps no values and holds no decryption key. Run it on a host already trusted with comparable secrets |
-| Compromise of the signing key alone | Rotate it (F34): remove the old key from every host's pinned file and from `allowed_signers`, or give it a `valid-before` date |
+| Theft of the minter's TLS key, with native TLS (N22) | An attacker who can also intercept traffic sees tokens and ciphertext, never a value; a token mints only files the thief cannot decrypt; a forged response fails receipt verification against the pinned signing key (F58). Replace the certificate and key, and revoke tokens if interception is suspected (F24) |
+| Compromise of the signing key alone | An attacker with a copy can sign a receipt for a file holding a value they chose, dated any time, so a `valid-before` date does **not** protect against it. Rotate the key (F34) and remove the old one from every host's pinned file and from `allowed_signers`; then mint every `rotation: allowed` file it signed again. Known gap: a `rotation: forbidden` file it signed has no recovery path yet (F34); milestone 6 is to let the operator seal it instead (issue #28) |
 | A future quantum computer opens files copied from the repository today, by working out a private key from a public key in `.sops.yaml` | Post-quantum recipients by default; a classic recipient is refused unless the operator signs a policy allowing it, because SOPS lets the weakest recipient open the file (F66) |
 | A re-key used to slip in a changed value, or a recipient the operator did not choose | The receipt still binds every line but the recipients, so any value or setting change fails (F65); the new recipients must match an operator-signed `.sops.yaml` (F59, F67); the minter never re-keys and holds no key that could (N1) |
 | A recipient line broken on purpose, so the file verifies but will not decrypt | Denial of service only, never disclosure (F65). With `--base`, recipient lines may change only with the recipient set (F67); the host fails closed and keeps the old `.env` (F71) |
@@ -2189,7 +2302,7 @@ None at present.
 ### Settled
 
 - **Implementation language: Go.** SOPS and age are Go libraries, so the minter can encrypt
-  in-process, and Go builds the single static binary that N23 and a distroless image need.
+  in-process, and Go builds the single static binary that N23 and a minimal image need.
 - **Encryption: SOPS in-process, as a library.** Milestone 1
   ([decision record](decisions/0001-encrypt-with-sops-in-process.md)) encrypted a dotenv file in
   Go to two age recipients with SOPS's own packages, following what `sops encrypt` does, and the
@@ -2211,9 +2324,17 @@ None at present.
     prevent the attempt, but it exits if the file exists (section 6.3) and so never runs with an
     audit backend it does not control. The image contains no such file.
   - `.sops.yaml` rules are matched with SOPS's own `config.LoadCreationRuleForFile` (F28).
+    **Kept, as decided for milestone 4 (issue #10):** the minter's encryption path needs SOPS's
+    `stores/dotenv`, which itself imports `config`, so a `creation_rules` matcher of our own
+    would remove no dependency and no size (the `mintmark` binary was about 65 MB at milestone
+    3), and would add a second reading of `.sops.yaml` that could differ from `sops`. Renovate
+    and the weekly CI run keep the indirect modules current and catch new advisories.
   - **Plaintext in memory (F8)** can be overwritten only in the minter's own buffers and the
-    data key: SOPS holds values as Go strings, which cannot be. Hence no crash dumps (N8) and
-    the swap advice in the README (N25).
+    data key: SOPS holds values as Go strings, which cannot be. So wiping is best effort, with
+    no test, and the protection is that the memory cannot be read or reach disk: no crash
+    dumps and non-dumpable (N8), a container memory limit with no swap (N8, 7.4), and the host
+    advice in the README (N25). Locked memory (`mlockall`) or guarded-memory libraries were
+    rejected: they need a capability the container drops, and SOPS's copies would remain.
 - **Receipts bind content, not recipients (F65).** Checked on 2026-12-05 with sops 3.13.3 and
   age 1.4.0: `sops updatekeys`, moving a file from one recipient to another, rewrote only the
   recipient lines (`sops_age__list_N__map_recipient` and `__map_enc`). Both encrypted values,
@@ -2256,7 +2377,8 @@ Mintmark is built to be shared publicly, in its own repository. Beyond the code:
   release milestone and followed for every SOPS version change after it.
 - **The operator guide** (`docs/operator-guide.md`): the runbooks of F80, one per operator
   task, each written and checked against the local test kit in the milestone that builds its
-  commands, and collected for the release.
+  commands, and collected for the release. A runbook that needs a minted secret is checked in
+  milestone 4, the first with a minter in the kit (section 14).
 - **The reference** (`docs/reference/`): every file format, command and API exactly as built,
   from each milestone's contracts (section 14). With the README and the operator guide it
   replaces this spec as the description of Mintmark at v1.
@@ -2319,13 +2441,24 @@ with minting rather than after it.
 4. **`mintmark serve`: minting with tokens.** Configuration and startup checks (6.1 to 6.3), the
    signing key (4.6), host recipients from the signed policy (4.5), API tokens and their admin
    commands (4.4), and `POST /v1/mint` (4.1, section 5), with the process-level protections in
-   N8. The SOPS compatibility tests (N12) arrive with this first encryption code. Outcome: an
-   authorised `curl` against the local test kit mints a file that `mintmark verify` accepts. The
+   N8. The SOPS compatibility tests (N12) arrive with this first encryption code. The minter
+   loads the policy and `.sops.yaml` only in order (F86), and milestone 3's `policy check`,
+   `verify`, `sign` and `rekey` gain the same rule. Outcome: an
+   authorised `curl` against the local test kit mints a file that `mintmark verify` accepts.
+   With a minter in the kit, the two runbooks milestone 3 could not walk by hand, because each
+   needs a minted secret, are walked against it as written and corrected where they are wrong:
+   moving a service with a `rotation: forbidden` secret (F79), and deliberately rotating a
+   `rotation: forbidden` secret as far as CI (F83). The walk-through is part of the milestone's
+   quickstart (issue #19). The
    largest milestone; if its task list runs long, tokens can become their own feature spec, as
    long as they still land before minting is usable.
-5. **Hardening and operations.** Rate limits, timeouts and concurrency caps (N5, N6), response
+5. **Hardening and operations.** Native TLS with certificate reload (N22, F30), rate limits,
+   timeouts and concurrency caps (N5, N6), response
    headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
-   (F30), API discovery (4.7), and reporting the loaded trust files (F82).
+   (F30), API discovery (4.7), and reporting the loaded trust files (F82). When
+   `trusted_proxies` starts to act, a range that trusts nearly every address (such as `0.0.0.0/0`
+   or `::/0`) must be refused or warned about, since any client could then set the forwarded
+   address and escape the per-address limit; milestone 4 only parses the field.
 6. **`mintmark mint`, the client, and `mintmark render`, the deploy step,** with the host
    ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
    4.14). With this milestone the local test kit runs the
@@ -2457,6 +2590,7 @@ them. Feature specs cite these numbers.
 | F83 | must | Operator-signed approvals | 4.14 |
 | F84 | must | The receipt names its minter | 4.2 |
 | F85 | must | Operator signatures name their operator | 4.13 |
+| F86 | must | Signed trust files are ordered | 4.8 |
 
 ### Non-functional requirements
 
@@ -2519,7 +2653,45 @@ own changes are in `CHANGELOG.md`.
   `verify --base` lists the trust files accepted under F59's signed exception, since a signed
   file can be restored from history (F59). Found by milestone 3's security review. Approvals
   are re-signed with a new operator key as seals are, so revoking a key that signed one does not
-  leave `verify` failing (F70, F83, issue #21). Found by milestone 3's code review.
+  leave `verify` failing (F70, F83, issue #21). Found by milestone 3's code review. The policy
+  carries a signed `serial` and the hash of its `.sops.yaml`, so neither can be restored from
+  history, in CI or at the minter (F86, F59, F75, F78, N24, issue #20). `.sops.yaml` rules stay
+  matched with SOPS's own `config` package (section 12, issue #10). Milestone 4 walks the
+  runbooks that need a minted secret (sections 13 and 14, issue #19). Native TLS stays, as an
+  equal choice to a reverse proxy, and the minter's TLS key is the one named exception to "no
+  Mintmark code handles a private key"; it arrives with reload in milestone 5 (N22, sections
+  3.4, 6.3, 9 and 14; constitution 3.0.0). `token create` refuses a host the signed policy does
+  not name (F22). The image is Debian slim with `openssh-client` from Debian's packages, rather
+  than distroless with hand-copied `ssh-keygen` libraries: mainstream, updated packages over a
+  smaller but hand-maintained image; the hardening stays in how it runs (N8, section 7.4).
+  Its Debian packages are a named exception to pinning, and base images update monthly, with
+  digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses or warns
+  about a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
+  starting milestone 4. The policy names its repository, checked by `verify` (`--repository`,
+  required with `--base`) and the minter (`repository` in `mintmark.yaml`), and shown by
+  `policy check`, so a
+  policy signed for one repository cannot be copied into another; the F86 keys are required
+  from the start, with no path for a policy without them, since nothing was deployed (F86, 6.2,
+  6.3). Decided while building milestone 4. A token name is held by one token at a time rather
+  than reserved for ever; `token rotate` replaces a token under the same name; receipts gain
+  `requester_id`, the token's id, which stays unique for ever: ids are 22 random characters, so
+  they cannot repeat even when a lost store is started again (F11, F19, F20, F25). Nothing was
+  deployed, so the receipt format changes in place. Decided while building milestone 4.
+  Every file of a host is encrypted to the host's sample-path recipients, never to whatever
+  rule its requester-chosen path matches first; the minter and `verify` both enforce it (F28).
+  Found in the milestone 4 phase 6 review. Wiping plaintext from memory is best effort, with
+  no test (F8); the reference deployment gives the minter a memory limit with no swap (N8, 7.4,
+  N25). Decided by the operator in the same review. The reference compose entry gains a small
+  `tmpfs` at `/tmp`, which the read-only minter needs for its private copy of `.sops.yaml`
+  (found building the milestone 4 test kit's container). A `valid-before` date on the minter's
+  signing key protects only against a lost or retired key, never a copied one, which can
+  backdate `minted_at`: a copied key is removed and its rotatable files re-minted, and its
+  `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
+  phase 8 review. The 7.4 compose entry's `healthcheck` is marked as arriving with
+  `mintmark healthcheck` in milestone 5 (N15). A forbidden secret replaced in one change, at
+  its old path or under another host with the same name, is judged as its
+  rotation, and a rotation never turns `forbidden` into `allowed` (F46, F47). Found walking the
+  milestone 4 quickstart and in its final review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

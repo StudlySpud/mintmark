@@ -64,7 +64,7 @@ func Move(io *IO, o MoveOptions) int {
 		}
 	} else {
 		policyPath := PolicyPath(io, repo, o.Policy)
-		pol, prules, err := loadPolicyAndRules(policyPath, filepath.Join(repo, ".sops.yaml"))
+		pol, prules, err := readPolicyAndRules(policyPath, filepath.Join(repo, ".sops.yaml"))
 		if err != nil {
 			return report(io, err)
 		}

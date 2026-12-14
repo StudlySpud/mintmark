@@ -7,7 +7,7 @@ yet: an unknown flag is a usage error.
 ## Synopsis
 
 ```text
-mintmark verify [--base <ref>] [--allowed-signers <file>] [--operator-signers <file>]
+mintmark verify [--base <ref> --repository <owner/name>] [--allowed-signers <file>] [--operator-signers <file>]
                 [--policy <file>] [--allow-classic-recipients] [--json] [--repo <dir>]
                 [<path> ...]
 mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>]
@@ -22,7 +22,8 @@ mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy 
 | `--operator-signers <file>` | The operator's public keys ([operator-signers.md](operator-signers.md)). Default: `.mintmark/operator_signers` in the repository, read from the base with `--base`. On a deploy host: the pinned `/etc/mintmark/operator_signers`. If there is none, the operator check is skipped and said so, and every seal and approval fails. A file named with the flag that is missing is exit 2. |
 | `--policy <file>` | The policy check 8 checks. Default: `.mintmark/policy.yaml` when present (F38). `MINTMARK_POLICY` is **not** read, so CI's result never depends on a workstation setting. |
 | `--signed-by <fingerprint>` | List mode, see [below](#list-mode---signed-by). |
-| `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). |
+| `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary (F59, F46). Needs `--repository`. |
+| `--repository <owner/name>` | The repository being checked, from the CI system (`"$GITHUB_REPOSITORY"`), never from the change. A policy naming another repository fails check 8 (F86). Required with `--base`, optional otherwise. |
 | `--allow-classic-recipients` | Accept classic X25519 recipients (F66). |
 | `--json` | Machine-readable output on stdout instead of text. |
 
@@ -42,7 +43,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 |---|---|---|
 | `env-plaintext` | No file named `.env` that is not a SOPS file | section 8, item 4 |
 | `trust-files` | With `--base`: `.sops.yaml` and everything under `.mintmark/` unchanged from the base, **except** that `.sops.yaml` and the policy (with their `.sig` files) may change when each changed file carries a valid signature by an operator key **from the base**. Changes to `allowed_signers` or `operator_signers` always fail. The failure lists every other file the change touches, if any (a trust file changes alone) | F59 |
-| `operator-signatures` | Check 8: `.sops.yaml.sig` and, when there is a policy, `policy.yaml.sig` verify against the operator keys in use (the base's with `--base`), judged at the current time; the policy passes every check in [policy-format.md](policy-format.md) against the `.sops.yaml` in use. Policy warnings are printed and never fail. Skipped, and said so, without operator signers | F14 check 8, F42, F43, F62 |
+| `operator-signatures` | Check 8: `.sops.yaml.sig` and, when there is a policy, `policy.yaml.sig` verify against the operator keys in use (the base's with `--base`), judged at the current time; the policy passes every check in [policy-format.md](policy-format.md) against the `.sops.yaml` in use. `.sops.yaml`'s SHA-256 equals the policy's `sops_config_sha256`; with `--repository`, the policy's `repository` equals it exactly; with `--base`, a policy changed from the base has a `serial` greater than the base's (a policy absent from the base may have any), a base policy that does not parse or is a symbolic link fails, and a `--policy` outside the repository fails, having no base to compare with. With `--base`, only the policy named (by default `.mintmark/policy.yaml`) is ordered: a `--policy` naming another file in the repository is compared with that file in the base. Policy warnings are printed and never fail. Skipped, and said so, without operator signers | F14 check 8, F42, F43, F62, F86 |
 | `line-endings` | No CR in a secret file, receipt, seal, approval, policy or `.sig` file | F14 check 10, F60 |
 | `pairing` | Every SOPS file has exactly one of a `.mint` (dotenv `.env.sops` files only) or a `.seal`; every `.mint`, `.seal` and `.accept` has its file | F14 check 1, F72 |
 | `receipt` | Receipt parses strictly ([receipt-format.md](receipt-format.md)) | F11, F13, N3 |
@@ -51,10 +52,10 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 | `signature` | Receipt signed for `mintmark/v1` by an allowed key whose entry lists `minted_by`, valid at `minted_at`; seal and approval signed by an operator key whose entry lists `sealed_by` / `accepted_by`, valid at `sealed_at` / `accepted_at`. A security-key signature must have the user-presence flag set. Operator keys never verify a receipt, nor minter keys a seal | F14 check 2, F39, F70, F84, F85 |
 | `parse` | Dotenv secret file parses strictly ([secret-file.md](secret-file.md)); a sealed one may hold encrypted comment lines; other formats' SOPS metadata is read with SOPS's own stores | F14 check 5, F65 |
 | `content-hash` | Hash equals the receipt's or seal's `content_sha256` (dotenv: F65's hash; other formats: the whole file) | F14 check 3, F72 |
-| `recipients` | Recipient set equals the `.sops.yaml` rule for the path; post-quantum only unless allowed | F14 check 4, F66, F29 |
+| `recipients` | Recipient set equals the `.sops.yaml` rule for the path; post-quantum only unless allowed. When check 8 verified a policy, a file anywhere under a host's directory (the template up to `{host}/`) must also have exactly that host's recipients (those of its sample path), whichever rule the path matches first | F14 check 4, F66, F29, F28 |
 | `names` | A minted file holds exactly one variable, the receipt's `name`; a sealed dotenv file's names equal its seal's `names` | F14 check 6 |
 | `duplicates` | No variable name in two dotenv secret files with the same recipient set | F14 check 9 |
-| `rotation` | With `--base`: no forbidden secret given new content without a matching approval signed by a base operator key; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67, F83 |
+| `rotation` | With `--base`: no forbidden secret given new content without a matching approval signed by a base operator key, and none made `rotation: allowed` even with one; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67, F83 |
 
 When `.sops.yaml` changes under the `trust-files` exception, `recipients` uses the **changed**
 `.sops.yaml`, and F82's "previous `.sops.yaml`" hint compares against the base's.
@@ -117,7 +118,15 @@ both paths of a rotation that also changed path. Columns are padded to line up.
 Sealed files are listed by path, with the kinds `added`, `changed` (new content with a valid
 seal), `re-keyed`, `moved` and `deleted`. Approved forbidden changes come first, then deleted
 forbidden secrets; then added, rotated, re-keyed, moved, deleted, each sorted
-by host then name. A secret both moved and re-keyed is listed as moved. With no changes to secret
+by host then name. A secret both moved and re-keyed is listed as moved. A secret is matched
+across the two sides by `minted_for` and `name`. A new one replaces a base secret that is gone
+from the change when its file takes that secret's path (a re-mint after a move, whose receipt
+names the new host), or, for a `rotation: forbidden` secret, when it has the same `name` under
+any host and service. It is then listed as `rotated`; a replaced forbidden secret needs an
+approval, which `mintmark accept` writes for it, and its new receipt must still say
+`rotation: forbidden` (F46, F47). Deleting a forbidden secret in one change and minting it
+elsewhere in a later one is not caught by CI, which sees one change at a time: the first change
+lists the deletion prominently. With no changes to secret
 files the summary is the line `changes since <ref> (<commit>):` followed by
 `  no changes to secret files`.
 

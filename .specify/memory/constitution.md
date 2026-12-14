@@ -11,6 +11,10 @@
   operator's workstation), it MUST hand that work to the `sops` command line, which finds the key
   itself; where it needs a signature, it MUST hand that to `ssh-keygen`. Mintmark passes the
   environment through and never opens a key file or reads a key from its environment.
+  One named exception: the minter's own TLS private key, when the operator
+  chooses native TLS (product spec N22), is loaded by Go's standard TLS library in one package
+  and nowhere else, never logged, and refused when readable by group or others. It protects the
+  connection only: it decrypts no secret and signs nothing that verification trusts.
 - No secret value may ever appear in logs at any level, errors, receipts, seals, approvals,
   responses, metrics, test output or crash output. Where a role handles plaintext (`render`
   writing a `.env`), it handles it only in memory and in the one output file, written with
@@ -91,7 +95,8 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 
 ## Additional Constraints
 
-- Go; a distroless container image; Apache-2.0.
+- Go; a minimal container image on a mainstream, digest-pinned base (Debian slim), with only the
+  distribution packages the minter needs; Apache-2.0.
 - No real secrets or private keys in the repository. Tests generate throwaway keys at run time.
 - Examples use generic names (`app-host-01`, `myapp`, `mint.example.com`), never anyone's real
   infrastructure.
@@ -114,7 +119,16 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 - `AGENTS.md` mirrors principles I and II for tools that do not read this file, and MUST be kept
   consistent with it.
 
-**Version**: 2.0.1 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-12
+**Version**: 3.1.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-14
+
+3.1.0: the container image constraint names a Debian slim base with distribution packages in
+place of distroless, preferring mainstream, updated packages to hand-copied libraries (product
+spec N8).
+
+3.0.0: principle I names one exception to "no command handles a private key": the minter's own
+TLS key, for native TLS offered as an equal choice to a reverse proxy. MAJOR, because it narrows
+a non-negotiable principle. The key protects transport only; a stolen one exposes tokens, which
+mint files the thief cannot decrypt, and cannot forge a receipt.
 
 2.0.1: the changelog records changes to the software only, not spec or process edits.
 

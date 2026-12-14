@@ -15,7 +15,7 @@ func init() {
 	subcommands["verify"] = runVerify
 }
 
-const verifyUsage = `usage: mintmark verify [--base <ref>] [--allowed-signers <file>] [--operator-signers <file>]
+const verifyUsage = `usage: mintmark verify [--base <ref> --repository <owner/name>] [--allowed-signers <file>] [--operator-signers <file>]
                        [--policy <file>] [--allow-classic-recipients]
                        [--json] [--repo <dir>] [--] [<path> ...]
        mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>]
@@ -62,10 +62,11 @@ func (b *onceBool) Set(v string) error {
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var repo, base, allowedSigners, operatorSigners, policyFile, signedBy onceString
+	var repo, base, repository, allowedSigners, operatorSigners, policyFile, signedBy onceString
 	var allowClassic, jsonOut onceBool
 	fs.Var(&repo, "repo", "repository root")
 	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it (F59)")
+	fs.Var(&repository, "repository", "the repository being checked, as CI names it; the policy must name it (F86). Required with --base")
 	fs.Var(&allowedSigners, "allowed-signers", "the minter's public keys")
 	fs.Var(&operatorSigners, "operator-signers", "the operator's public keys")
 	fs.Var(&policyFile, "policy", "the policy to check; default .mintmark/policy.yaml (MINTMARK_POLICY is not read)")
@@ -96,7 +97,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 
 	if signedBy.set {
 		switch {
-		case base.set || allowedSigners.set || allowClassic.set:
+		case base.set || repository.set || allowedSigners.set || allowClassic.set:
 			return usageErr("--signed-by lists files: it takes only --operator-signers, --policy, --json and --repo")
 		case len(paths) > 0:
 			return usageErr("--signed-by takes no paths: it lists the whole repository")
@@ -125,6 +126,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	v := verify.Run(verify.Options{
 		Repo:            repo.value,
 		Base:            base.value,
+		Repository:      repository.value,
 		Paths:           paths,
 		AllowedSigners:  allowedSigners.value,
 		OperatorSigners: operatorSigners.value,

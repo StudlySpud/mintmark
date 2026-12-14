@@ -1,6 +1,9 @@
 package policy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -192,7 +195,44 @@ func Check(p *Policy, rules *sopsrules.Rules) Findings {
 			Fix:     "Give each host its own key unless that is intended."})
 	}
 
+	// A rule that catches another host's paths: for each pair of hosts A and B, A's path with B's
+	// name as the service, as a request could ask for, must get A's recipients (phase 6
+	// re-review R2). The minter and verify refuse such files anyway; this says so at check time.
+	caught := map[int]bool{}
+	for _, a := range p.Hosts {
+		home := rules.RuleIndex(p.SamplePath(a.Name))
+		approved, err := HostRecipients(p, rules, a.Name)
+		if home < 0 || err != nil {
+			continue
+		}
+		for _, b := range p.Hosts {
+			if b.Name == a.Name {
+				continue
+			}
+			path := strings.NewReplacer("{host}", a.Name, "{service}", b.Name, "{name}", SampleName).Replace(p.PathTemplate)
+			idx := rules.RuleIndex(path)
+			if idx == home || caught[idx] {
+				continue
+			}
+			if got, err := rules.RecipientsFor(path); err == nil && slices.Equal(got, approved) {
+				continue
+			}
+			caught[idx] = true
+			re := "(none)"
+			if idx >= 0 {
+				re = fmt.Sprintf("rule %d (path_regex %q)", idx+1, rules.PathRegexes()[idx])
+			}
+			add(Finding{Severity: SeverityWarning, Check: 8, Hosts: []string{a.Name, b.Name},
+				Message: fmt.Sprintf(".sops.yaml %s gives host %s's path %s other recipients than the host's own, so the minter refuses such requests", re, a.Name, path),
+				Fix:     "Anchor each host's rule at the start and end of its directory, such as ^hosts/app-host-02/, so it matches only that host's paths."})
+		}
+	}
 	for i, re := range rules.PathRegexes() {
+		if !strings.HasPrefix(re, "^") && !caught[i] {
+			add(Finding{Severity: SeverityWarning, Check: 8,
+				Message: fmt.Sprintf(".sops.yaml rule %d (path_regex %q) is not anchored at ^, so it can match inside another host's paths", i+1, re),
+				Fix:     "Start the path_regex with ^, such as ^hosts/app-host-01/. The minter and verify refuse a file whose path gets other recipients than its host's, but an anchored rule says what it means."})
+		}
 		if !used[i] {
 			add(Finding{Severity: SeverityWarning, Check: 8,
 				Message: fmt.Sprintf(".sops.yaml rule %d (path_regex %q) matches no host's sample path", i+1, re),
@@ -241,4 +281,23 @@ func Describe(p *Policy, rules *sopsrules.Rules) []string {
 		out = append(out, fmt.Sprintf("%s: %d recipients from .sops.yaml rule %d", h.Name, len(rs), rules.RuleIndex(sample)+1))
 	}
 	return out
+}
+
+// SHA256 is the lowercase hex SHA-256 of data: how F86 names a .sops.yaml or a policy.
+func SHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// CheckSopsConfig applies F86's binding: sopsData, the .sops.yaml read beside the policy, must
+// be the exact bytes whose SHA-256 the policy names in sops_config_sha256. Every reader of the
+// policy runs it (policy check, verify, token create, serve).
+func CheckSopsConfig(p *Policy, sopsData []byte) error {
+	if p.SopsConfigSHA256 == "" {
+		return errors.New("the policy has no sops_config_sha256: sign the policy again with mintmark sign, which sets it")
+	}
+	if SHA256(sopsData) != p.SopsConfigSHA256 {
+		return errors.New(".sops.yaml does not match the policy's sops_config_sha256: sign them together (mintmark sign .mintmark/policy.yaml .sops.yaml)")
+	}
+	return nil
 }

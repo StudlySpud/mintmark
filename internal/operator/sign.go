@@ -13,6 +13,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sign"
 	"github.com/StudlySpud/mintmark/internal/signers"
@@ -32,6 +33,7 @@ type SignOptions struct {
 // signTarget is one file sign was given, with the namespace its signature is made in.
 type signTarget struct {
 	path, ns string
+	data     []byte             // for the policy and .sops.yaml: the exact bytes to sign
 	seal     *seal.Seal         // for a seal: the seal as it is, whose signature is replaced
 	approval *approval.Approval // for an approval: likewise
 }
@@ -77,21 +79,61 @@ func Sign(io *IO, o SignOptions) int {
 	}
 	var targets []signTarget
 	checkPolicy, checkSops := policyPath, filepath.Join(repo, ".sops.yaml")
-	needCheck, seals := false, false
+	pi, si, seals := -1, -1, false
+	seen := map[string]bool{}
 	for _, f := range files {
 		t, err := recognise(f, policyPath)
 		if err != nil {
 			return report(io, err)
 		}
+		if abs, err := filepath.Abs(t.path); err == nil {
+			if seen[abs] {
+				continue // given twice: signed once
+			}
+			seen[abs] = true
+		}
 		switch t.ns {
 		case NSPolicy:
-			checkPolicy, needCheck = f, true
+			checkPolicy, pi = f, len(targets)
 		case NSSops:
-			checkSops, needCheck = f, true
+			checkSops, si = f, len(targets)
 		case seal.Namespace, approval.Namespace:
 			seals = true
 		}
 		targets = append(targets, t)
+	}
+	// F86: the policy names the hash of the .sops.yaml signed with it, so the two are signed
+	// together, and the policy's serial goes up each time it is signed.
+	needCheck := pi >= 0
+	var stamp policy.Stamp
+	if si >= 0 && pi < 0 {
+		return report(io, CannotRun("sign .sops.yaml together with the policy: mintmark sign %s %s. The policy records\n"+
+			".sops.yaml's hash, so signing .sops.yaml alone would leave the two unbound (F86). Nothing was signed.", displayPath(repo, policyPath), displayPath(repo, checkSops)))
+	}
+	if needCheck {
+		if si < 0 {
+			t, err := recognise(checkSops, policyPath)
+			if err != nil {
+				return report(io, err)
+			}
+			si, targets = len(targets), append(targets, t)
+		}
+		sopsData, err := os.ReadFile(checkSops)
+		if err != nil {
+			return report(io, CannotRun("cannot read .sops.yaml: %v. Nothing was signed.", err))
+		}
+		if _, err := policyFileMode(checkPolicy); err != nil {
+			return report(io, CannotRun("%v. Nothing was signed.", err))
+		}
+		policyData, err := os.ReadFile(checkPolicy)
+		if err != nil {
+			return report(io, CannotRun("cannot read the policy: %v. Nothing was signed.", err))
+		}
+		stamped, st, err := policy.SetSigned(policyData, policy.SHA256(sopsData))
+		if err != nil {
+			return report(io, CannotRun("%s: %v. Nothing was signed.", displayPath(repo, checkPolicy), err))
+		}
+		stamp, targets[pi].data, targets[si].data = st, stamped, sopsData
 	}
 
 	ctx := context.Background()
@@ -123,7 +165,7 @@ func Sign(io *IO, o SignOptions) int {
 
 	if needCheck {
 		fmt.Fprintln(io.Stdout)
-		ok, err := CheckPolicyFiles(io, checkPolicy, checkSops)
+		ok, err := CheckPolicyData(io, checkPolicy, targets[pi].data, checkSops, targets[si].data, "once signed")
 		if err != nil {
 			return report(io, err)
 		}
@@ -191,6 +233,13 @@ func Sign(io *IO, o SignOptions) int {
 			plan.Add("re-sign", displayPath(repo, t.path), detail)
 			continue
 		}
+		if t.ns == NSPolicy {
+			from := "none"
+			if stamp.OldSerial > 0 {
+				from = fmt.Sprint(stamp.OldSerial)
+			}
+			plan.Add("update", displayPath(repo, t.path), fmt.Sprintf("serial %s -> %d; sops_config_sha256 %s, the .sops.yaml signed with it", from, stamp.NewSerial, stamp.SopsConfigSHA256))
+		}
 		plan.Add("sign", t.path+".sig", t.ns)
 	}
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
@@ -198,9 +247,11 @@ func Sign(io *IO, o SignOptions) int {
 	}
 	one := []sshsig.Signer{{Principals: []string{"signer"}, PublicKey: pk}}
 	for _, t := range targets {
-		data, err := os.ReadFile(t.path)
-		if err != nil {
-			return report(io, CannotRun("cannot read %s: %v", t.path, err))
+		data := t.data
+		if data == nil {
+			if data, err = os.ReadFile(t.path); err != nil {
+				return report(io, CannotRun("cannot read %s: %v", t.path, err))
+			}
 		}
 		message, out, outFile := data, func(sig []byte) []byte { return sig }, t.path+".sig"
 		switch {
@@ -221,6 +272,12 @@ func Sign(io *IO, o SignOptions) int {
 		// otherwise not guarantee.
 		if _, err := verifyFile(message, sig, t.ns, one); err != nil {
 			return report(io, Failed("the signature ssh-keygen made for %s is not by key %s (%v); %s was not written", t.path, fp, err, outFile))
+		}
+		if t.ns == NSPolicy {
+			if err := writePolicyFile(t.path, data); err != nil {
+				return report(io, Failed("writing %s: %v", t.path, err))
+			}
+			fmt.Fprintf(io.Stdout, "wrote %s (serial %d)\n", displayPath(repo, t.path), stamp.NewSerial)
 		}
 		if err := signers.WriteAtomic(outFile, out(sig), 0o644); err != nil {
 			return report(io, Failed("writing %s: %v", outFile, err))

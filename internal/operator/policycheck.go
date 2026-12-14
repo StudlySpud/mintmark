@@ -41,10 +41,6 @@ func PolicyCheck(io *IO, o PolicyCheckOptions) int {
 	if sopsPath == "" {
 		sopsPath = filepath.Join(repo, ".sops.yaml")
 	}
-	ok, err := CheckPolicyFiles(io, policyPath, sopsPath)
-	if err != nil {
-		return report(io, err)
-	}
 
 	signersPath, from := o.OperatorSigners, "from --operator-signers"
 	switch {
@@ -53,13 +49,45 @@ func PolicyCheck(io *IO, o PolicyCheckOptions) int {
 	case signersPath == "":
 		signersPath, from = filepath.Join(repo, filepath.FromSlash(OperatorSignersFile)), "the repository's"
 		if _, err := os.Stat(signersPath); errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintln(io.Stdout, "\nsignatures not checked: no operator keys (give --operator-signers or --data-dir, or add .mintmark/operator_signers).")
-			return exitFor(ok)
+			signersPath = ""
 		}
 	}
-	signers, err := loadOperatorSigners(signersPath)
+	var signers []sshsig.Signer
+	if signersPath != "" {
+		if signers, err = loadOperatorSigners(signersPath); err != nil {
+			return report(io, err)
+		}
+	}
+
+	data, err := os.ReadFile(policyPath)
+	if err != nil {
+		return report(io, CannotRun("cannot read the policy: %v", err))
+	}
+	sopsData, err := os.ReadFile(sopsPath)
+	if err != nil {
+		return report(io, CannotRun("cannot read .sops.yaml: %v", err))
+	}
+	// F86: a policy being edited (its signature does not verify, or it has none) is checked as
+	// mintmark sign will write it, with the next serial and this .sops.yaml's hash. A signed
+	// policy is checked as it is, so a .sops.yaml it does not name is an error.
+	label := ""
+	if !policySigned(policyPath, data, signers) || (signers == nil && !bindsSops(data, sopsData)) {
+		stamped, _, err := policy.SetSigned(data, policy.SHA256(sopsData))
+		if err != nil {
+			fmt.Fprintf(io.Stdout, "error: %s: %v. Fix the policy; nothing is guessed or repaired.\n", policyPath, err)
+			return ExitFailed
+		}
+		fmt.Fprintln(io.Stdout, "The policy is not signed, or was edited since: checked as mintmark sign will write it,\n"+
+			"with the next serial and this .sops.yaml's hash (sign sets both).")
+		data, label = stamped, "once signed"
+	}
+	ok, err := CheckPolicyData(io, policyPath, data, sopsPath, sopsData, label)
 	if err != nil {
 		return report(io, err)
+	}
+	if signersPath == "" {
+		fmt.Fprintln(io.Stdout, "\nsignatures not checked: no operator keys (give --operator-signers or --data-dir, or add .mintmark/operator_signers).")
+		return exitFor(ok)
 	}
 	fmt.Fprintf(io.Stdout, "\noperator keys: %s (%s)\n", signersPath, from)
 	for _, f := range []struct{ path, ns string }{{policyPath, NSPolicy}, {sopsPath, NSSops}} {
@@ -97,20 +125,30 @@ func loadOperatorSigners(path string) ([]sshsig.Signer, error) {
 	return ss, nil
 }
 
-// CheckPolicyFiles parses the policy and applies every check against the .sops.yaml at
-// sopsPath, printing the hosts and every finding. ok is false when the policy fails its grammar
-// or a check; err (exit 2) when either file cannot be read or .sops.yaml cannot be loaded.
-func CheckPolicyFiles(io *IO, policyPath, sopsPath string) (ok bool, err error) {
-	data, err := os.ReadFile(policyPath)
+// policySigned reports whether path.sig is a valid signature over data by one of the operator
+// keys; without operator keys, whether there is a signature at all. Without keys a stale
+// signature cannot be told apart, so PolicyCheck also previews a policy that does not name
+// .sops.yaml's hash.
+func policySigned(path string, data []byte, ss []sshsig.Signer) bool {
+	sig, err := os.ReadFile(path + ".sig")
 	if err != nil {
-		return false, CannotRun("cannot read the policy: %v", err)
+		return false
 	}
+	if ss == nil {
+		return true
+	}
+	_, err = verifyFile(data, sig, NSPolicy, ss)
+	return err == nil
+}
+
+// CheckPolicyData parses the policy text and applies every check against the .sops.yaml text,
+// printing the hosts and every finding, such as on the policy as mintmark sign is about to write
+// it. Besides F62's checks it applies F86's binding: .sops.yaml must be the file whose hash the
+// policy names. label, when not empty, qualifies the serial shown ("once signed"). ok is false
+// when the policy fails its grammar or a check; err (exit 2) when .sops.yaml cannot be loaded.
+func CheckPolicyData(io *IO, policyPath string, data []byte, sopsPath string, sopsData []byte, label string) (ok bool, err error) {
 	if len(data) > policy.MaxSize {
 		return false, CannotRun("%s is larger than 1 MiB", policyPath)
-	}
-	sopsData, err := os.ReadFile(sopsPath)
-	if err != nil {
-		return false, CannotRun("cannot read .sops.yaml: %v", err)
 	}
 	rules, err := sopsrules.Load(sopsData)
 	if err != nil {
@@ -124,20 +162,30 @@ func CheckPolicyFiles(io *IO, policyPath, sopsPath string) (ok bool, err error) 
 		fmt.Fprintf(io.Stdout, "error: %s: %v. Fix the policy; nothing is guessed or repaired.\n", policyPath, err)
 		return false, nil
 	}
+	serial := fmt.Sprint(p.Serial)
+	if label != "" {
+		serial += " (" + label + ")"
+	}
+	fmt.Fprintf(io.Stdout, "repository: %s\nserial: %s\n", p.Repository, serial)
 	fmt.Fprintln(io.Stdout, "\nhosts:")
 	for _, l := range policy.Describe(p, rules) {
 		fmt.Fprintln(io.Stdout, "  "+l)
 	}
 	fs := policy.Check(p, rules)
-	if len(fs) > 0 {
+	hashErr := policy.CheckSopsConfig(p, sopsData)
+	if len(fs) > 0 || hashErr != nil {
 		fmt.Fprintln(io.Stdout)
 	}
 	for _, f := range fs {
 		fmt.Fprintln(io.Stdout, f.String())
 	}
 	e, w := fs.Count()
+	if hashErr != nil {
+		fmt.Fprintf(io.Stdout, "error: F86: %v\n", hashErr)
+		e++
+	}
 	fmt.Fprintf(io.Stdout, "\npolicy check: %s, %s\n", plural(e, "error"), plural(w, "warning"))
-	return !fs.HasErrors(), nil
+	return e == 0, nil
 }
 
 func plural(n int, word string) string {

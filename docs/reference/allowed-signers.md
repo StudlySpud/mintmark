@@ -62,7 +62,9 @@ base64 key must decode to a key of that type.
 - **Retired** (replaced on schedule): add `valid-before="<time>"`. Receipts minted before then
   keep verifying; new ones from that key do not.
 - **Stolen or suspected stolen**: remove the line. A thief can sign any `minted_at`, so a
-  `valid-before` does not stop them.
+  `valid-before` does not stop them. Every receipt the key signed then fails, so mint each
+  `rotation: allowed` file again. A `rotation: forbidden` file it minted has no recovery path
+  yet (product spec F34; issue #28 plans an operator seal for it in milestone 6).
 
 ## Errors
 

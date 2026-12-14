@@ -17,10 +17,13 @@ type renovateConfig struct {
 		MatchPackageNames []string `json:"matchPackageNames"`
 		GroupName         string   `json:"groupName"`
 		Automerge         *bool    `json:"automerge"`
+		MatchManagers     []string `json:"matchManagers"`
+		MatchUpdateTypes  []string `json:"matchUpdateTypes"`
 	} `json:"packageRules"`
 }
 
-// TestRenovate_FR023: Renovate never merges by itself, pins action digests, watches the tool
+// TestRenovate_FR023: Renovate merges nothing by itself except digest-only bumps of the
+// Dockerfile's base images (checked in full by TestRenovate_BaseImagesGrouped), pins action digests, watches the tool
 // versions in the install script, and keeps the SOPS Go module and the sops command line in one
 // pull request (N10).
 func TestRenovate_FR023(t *testing.T) {
@@ -33,7 +36,9 @@ func TestRenovate_FR023(t *testing.T) {
 		t.Error("renovate.json must set automerge to false")
 	}
 	for _, r := range cfg.PackageRules {
-		if r.Automerge != nil && *r.Automerge {
+		digestOnly := slices.Equal(r.MatchManagers, []string{"dockerfile"}) &&
+			slices.Equal(r.MatchUpdateTypes, []string{"digest", "pinDigest"})
+		if r.Automerge != nil && *r.Automerge && !digestOnly {
 			t.Errorf("a package rule turns automerge on: %v", r.MatchPackageNames)
 		}
 	}

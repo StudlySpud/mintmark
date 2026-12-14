@@ -1,0 +1,35 @@
+# The local test kit's minter in a container: the hardened entry of product spec section 7.4,
+# built from the Mintmark source. setup.sh copies this file into the kit, with @SRC@ replaced
+# by the source's path and @NAME@ by a project name of its own; run it with container.sh, which also trusts the operator key, issues
+# the container's token and pins its signing key.
+#
+# Differences from section 7.4's reference entry, for the kit only: the image is built here,
+# the port is 8788 on loopback (8787 is the local process), and the whole kit repository is
+# mounted read-only at /repo, so a re-signed policy is seen on restart.
+# Each kit has its own project name, so its data volume is its own: two kits never share one,
+# and setup.sh --fresh deletes the old kit's volume with it.
+name: "@NAME@"
+services:
+  mintmark:
+    build:
+      context: "@SRC@"
+    image: mintmark:kit
+    command: ["serve", "--policy", "/repo/.mintmark/policy.yaml"]
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits: { core: 0 }                     # no crash dumps (N8)
+    mem_limit: 256m                          # no swap: memswap_limit equal to mem_limit (N8)
+    memswap_limit: 256m
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev   # the private copy of .sops.yaml
+    ports:
+      - "127.0.0.1:8788:8080"
+    volumes:
+      - ./minter/mintmark.compose.yaml:/config/mintmark.yaml:ro
+      - ./repo:/repo:ro
+      - data:/data
+
+volumes:
+  data:   # tokens, the operator key, the generated signing key, the serial record

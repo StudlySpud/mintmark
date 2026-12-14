@@ -24,12 +24,12 @@ func newOpRepo(t *testing.T) *opRepo {
 	_, r.b = testkit.NewAgeKey(t, true)
 	_, r.lab = testkit.NewAgeKey(t, true)
 	_, r.classic = testkit.NewAgeKey(t, false)
-	r.WritePolicy(r.policy())
 	r.WriteSopsYAML(
 		testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{r.a, r.op}},
 		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{r.b, r.op}},
 		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
 	)
+	r.WritePolicy(r.policy()) // after .sops.yaml: it records its hash (F86)
 	return r
 }
 

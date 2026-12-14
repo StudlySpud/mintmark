@@ -8,7 +8,7 @@ Notable changes to Mintmark, the software. Format:
 
 ### Added
 
-- The `mintmark/v1` receipt format: a signed record of who minted a secret file, for which host, and what it contains.
+- The `mintmark/v1` receipt format: a signed record of who minted a secret file, for which host, and what it contains. Receipts name the requesting token by its name and its id (`requester`, `requester_id`).
 - `mintmark verify`: checks every secret file in a repository against its signed receipt.
 - `mintmark verify --base <ref>`: CI mode. Reads trust files from the base, refuses changes to them, and refuses new content for a `rotation: forbidden` secret.
 - `mintmark verify --base` prints a summary of added, rotated, re-keyed, moved and deleted secrets; `--json` gives the verdict and summary as one object.
@@ -24,3 +24,20 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark verify --base` lists, prominently, any `.sops.yaml` or policy change it accepted because an operator key from the base signed it; JSON gains `trust_changes`.
 - `mintmark verify --signed-by <fingerprint>`: lists what an operator key signed, before it is retired.
 - The local test kit, `examples/local/setup.sh`, and the operator guide, `docs/operator-guide.md`.
+- The policy requires `serial`, `sops_config_sha256` and `repository`: `.sops.yaml` must match the hash the policy names, and `verify --base` refuses a changed policy whose serial is not greater than the base's, so an older signed pair cannot be restored from history.
+- `mintmark sign` and `mintmark rekey` set the policy's `serial` and `sops_config_sha256` whenever they sign it; `sign` refuses `.sops.yaml` without the policy.
+- `mintmark verify --repository <owner/name>`, required with `--base`: refuses a policy signed for another repository. CI passes `"$GITHUB_REPOSITORY"`.
+- `mintmark.yaml` requires `repository`, the repository whose signed policy the minter serves.
+- `mintmark serve`: the minter. It checks its configuration, data directory and signing key at startup (generating the key on first start), refuses native TLS until it can reload it, makes itself non-dumpable with no core files, and stays up but not ready, logging why, until it has an operator key and a validly signed policy and `.sops.yaml` with a serial no lower than the last it loaded. It answers `GET /v1/signing-key` and `POST /v1/mint`.
+- `mintmark token create|list|rotate|revoke`: API tokens, kept only as hashes in the data directory, each with a 22-character id that never repeats. `create` refuses hosts not in the signed policy; a name is held by one token at a time; `rotate` replaces a token under the same name in one step; `revoke --all` is the emergency stop.
+- The local test kit gains a minter: `minter.sh` runs it as a local process with a token for every host, and `container.sh` runs it from the locally built image under `docker compose`, hardened as in production.
+- A `Dockerfile` for the minter's image: Debian slim pinned by digest with `ssh-keygen`, running as user 65532 with no setuid files, read-only, with `mintmark` on `PATH` so `docker exec mintmark mintmark ...` works.
+- A refused mint gets a JSON error with a stable code and a detail naming the field and rule, never the submitted value (`400`, `401`, `403`, `413`, `415`, `500`, `503`); an unknown path or method gets an empty `404` or `405`; every response is `Cache-Control: no-store`.
+- `mintmark serve` authenticates `POST /v1/mint` with a token, the same `401` for every failure, rereads the token store on each request so a revocation applies at once, and records each token's last use.
+- `mintmark serve` mints: `POST /v1/mint` generates each secret, encrypts it to the host's recipients from the signed policy, and returns one SOPS file and signed receipt per secret, all or nothing; `dry_run` validates without minting. Each request is logged as one `mint` line with no values.
+- The minter encrypts a host's files only to the recipients the policy check approved for that host: a request whose service or name gives a path other recipients is refused with `403 host_not_permitted`. It checks each receipt signature against its loaded key before returning it.
+- `mintmark verify` (check 4) refuses a secret file anywhere under a host's directory whose recipients are not that host's in the signed policy; `mintmark policy check` warns about a `.sops.yaml` rule that catches another host's paths or is not anchored at `^`.
+- `mintmark verify --base` treats a secret that replaces one deleted in the same change (a re-mint after a move, at the moved path; or a forbidden secret minted again with the same name under another host or service) as a rotation of it, so a `rotation: forbidden` one needs an approval; `mintmark accept` finds it by the same rule and says what is replaced.
+- `mintmark verify --base` and `mintmark accept` refuse a forbidden secret's new content whose receipt says `rotation: allowed`, even with an approval.
+- `mintmark signing-key show`: prints the minter's name, public key, fingerprint and `allowed_signers` line from the public key.
+- `mintmark` with no command prints the commands and starts nothing.

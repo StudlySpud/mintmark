@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/rotation"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
@@ -143,12 +145,23 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 		if err != nil {
 			return f, from, to, "", CannotRun("%s: %v", rel, err)
 		}
-		bfile, brc, err := baseMinted(commit, rc.MintedFor, rc.Name)
+		base, err := baseReceipts(commit)
 		if err != nil {
 			return f, from, to, "", err
 		}
-		if brc == nil {
+		at, replaces := predecessor(repo, base, rc)
+		if at == "" {
 			return f, from, to, "", Failed("%s for %s is not at %s: a new secret needs no approval. Nothing was written.", rc.Name, rc.MintedFor, baseRef)
+		}
+		brc := base[at]
+		bfile, err := baseFile(commit, at)
+		if err != nil {
+			return f, from, to, "", err
+		}
+		if brc.Rotation == receipt.RotationForbidden && rc.Rotation != receipt.RotationForbidden {
+			return f, from, to, "", Failed("%s is rotation: forbidden at %s, and its new receipt says rotation: %s. A forbidden secret\n"+
+				"stays forbidden after a rotation, and verify refuses this change even with an approval: mint\n"+
+				"the replacement with \"rotation\": \"forbidden\" (F46). Nothing was written.", rel, baseRef, rc.Rotation)
 		}
 		f.MintedFor, f.Name = rc.MintedFor, rc.Name
 		from = version{bfile.ContentHash, brc.MintedAt, baseRef}
@@ -160,6 +173,9 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 			why = "a rollback to an older receipt"
 		case brc.Rotation == receipt.RotationForbidden:
 			why = "rotation: forbidden at " + baseRef
+			if replaces {
+				why += fmt.Sprintf("; this file replaces %s for %s at %s, which this change deletes", brc.Name, brc.MintedFor, at)
+			}
 		default:
 			return f, from, to, "", Failed("%s is rotation: allowed at %s, and this is not a rollback: the change needs no approval. Nothing was written.", rel, baseRef)
 		}
@@ -209,11 +225,11 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 	return f, from, to, why, nil
 }
 
-// baseMinted finds the base's receipt for an identity, and its file. nil when there is none.
-func baseMinted(commit *gitread.Commit, mintedFor, name string) (*sopsfile.File, *receipt.Receipt, error) {
+// baseReceipts reads every receipt of the base that parses, by its secret file's path.
+func baseReceipts(commit *gitread.Commit) (map[string]*receipt.Receipt, error) {
 	files, err := commit.Files()
 	if err != nil {
-		return nil, nil, CannotRun("%v", err)
+		return nil, CannotRun("%v", err)
 	}
 	var mints []gitread.File
 	for _, file := range files {
@@ -221,32 +237,87 @@ func baseMinted(commit *gitread.Commit, mintedFor, name string) (*sopsfile.File,
 			mints = append(mints, file)
 		}
 	}
-	var found *receipt.Receipt
-	var at string
+	out := map[string]*receipt.Receipt{}
 	err = commit.ReadAll(mints, receipt.MaxSize, func(file gitread.File, c gitread.Content) error {
-		if found != nil {
-			return nil
-		}
-		if rc, err := receipt.Parse(c.Head); err == nil && rc.MintedFor == mintedFor && rc.Name == name {
-			found, at = rc, strings.TrimSuffix(file.Path, ".mint")
+		if rc, err := receipt.Parse(c.Head); err == nil {
+			out[strings.TrimSuffix(file.Path, ".mint")] = rc
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, nil, CannotRun("%v", err)
+		return nil, CannotRun("%v", err)
 	}
-	if found == nil {
-		return nil, nil, nil
-	}
-	data, ok, err := commit.Read(at, sopsfile.MaxFileSize)
-	if err != nil || !ok {
-		return nil, nil, CannotRun("%s at %s cannot be read", at, commit.Ref())
-	}
-	file, err := sopsfile.Parse(at, data)
+	return out, nil
+}
+
+// workingReceipts reads every receipt in the files Git would commit, as verify does, by its
+// secret file's path.
+func workingReceipts(repo string) map[string]*receipt.Receipt {
+	out := map[string]*receipt.Receipt{}
+	rels, err := gitread.WorkingFiles(repo)
 	if err != nil {
-		return nil, nil, CannotRun("%s at %s: %v", at, commit.Ref(), err)
+		return out
 	}
-	return file, found, nil
+	for _, rel := range rels {
+		if !strings.HasSuffix(rel, ".mint") {
+			continue
+		}
+		data, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		if rc, err := receipt.Parse(data); err == nil {
+			out[strings.TrimSuffix(rel, ".mint")] = rc
+		}
+	}
+	return out
+}
+
+// predecessor is the base path of the secret rc's file changes: the base's secret with rc's
+// minted_for and name, or else the one it replaces under internal/rotation's rule, shared with
+// verify (F46, F47). "" when there is none: rc is a new secret. replaces says the second.
+func predecessor(repo string, base map[string]*receipt.Receipt, rc *receipt.Receipt) (at string, replaces bool) {
+	var paths []string
+	for p := range base {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	for _, p := range paths {
+		if b := base[p]; b.MintedFor == rc.MintedFor && b.Name == rc.Name {
+			return p, false
+		}
+	}
+	list := func(m map[string]*receipt.Receipt) []rotation.Secret {
+		var out []rotation.Secret
+		for p, r := range m {
+			out = append(out, rotation.Secret{ID: rotation.ID{MintedFor: r.MintedFor, Name: r.Name},
+				Service: r.Service, Rotation: r.Rotation, Path: p})
+		}
+		return out
+	}
+	old, ok := rotation.Replacements(list(base), list(workingReceipts(repo)))[rotation.ID{MintedFor: rc.MintedFor, Name: rc.Name}]
+	if !ok {
+		return "", false
+	}
+	for _, p := range paths {
+		if b := base[p]; b.MintedFor == old.MintedFor && b.Name == old.Name {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// baseFile reads and parses the base's secret file at rel.
+func baseFile(commit *gitread.Commit, rel string) (*sopsfile.File, error) {
+	data, ok, err := commit.Read(rel, sopsfile.MaxFileSize)
+	if err != nil || !ok {
+		return nil, CannotRun("%s at %s cannot be read", rel, commit.Ref())
+	}
+	file, err := sopsfile.Parse(rel, data)
+	if err != nil {
+		return nil, CannotRun("%s at %s: %v", rel, commit.Ref(), err)
+	}
+	return file, nil
 }
 
 // sealedHash is a sealed file's content hash, as its seal records it (F65, F72).

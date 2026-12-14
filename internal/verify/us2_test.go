@@ -45,7 +45,7 @@ func (f *fixture) mintAt(p, name string, fields testkit.Fields) {
 // are checked for leaks like the binary's (N2).
 func (f *fixture) run(base string) *Verdict {
 	f.t.Helper()
-	v := Run(Options{Repo: f.r.Dir, Base: base})
+	v := Run(Options{Repo: f.r.Dir, Base: base, Repository: testkit.TestRepository})
 	var stdout, stderr, js bytes.Buffer
 	v.WriteText(&stdout, &stderr)
 	if err := v.WriteJSON(&js); err != nil {

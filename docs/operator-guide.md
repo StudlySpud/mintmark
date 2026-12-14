@@ -11,9 +11,9 @@ anything unless given `--yes`. Every command that changes the repository finishe
 `mintmark verify`, and running it again after an interruption is safe.
 
 Examples use the hosts `app-host-01`, `app-host-02` and `lab-host` of the
-[local test kit](#trying-it-locally). This guide covers what milestone 3 ships: the operator's
-workstation and CI. The minter (`mintmark serve`) arrives in milestone 4 and `render` on the
-deploy hosts in milestone 6; where a runbook mentions them, it says what will happen.
+[local test kit](#trying-it-locally). This guide covers what milestone 4 ships: the operator's
+workstation, CI and the minter (`mintmark serve`). `render` on the deploy hosts arrives in
+milestone 6; where a runbook mentions it, it says what will happen.
 
 ## Contents
 
@@ -21,6 +21,7 @@ deploy hosts in milestone 6; where a runbook mentions them, it says what will ha
   - [Your operator key](#your-operator-key)
   - [Where the policy lives](#where-the-policy-lives)
   - [Trying it locally](#trying-it-locally)
+  - [The minter's host](#the-minters-host)
 - [First setup](#first-setup)
 - [Adding a host](#adding-a-host)
 - [Rebuilding a host](#rebuilding-a-host)
@@ -29,6 +30,11 @@ deploy hosts in milestone 6; where a runbook mentions them, it says what will ha
 - [Replacing an operator key](#replacing-an-operator-key)
 - [Revoking a compromised operator key](#revoking-a-compromised-operator-key)
 - [Adding or replacing the master key](#adding-or-replacing-the-master-key)
+- [Issuing a token](#issuing-a-token)
+- [Rotating a token](#rotating-a-token)
+- [Revoking a token](#revoking-a-token)
+- [Replacing the minter's signing key](#replacing-the-minters-signing-key)
+- [Recovering an unreadable token store](#recovering-an-unreadable-token-store)
 - [Moving a service](#moving-a-service)
 - [Approving a forbidden rotation](#approving-a-forbidden-rotation)
 
@@ -71,31 +77,76 @@ keep it; pick one per repository.
 - **Elsewhere**, for example beside a minter you installed by hand. On your workstation set
   `MINTMARK_POLICY=/path/to/policy.yaml` (read by `policy check`, `sign`, `rekey` and `move`), or
   pass `--policy` to each command. `mintmark verify` never reads `MINTMARK_POLICY`, so that CI's
-  answer never depends on a workstation setting: give CI `--policy <file>` if it can reach the
-  file, or leave the policy out of CI's checks.
+  answer never depends on a workstation setting, and CI leaves the policy out of its checks.
+
+  > **Warning: this protects you less.** With no policy in the repository, CI cannot tell
+  > whether `.sops.yaml` is the one you last signed. A pull request that restores an older,
+  > validly signed `.sops.yaml` from Git history (for example one that still lists a key removed
+  > because it leaked) passes CI. Only the minter refuses it, when it next loads `.sops.yaml`, and
+  > until then the change can be merged and reach hosts through `render`. CI also cannot check
+  > the policy's own rules, signature or repository. `verify --base` refuses a `--policy` outside
+  > the repository, since it has no base copy to compare it with. Keep the policy in the
+  > repository unless you have a reason not to, and if you keep it elsewhere, review every
+  > `.sops.yaml` change by hand.
 
 Every command prints the policy it used, so a stale copy cannot go unnoticed.
 
 ### Trying it locally
 
 `examples/local/setup.sh <dir>` makes a throwaway setup in `<dir>`, outside any repository:
-age keys for three hosts, the operator and a master key; an operator SSH key; a minter signing
-key (used from milestone 4); a minter data directory and a pinned file per host trusting the
-operator key; and a Git repository with a signed policy and `.sops.yaml` and a sealed
-hand-written file per host. It needs the tools `scripts/install-tools.sh` installs, plus the
-built `mintmark` on `PATH`.
+age keys for three hosts, the operator and a master key; an operator SSH key; a Git repository
+with a signed policy and `.sops.yaml` and a sealed hand-written file per host; and a minter
+(`minter/`) with its configuration, signing key, data directory trusting the operator key, and
+an API token in `minter/token` for all three hosts. It needs the tools
+`scripts/install-tools.sh` installs, plus `curl` and the built `mintmark` on `PATH`.
 
 ```bash
 examples/local/setup.sh ~/mintmark-kit
 . ~/mintmark-kit/env.sh && cd ~/mintmark-kit/repo
 mintmark verify
+~/mintmark-kit/minter.sh start      # the minter on 127.0.0.1:8787
 ```
 
+Then mint with `curl` as an agent would, commit the file and receipt it returns, and run
+`mintmark verify` again. `~/mintmark-kit/container.sh up` runs a second minter from the locally
+built image under `docker compose`, with the same protections as production (read-only root,
+no core dumps, no swap), on 127.0.0.1:8788. [The test kit reference](reference/test-kit.md) has
+the details.
+
 It refuses to run over an existing kit; `--fresh` deletes the kit and starts again. Its keys are
-throwaway: never use them for anything real. Every runbook below except
-[Moving a service](#moving-a-service) and [Approving a forbidden rotation](#approving-a-forbidden-rotation)
-can be followed against it; those two need minted files, which arrive with the minter in
-milestone 4.
+throwaway: never use them for anything real. Every runbook below can be followed against it.
+
+### The minter's host
+
+For the instant between making a value and encrypting it, the minter holds it in memory. It
+overwrites the buffers it owns afterwards, but that is best effort: Go and SOPS keep copies it
+cannot overwrite until the memory is reused. So the protection is that nothing can read the
+minter's memory or write it to disk:
+
+- **Crash dumps** are off. The minter turns them off itself at startup and makes itself
+  non-dumpable, so other processes, even of the same user, cannot attach to it or read its
+  memory. Keep `ulimits: { core: 0 }` in compose anyway.
+- **Swap** is off for the container. Give it a memory limit with an equal memory-plus-swap
+  limit, so none of its memory is ever swapped to disk:
+
+  ```yaml
+      mem_limit: 256m
+      memswap_limit: 256m      # equal to mem_limit: no swap
+  ```
+
+  or, with plain Docker, `docker run --memory 256m --memory-swap 256m ...`. 256 MB is ample: the
+  minter idles under 50 MB. Raise both together if the log shows it was killed for memory under
+  many concurrent mints. If you run the binary without a container, turn swap off on the host or
+  use encrypted swap.
+
+  Some hosts ignore the swap limit without telling a deploy tool. Check once after deploying:
+  `docker exec mintmark cat /sys/fs/cgroup/memory.swap.max` must print `0`, and `docker info`
+  must not warn "No swap limit support". If either fails, the kernel does not account for swap
+  (older cgroup v1 hosts need `swapaccount=1` on the kernel command line): turn swap off on the
+  host instead.
+- **Root on the host can still read the minter's memory.** No process can prevent that, so treat
+  the minter's host like any machine that holds credentials: few administrators, kept updated,
+  nothing else untrusted running on it.
 
 ## First setup
 
@@ -117,7 +168,11 @@ that, CI checks everything against the keys the base branch holds.
 
    Shows the key's type and fingerprint and asks. The entry is for the operator namespaces
    only, so it can never sign a receipt. Then write `.mintmark/policy.yaml` (see
-   [docs/reference/policy-format.md](reference/policy-format.md)) and make `.sops.yaml`'s rules
+   [docs/reference/policy-format.md](reference/policy-format.md)), starting with
+   `repository: <owner>/<name>`, this repository's name (`mintmark sign` adds `serial` and
+   `sops_config_sha256`). Copy the name exactly as GitHub shows it, upper and lower case
+   included: it is compared exactly. After renaming or moving the repository, update
+   `repository:` and sign the policy again. Then make `.sops.yaml`'s rules
    cover each host's whole directory (`^hosts/app-host-01/.*`), listing the host's key and every
    operator recipient.
 
@@ -145,7 +200,7 @@ that, CI checks everything against the keys the base branch holds.
    `<file>.seal` beside each, signed by you. It decrypts nothing. Commit the seals: CI now checks
    them against the operator key on the base branch, and passes.
 
-5. **Make `mintmark verify --base <target branch>` a required check**, with a `CODEOWNERS` rule
+5. **Make `mintmark verify --base <target branch> --repository "$GITHUB_REPOSITORY"` a required check**, with a `CODEOWNERS` rule
    naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
@@ -157,8 +212,45 @@ that, CI checks everything against the keys the base branch holds.
 
    Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
 
-7. **Trust your key on the minter** (from milestone 4): `docker exec mintmark mintmark
-   operator-key add --name alice "<public key line>"`.
+7. **Start the minter and trust your key on it.** Deploy the container as in section 7.4 of the
+   product spec, with an empty `/data`, but leave out its `healthcheck:` until milestone 5: the
+   `mintmark healthcheck` command it runs does not exist yet, so the container would show as
+   unhealthy for good. The test kit's `compose.yaml` is a working example without it. It
+   starts, generates its signing key, and stays **not ready** until it trusts an operator key:
+
+   ```bash
+   docker exec mintmark mintmark operator-key add --name alice "<public key line>"
+   docker restart mintmark          # loads the signed policy and .sops.yaml; the log says "ready"
+   ```
+
+   `docker logs mintmark` says why it is not ready, if it still is not (a missing signature, a
+   policy check failure, a serial lower than the last it loaded).
+
+8. **Record the minter's signing key** in the repository, so CI can check receipts:
+
+   ```bash
+   docker exec mintmark mintmark signing-key show
+   ```
+
+   prints its name, public key, fingerprint and the `allowed_signers` line. Note the fingerprint.
+   Add the line to `.mintmark/allowed_signers` and merge it before any minted file (it is a
+   trust file, so CI asks for your review, F59). Deploy hosts pin the same key with `mintmark
+   trust add` from milestone 6, checking this fingerprint.
+
+9. **Issue a token** for each requester: [Issuing a token](#issuing-a-token).
+
+10. **Mint a test secret** with `"dry_run": true`, then for real, commit the files on a branch
+    and watch CI's `verify --base` pass. The test kit's `minter.sh start` and the quickstart's
+    `curl` show the request.
+
+11. **Back up the minter's data directory** (`/data`), and again after every token you issue or
+   revoke. It holds the token store `tokens.json`, the trusted operator keys, the minter's
+   signing key and the policy serial record. A lost or damaged `tokens.json` cannot be rebuilt:
+   without a backup, every agent needs a new token
+   ([Recovering an unreadable token store](#recovering-an-unreadable-token-store)). The backup
+   holds the minter's **private signing key** (unless you supply it with `signing_key_file`):
+   whoever can read it can sign receipts as the minter. Encrypt the backup and keep it as private
+   as the minter itself; it can also bring revoked tokens back if restored carelessly.
 
 **How to tell it worked:** `mintmark policy check --data-dir <minter data dir>` reports both
 signatures valid; `mintmark verify` passes; the CI run of step 4 passes.
@@ -182,6 +274,13 @@ matches alone; `sign` replaces a signature. If `policy check` fails, fix the pol
    ```
 
    and the host to the policy, under `hosts:` (`recipients: sops_config`, or an inline list).
+   Write **one rule per host directory**, anchored like `^hosts/app-host-03/`, giving every
+   file under it the host's keys. Mintmark encrypts all of a host's files to the same keys, so
+   a rule that gives one service, or one file, different keys does not work with it: the
+   minter refuses those requests (`403 host_not_permitted`, the rule named in its log) and
+   `verify` refuses those files. An unanchored rule, such as `app-host-03/`, also matches inside
+   other hosts' paths, with the same result; `policy check` warns about that shape, but cannot
+   see a per-service rule in advance.
 
 2. Check, sign and re-key in one step:
 
@@ -260,7 +359,7 @@ password manager), or retiring a healthy key you no longer use.
 **Adding a key**, in all three places:
 
 ```bash
-docker exec mintmark mintmark operator-key add --name alice "<public key line>"        # the minter (milestone 4)
+docker exec mintmark mintmark operator-key add --name alice "<public key line>"        # the minter
 sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name alice "<public key line>"   # each host
 mintmark trust add-operator --out .mintmark/operator_signers --name alice "<public key line>"            # the repository
 ```
@@ -340,6 +439,30 @@ repository's history that you made that change. An approval you cannot vouch for
 deleted; the change it approved then needs a fresh `mintmark accept` if it has not yet reached
 every host.
 
+### When a policy's serial was set far too high
+
+Each signed policy must have a greater `serial` than the last, in CI and at every minter (F86).
+A policy signed with a huge `serial`, by a stolen key or by a typo before signing, would make
+every later policy need a greater one, up to the largest allowed, 9007199254740991. To start the
+count again:
+
+1. **In the repository**, CI compares the policy with the base branch's. Remove
+   `.mintmark/policy.yaml` and its `.sig` in a change of their own. CI fails it, because a trust
+   file is deleted: review it and merge it deliberately. Where a branch rule lets no one merge a
+   failing change, a repository administrator lifts that rule for this one merge and restores it
+   straight after.
+2. **Add the policy back** in the next change, signed with a key that is still trusted, with
+   `serial: 1` or any number (remove the `serial` line and `mintmark sign` sets 1). With no policy
+   in the base, CI treats it as first setup and accepts any `serial`.
+3. **On each minter**, remove `policy-state.json` from its data directory, the record of the
+   greatest `serial` it has loaded, for example `docker exec <container> rm /data/policy-state.json`.
+   Then restart the minter, since it reads the record only when it starts. It logs
+   `policy_serial_first` with the policy's `serial` and hash. Check both against the repository
+   (`sha256sum .mintmark/policy.yaml`) before you rely on it.
+
+Never remove the record to get past a refusal you do not understand: a refused lower `serial`
+is the minter telling you an older policy was deployed.
+
 ## Adding or replacing the master key
 
 **When:** adding an offline master age key as an operator recipient, or replacing one.
@@ -355,12 +478,239 @@ if your everyday age identity is lost (F68).
 4. Commit the result alone.
 
 **How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
-<file>` decrypts a file, and `mintmark verify --base main` lists every file as `re-keyed`.
+<file>` decrypts a file, and `mintmark verify --base main --repository <owner>/<name>` lists every file as
+`re-keyed`.
+
+## Issuing a token
+
+**When:** an agent or a person needs to mint secrets for one or more hosts (product spec 4.4).
+
+**You need:** shell access to the minter's container or host, and a validly signed policy there
+that names every host the token is for.
+
+1. **Create it**, on the minter:
+
+   ```bash
+   docker exec -it mintmark mintmark token create --name agent-cloud --hosts app-host-01,app-host-02
+   ```
+
+   `--name` is lower-case letters, digits and dashes, and says who the token is for. One token
+   holds a name at a time: to replace a token, rotate it ([Rotating a token](#rotating-a-token)).
+   Each token also gets an id (`tok_7Q2mX4pLr9WcK3vN8sYd1B`), never reused, which receipts and logs record with
+   the name. Each host must be in the signed policy the minter loads; if one is not,
+   sign the policy change first. The token lasts 365 days unless you give `--expires 30d` (1h to
+   3650d) or `--no-expiry`. The flags `--config`, `--policy`, `--sops-config` and `--data-dir`
+   default as for `mintmark serve`.
+
+2. **Store the token at once** where the agent reads it. It is printed once and only its hash is
+   kept. Without a terminal (`docker exec` without `-t`, or in a script), standard output gets the
+   token alone and everything else goes to standard error, so
+   `TOKEN=$(docker exec mintmark mintmark token create ...)` captures just the token.
+
+**How to tell it worked:** `mintmark token list` shows the token `active`, and a mint with it is
+not refused as unauthorised. After the agent's first use, `last used` shows a time (written
+within a minute, and when the minter stops).
+
+Run the command as the minter's own user (`docker exec` without `-u`): files written as another
+user cannot be read by the minter, and `token create` refuses to run that way.
+
+**If it fails:** "is not in the signed policy" means the host must be added to the policy, signed
+and deployed first ([Adding a host](#adding-a-host)). "no validly signed policy" gives the
+minter's own reason, the same one its `not_ready` log line names.
+
+## Rotating a token
+
+**When:** a token is due to expire, may have been seen by someone it should not have, or you
+replace tokens on a schedule.
+
+1. **Rotate it** on the minter, by name:
+
+   ```bash
+   docker exec -it mintmark mintmark token rotate agent-cloud
+   ```
+
+   In one step this issues a new token with the same name and hosts, and revokes the old one. The
+   new token is printed once, as by `create`, with `replaces: tok_…, now revoked`. Each host must
+   still be in the signed policy; if one is not, create a token for the hosts you need and
+   revoke the old one. `--expires` and `--no-expiry` work as for `create`.
+
+2. **Put the new token where the agent reads it.** The old token is refused from the minter's
+   next request, so do this straight away; an agent mid-task gets a `401` until it has the new one.
+
+**How to tell it worked:** `docker exec mintmark mintmark token list` shows the old id `revoked`
+and the new id `active`, under the same name. Receipts minted with each record the name and
+their own id (`requester_id`), so you can always tell which token asked.
+
+## Revoking a token
+
+**When:** a token is no longer needed, may have leaked, or every token must stop at once.
+
+Run these as the minter's own user, with `docker exec` and no `-u`: files written as another user
+(root, say) cannot be read by the minter, and the commands refuse to run that way.
+
+1. **Find it:**
+
+   ```bash
+   docker exec mintmark mintmark token list
+   ```
+
+   Shows each token's id, name, hosts and status. It never shows a token or its hash.
+
+2. **Revoke one:**
+
+   ```bash
+   docker exec mintmark mintmark token revoke tok_7Q2mX4pLr9WcK3vN8sYd1B
+   ```
+
+   A running minter refuses it from its very next request; there is no restart and no grace
+   period.
+
+3. **Emergency stop**, every active token at once:
+
+   ```bash
+   docker exec -it mintmark mintmark token revoke --all
+   ```
+
+   Lists every active token, asks `revoke all N tokens? [y/N]`, and revokes them all. Without a
+   terminal (no `-it`, or in a script) it refuses to guess: add `--yes` instead,
+   `docker exec mintmark mintmark token revoke --all --yes`. Then issue new tokens one by one, with
+   new names, as you check each agent.
+
+**How to tell it worked:** `token list` shows `revoked`; a mint with the token gets the same `401`
+as any wrong token, and the minter's log names the token's id with the reason `token revoked`.
+
+A revoked token stays in the list for ever, with its id, so its history stays readable. Its name
+is free again: issue a new token under it when you need one.
+
+## Replacing the minter's signing key
+
+**When:** the minter's signing key is lost (its data directory was lost without a backup), you
+want a new one on schedule, or it may have been copied (F34). The key is replaceable, not
+precious: losing it costs a re-pin, never a secret. **A copied key is different**: follow the
+steps below, but at step 3 remove its line rather than date it, and re-mint (see step 3).
+
+**You need:** your operator key, to merge the trust-file change.
+
+1. **Give the minter a new key.** Stop it, move the old key aside, and start it: it generates a
+   new one and logs `signing_key_generated` with the new public key and fingerprint.
+
+   ```bash
+   docker stop mintmark
+   docker run --rm -v <data volume>:/data --entrypoint /bin/mv <image> /data/signing_key /data/signing_key.old
+   docker run --rm -v <data volume>:/data --entrypoint /bin/mv <image> /data/signing_key.pub /data/signing_key.pub.old
+   docker start mintmark
+   docker exec mintmark mintmark signing-key show
+   ```
+
+   With `signing_key_file` in `mintmark.yaml`, the minter does not generate a key: stop it,
+   move that file and its `.pub` aside, make a new pair in their place as the user the minter
+   runs as (it refuses a key that user cannot read, or that others can), and start it again:
+
+   ```bash
+   ssh-keygen -q -t ed25519 -N "" -C mint-01 -f <signing_key_file>
+   ```
+
+2. **Add the new line to `.mintmark/allowed_signers`**, keeping the old one for now, and merge
+   it (a trust-file change, so CI asks for your review). Files minted with the old key keep
+   verifying as long as its line stays.
+3. **Retire or remove the old key.**
+   - **Lost, or replaced on schedule:** give the old line `valid-before` set to the UTC time
+     you replaced it, ending in `Z`:
+
+     ```text
+     mint-01 namespaces="mintmark/v1",valid-before="20261214103000Z" ssh-ed25519 AAAA...
+     ```
+
+     Each receipt's signed `minted_at` is compared with it: receipts the old key signed before
+     then keep verifying, and any it signs after are refused. A whole day such as `20261214Z`
+     means midnight at the start of that day, so it also refuses receipts the old key signed
+     earlier that day.
+   - **May have been copied:** a `valid-before` date does **not** protect you. Whoever has a
+     copy can sign a receipt with any `minted_at`, before your cutoff, for a file holding a
+     value they chose. Remove the old line instead. Every file the old key minted then fails
+     `verify`, so mint each `rotation: allowed` one again (the same request with the same
+     service and names) and merge the new files with the line's removal. **Known gap:** a
+     `rotation: forbidden` file the old key minted cannot be re-minted without losing its
+     data, and there is no way yet to vouch for it in place of its receipt, so it fails
+     `verify` from the moment the old line goes. Milestone 6 is to let you seal it with your
+     operator key instead (issue #28).
+
+   Delete `signing_key.old` from the data directory once you are done.
+4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
+   `signing-key show` printed (milestone 6); for a copied key, remove the old line there too.
+
+> A test runs these steps against the test kit's local minter (the `signing_key_file` case)
+> on every CI run, including the `valid-before` line above; it does not read this page, so a
+> change here needs the test changed too.
+
+**How to tell it worked:** a test mint's response names the new fingerprint, and its files pass
+CI's `verify --base`; `mintmark verify` still passes on files the old key minted before the
+cutoff.
+
+**If it fails halfway:** a minter whose key and `.pub` do not match refuses to start and says
+which is missing; put the pair back together, or move both aside to generate a new pair.
+
+## Recovering an unreadable token store
+
+**When:** the minter logs `token_store_unreadable` and every mint answers `503 not_ready`, or a
+token command says `tokens.json` cannot be used. Mintmark never rewrites a store it cannot read,
+so nothing is lost until you act.
+
+1. **Read the reason.** The minter logs JSON lines to standard output, so they are in the
+   container's log:
+
+   ```bash
+   docker logs mintmark 2>&1 | grep -E '"event":"(not_ready|token_store_unreadable|token_store_readable)"'
+   ```
+
+   A `not_ready` line lists every reason the minter's trust files were refused, with what to do
+   (fix each, then restart). A `token_store_unreadable` line gives the token store's reason and
+   needs no restart. The token commands print the same reason.
+   - "writable by group or others": `docker exec mintmark chmod 600 /data/tokens.json`. Anyone who
+     can write the file could add a token of their own, so check nobody did:
+     `docker exec mintmark mintmark token list`, and revoke any token you did not issue.
+   - "permission denied": the file belongs to another user, usually because it was restored or
+     edited as root. Give the token files back to the minter's user:
+     `docker exec -u root mintmark chown 65532:65532 /data/tokens.json /data/tokens.lock /data/token-usage.json`.
+   - Anything else (not valid, a duplicate, a field out of bounds): the file is damaged. Go on.
+2. **Restore `tokens.json` from your backup** of the data directory. The minter reads it on the
+   next request; no restart. A file copied in from the host belongs to whoever copied it, so give
+   it to the minter's user and mode 0600:
+
+   ```bash
+   docker exec -u root mintmark chown 65532:65532 /data/tokens.json
+   docker exec mintmark chmod 600 /data/tokens.json
+   ```
+3. **Revoke again everything revoked since the backup was taken.** A backup is a copy from the
+   past: a token revoked after it, including every token an emergency stop revoked, is active
+   again in the restored copy, and the minter accepts it. Run
+   `docker exec mintmark mintmark token list` and revoke each such token by id. If you cannot tell
+   what was revoked since, revoke them all
+   (`docker exec mintmark mintmark token revoke --all --yes`) and reissue the tokens you need.
+   Tokens created since the backup are gone: issue them again.
+
+**With no backup:** the file cannot be rebuilt, because it holds only hashes and no one, not even
+Mintmark, can recover a token from its hash. Start a new store instead:
+
+1. **Move the broken file aside**, keeping it for reference:
+   `docker exec mintmark mv /data/tokens.json /data/tokens.json.broken`. The minter reads a
+   missing store as an empty one on the next request: it is ready again, and every old token is
+   refused with `401`.
+2. **Issue a new token for each agent** ([Issuing a token](#issuing-a-token)), under the same
+   name as before if you like, and replace the token wherever the agent reads it. The new tokens
+   have new ids, so receipts made with the old and new tokens stay distinct.
+
+Every old token stops working the moment the file is moved aside, so this is also a safe
+emergency stop when `revoke --all` itself cannot run.
+
+**How to tell it worked:** the minter logs `token_store_readable`, and `token list` shows each
+token in the state you expect.
 
 ## Moving a service
 
-> Written now; walked through against the test kit in milestone 4, when it can mint files
-> (issue #19).
+> Walked through by hand against the test kit's minted files in milestone 4 (issue #19). A
+> test runs the same commands against the kit on every CI run; it does not read this page, so
+> a change here needs the test changed too.
 
 **When:** a service, and its secrets, moves from one host to another.
 
@@ -368,7 +718,7 @@ if your everyday age identity is lost (F68).
 host in the policy and `.sops.yaml`.
 
 ```bash
-mintmark move hosts/app-host-01/secrets/myapp --to app-host-02 --dry-run
+mintmark move --dry-run hosts/app-host-01/secrets/myapp --to app-host-02
 mintmark move hosts/app-host-01/secrets/myapp --to app-host-02
 ```
 
@@ -384,8 +734,9 @@ re-seals and only then removes each source.
 
 ## Approving a forbidden rotation
 
-> Written now; walked through against the test kit in milestone 4, when it can mint files
-> (issue #19).
+> Walked through by hand against the test kit's minted files in milestone 4 (issue #19). A
+> test runs the same commands against the kit on every CI run; it does not read this page, so
+> a change here needs the test changed too.
 
 **When:** a secret marked `rotation: forbidden` must change on purpose, or a rotation must be
 rolled back (F83).
@@ -394,7 +745,7 @@ rolled back (F83).
 2. Approve exactly that change:
 
    ```bash
-   mintmark accept hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops --reason "re-encrypting the store"
+   mintmark accept --reason "re-encrypting the store" hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops
    ```
 
    It compares the file with the base branch (`--base`, default `main`), shows the secret, both

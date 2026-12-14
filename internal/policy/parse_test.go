@@ -11,7 +11,7 @@ import (
 // example is product spec section 6.2's policy, with its shortened recipients ("...") written out
 // as the placeholder strings the grammar accepts: whether a recipient is a real age recipient is
 // check 1's business, not the grammar's.
-const example = `output:
+const example = f86Keys + `output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
   unencrypted_suffixes: ["_unencrypted"]     # names ending with these are refused
 
@@ -36,8 +36,13 @@ hosts:                                     # no two may have identical recipient
       - age1pq1examplepublickeyxxxxxxxx      # a real one is ~1,960 characters
 `
 
-// minimal is the smallest valid policy: the two required keys.
-const minimal = `output:
+// f86Keys are the three keys F86 requires, first in every fixture: three lines.
+const f86Keys = "serial: 1\nsops_config_sha256: " + zeroHash + "\nrepository: acme/app\n"
+
+const zeroHash = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// minimal is the smallest valid policy: the required keys.
+const minimal = f86Keys + `output:
   path_template: "hosts/{host}/{service}/{name}.env.sops"
 hosts:
   lab-host:
@@ -55,7 +60,7 @@ func TestParse_F38_Example(t *testing.T) {
 		p.SopsConfigFile != "/repo/.sops.yaml" || p.AllowClassic || p.OperatorRecipientCheck != CheckError {
 		t.Errorf("policy %+v", p)
 	}
-	if len(p.OperatorRecipients) != 2 || p.OperatorRecipients[1].Value != "age1pq1examplemasterxxxx" || p.OperatorRecipients[1].Line != 13 {
+	if len(p.OperatorRecipients) != 2 || p.OperatorRecipients[1].Value != "age1pq1examplemasterxxxx" || p.OperatorRecipients[1].Line != 16 {
 		t.Errorf("operator_recipients %+v", p.OperatorRecipients)
 	}
 	var names []string
@@ -65,7 +70,7 @@ func TestParse_F38_Example(t *testing.T) {
 	if strings.Join(names, ",") != "app-host-01,app-host-02,lab-host" {
 		t.Errorf("hosts %v", names)
 	}
-	if !p.Hosts[0].SopsConfig || p.Hosts[2].SopsConfig || len(p.Hosts[2].Inline) != 1 || p.Hosts[2].Inline[0].Line != 23 {
+	if !p.Hosts[0].SopsConfig || p.Hosts[2].SopsConfig || len(p.Hosts[2].Inline) != 1 || p.Hosts[2].Inline[0].Line != 26 {
 		t.Errorf("host sources %+v", p.Hosts)
 	}
 	if got := p.SamplePath("app-host-02"); got != "hosts/app-host-02/secrets/sample/SAMPLE_NAME.env.sops" {
@@ -107,59 +112,59 @@ func TestParse_F38_Refused(t *testing.T) {
 		line int
 		msg  string
 	}{
-		"anchor":                {r("  lab-host:\n", "  lab-host: &h\n"), 4, "anchor"},
+		"anchor":                {r("  lab-host:\n", "  lab-host: &h\n"), 7, "anchor"},
 		"alias":                 {minimal + "  other:\n    recipients: *x\n", 0, ""},
-		"merge key":             {r("    recipients: [age1one]\n", "    <<: {recipients: [age1two]}\n    recipients: [age1one]\n"), 5, "merge"},
-		"explicit tag":          {r("[age1one]", "[!!str age1one]"), 5, "tag"},
-		"custom tag":            {r("  lab-host:\n", "  lab-host: !host\n"), 4, "tag"},
-		"second document":       {minimal + "---\nhosts: {}\n", 6, "one YAML document"},
+		"merge key":             {r("    recipients: [age1one]\n", "    <<: {recipients: [age1two]}\n    recipients: [age1one]\n"), 8, "merge"},
+		"explicit tag":          {r("[age1one]", "[!!str age1one]"), 8, "tag"},
+		"custom tag":            {r("  lab-host:\n", "  lab-host: !host\n"), 7, "tag"},
+		"second document":       {minimal + "---\nhosts: {}\n", 9, "one YAML document"},
 		"CR":                    {strings.ReplaceAll(minimal, "\n", "\r\n"), 1, "carriage return"},
-		"duplicate top key":     {minimal + "hosts:\n  b:\n    recipients: [age1x]\n", 6, "hosts"},
-		"duplicate host":        {minimal + "  lab-host:\n    recipients: [age1two]\n", 6, "lab-host"},
-		"unknown top key":       {minimal + "colour: blue\n", 6, `"colour"`},
-		"unknown output key":    {r("hosts:", "  path: x\nhosts:"), 3, `"path"`},
-		"unknown host key":      {r("    recipients: [age1one]\n", "    recipients: [age1one]\n    rotation: allowed\n"), 6, `"rotation"`},
+		"duplicate top key":     {minimal + "hosts:\n  b:\n    recipients: [age1x]\n", 9, "hosts"},
+		"duplicate host":        {minimal + "  lab-host:\n    recipients: [age1two]\n", 9, "lab-host"},
+		"unknown top key":       {minimal + "colour: blue\n", 9, `"colour"`},
+		"unknown output key":    {r("hosts:", "  path: x\nhosts:"), 6, `"path"`},
+		"unknown host key":      {r("    recipients: [age1one]\n", "    recipients: [age1one]\n    rotation: allowed\n"), 9, `"rotation"`},
 		"missing output":        {"hosts:\n  lab-host:\n    recipients: [age1one]\n", 1, "output"},
 		"missing hosts":         {"output:\n  path_template: \"hosts/{host}/{service}/{name}.env.sops\"\n", 1, "hosts"},
-		"missing path_template": {r(`  path_template: "hosts/{host}/{service}/{name}.env.sops"`, "  unencrypted_suffixes: []"), 2, "path_template"},
+		"missing path_template": {r(`  path_template: "hosts/{host}/{service}/{name}.env.sops"`, "  unencrypted_suffixes: []"), 5, "path_template"},
 		"missing recipients":    {r("    recipients: [age1one]\n", "    {}\n"), 0, ""},
 		"output not a mapping": {r(`output:
-  path_template: "hosts/{host}/{service}/{name}.env.sops"`, "output: hosts"), 1, "mapping"},
-		"hosts a sequence":        {r("hosts:\n  lab-host:\n    recipients: [age1one]\n", "hosts:\n  - lab-host\n"), 4, "mapping"},
-		"recipients a number":     {r("[age1one]", "42"), 5, "sops_config"},
-		"recipients other string": {r("[age1one]", "sops-config"), 5, "sops_config"},
-		"recipients empty list":   {r("[age1one]", "[]"), 5, "1 to 64"},
-		"recipients duplicate":    {r("[age1one]", "[age1one, age1one]"), 5, "twice"},
-		"recipient not a string":  {r("[age1one]", "[[age1one]]"), 5, "string"},
-		"recipient empty":         {r("[age1one]", `[""]`), 5, "empty"},
-		"recipient too long":      {r("[age1one]", "[age1"+strings.Repeat("q", 4096)+"]"), 5, "4096"},
-		"block scalar":            {r("    recipients: [age1one]\n", "    recipients: |\n      sops_config\n"), 5, "block"},
-		"bool quoted":             {minimal + "allow_classic_recipients: \"false\"\n", 6, "true or false"},
-		"bool yes":                {minimal + "require_service_prefix: yes\n", 6, "true or false"},
-		"bool True":               {minimal + "require_service_prefix: True\n", 6, "true or false"},
-		"check other":             {minimal + "operator_recipient_check: fatal\n", 6, "error or warn"},
-		"operator recipients 17":  {minimal + "operator_recipients: [" + strings.Repeat("age1x, ", 16) + "age1y]\n", 6, "0 to 16"},
-		"operator recipients dup": {minimal + "operator_recipients: [age1x, age1x]\n", 6, "twice"},
-		"suffix pattern":          {r("hosts:", "  unencrypted_suffixes: [\"-plain\"]\nhosts:"), 3, "unencrypted_suffixes"},
-		"suffix duplicate":        {r("hosts:", "  unencrypted_suffixes: [_a, _a]\nhosts:"), 3, "twice"},
-		"suffixes 9":              {r("hosts:", "  unencrypted_suffixes: [a,b,c,d,e,f,g,h,i]\nhosts:"), 3, "0 to 8"},
-		"host name upper":         {r("lab-host:", "Lab-host:"), 4, "host name"},
+  path_template: "hosts/{host}/{service}/{name}.env.sops"`, "output: hosts"), 4, "mapping"},
+		"hosts a sequence":        {r("hosts:\n  lab-host:\n    recipients: [age1one]\n", "hosts:\n  - lab-host\n"), 7, "mapping"},
+		"recipients a number":     {r("[age1one]", "42"), 8, "sops_config"},
+		"recipients other string": {r("[age1one]", "sops-config"), 8, "sops_config"},
+		"recipients empty list":   {r("[age1one]", "[]"), 8, "1 to 64"},
+		"recipients duplicate":    {r("[age1one]", "[age1one, age1one]"), 8, "twice"},
+		"recipient not a string":  {r("[age1one]", "[[age1one]]"), 8, "string"},
+		"recipient empty":         {r("[age1one]", `[""]`), 8, "empty"},
+		"recipient too long":      {r("[age1one]", "[age1"+strings.Repeat("q", 4096)+"]"), 8, "4096"},
+		"block scalar":            {r("    recipients: [age1one]\n", "    recipients: |\n      sops_config\n"), 8, "block"},
+		"bool quoted":             {minimal + "allow_classic_recipients: \"false\"\n", 9, "true or false"},
+		"bool yes":                {minimal + "require_service_prefix: yes\n", 9, "true or false"},
+		"bool True":               {minimal + "require_service_prefix: True\n", 9, "true or false"},
+		"check other":             {minimal + "operator_recipient_check: fatal\n", 9, "error or warn"},
+		"operator recipients 17":  {minimal + "operator_recipients: [" + strings.Repeat("age1x, ", 16) + "age1y]\n", 9, "0 to 16"},
+		"operator recipients dup": {minimal + "operator_recipients: [age1x, age1x]\n", 9, "twice"},
+		"suffix pattern":          {r("hosts:", "  unencrypted_suffixes: [\"-plain\"]\nhosts:"), 6, "unencrypted_suffixes"},
+		"suffix duplicate":        {r("hosts:", "  unencrypted_suffixes: [_a, _a]\nhosts:"), 6, "twice"},
+		"suffixes 9":              {r("hosts:", "  unencrypted_suffixes: [a,b,c,d,e,f,g,h,i]\nhosts:"), 6, "0 to 8"},
+		"host name upper":         {r("lab-host:", "Lab-host:"), 7, "host name"},
 		"host name leading dash":  {r("lab-host:", "-lab-host:"), 0, ""},
 		"no hosts":                {r("  lab-host:\n    recipients: [age1one]\n", "  {}\n"), 0, "1 to 256"},
 		"sops_config no file":     {r("[age1one]", "sops_config"), 0, "sops_config_file"},
-		"sops_config_file rel":    {minimal + "sops_config_file: repo/.sops.yaml\n", 6, "absolute"},
-		"sops_config_file empty":  {minimal + "sops_config_file: \"\"\n", 6, "absolute"},
-		"sops_config_file null":   {minimal + "sops_config_file:\n", 6, ""},
-		"template no host":        {tmpl("hosts/x/{service}/{name}.env.sops"), 2, "{host}"},
-		"template two names":      {tmpl("hosts/{host}/{name}/{service}/{name}.env.sops"), 2, "{name}"},
-		"template wrong ending":   {tmpl("hosts/{host}/{service}/{name}.env"), 2, "{name}.env.sops"},
-		"template absolute":       {tmpl("/hosts/{host}/{service}/{name}.env.sops"), 2, "segment"},
-		"template dot-dot":        {tmpl("../{host}/{service}/{name}.env.sops"), 2, "segment"},
-		"template empty segment":  {tmpl("hosts//{host}/{service}/{name}.env.sops"), 2, "segment"},
-		"template partial host":   {tmpl("hosts/h-{host}/{service}/{name}.env.sops"), 2, "whole segment"},
-		"template upper":          {tmpl("Hosts/{host}/{service}/{name}.env.sops"), 2, "a-z0-9"},
-		"template too long":       {tmpl(strings.Repeat("a/", 260) + "{host}/{service}/{name}.env.sops"), 2, "512"},
-		"template a number":       {r(`"hosts/{host}/{service}/{name}.env.sops"`, "42"), 2, ""},
+		"sops_config_file rel":    {minimal + "sops_config_file: repo/.sops.yaml\n", 9, "absolute"},
+		"sops_config_file empty":  {minimal + "sops_config_file: \"\"\n", 9, "absolute"},
+		"sops_config_file null":   {minimal + "sops_config_file:\n", 9, ""},
+		"template no host":        {tmpl("hosts/x/{service}/{name}.env.sops"), 5, "{host}"},
+		"template two names":      {tmpl("hosts/{host}/{name}/{service}/{name}.env.sops"), 5, "{name}"},
+		"template wrong ending":   {tmpl("hosts/{host}/{service}/{name}.env"), 5, "{name}.env.sops"},
+		"template absolute":       {tmpl("/hosts/{host}/{service}/{name}.env.sops"), 5, "segment"},
+		"template dot-dot":        {tmpl("../{host}/{service}/{name}.env.sops"), 5, "segment"},
+		"template empty segment":  {tmpl("hosts//{host}/{service}/{name}.env.sops"), 5, "segment"},
+		"template partial host":   {tmpl("hosts/h-{host}/{service}/{name}.env.sops"), 5, "whole segment"},
+		"template upper":          {tmpl("Hosts/{host}/{service}/{name}.env.sops"), 5, "a-z0-9"},
+		"template too long":       {tmpl(strings.Repeat("a/", 260) + "{host}/{service}/{name}.env.sops"), 5, "512"},
+		"template a number":       {r(`"hosts/{host}/{service}/{name}.env.sops"`, "42"), 5, ""},
 		"top level a sequence":    {"- output\n", 1, "mapping"},
 		"empty file":              {"", 0, ""},
 		"not UTF-8":               {minimal + "# \xff\n", 0, "UTF-8"},
@@ -190,7 +195,7 @@ func TestParse_F29_LongRecipientAndBounds(t *testing.T) {
 	}
 	hosts := func(n int) string {
 		var b strings.Builder
-		b.WriteString("output:\n  path_template: \"hosts/{host}/{service}/{name}.env.sops\"\nhosts:\n")
+		b.WriteString(f86Keys + "output:\n  path_template: \"hosts/{host}/{service}/{name}.env.sops\"\nhosts:\n")
 		for i := range n {
 			b.WriteString("  h" + itoa(i) + ":\n    recipients: [age1r" + itoa(i) + "]\n")
 		}

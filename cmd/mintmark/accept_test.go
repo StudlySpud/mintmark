@@ -193,3 +193,57 @@ func (r *sealRepo) exists(rel string) bool {
 	_, err := os.Stat(r.Path(rel))
 	return err == nil
 }
+
+// TestAccept_F46_Replacement: accept finds the secret a new file replaces under the rule verify
+// uses (internal/rotation): a forbidden secret deleted from app-host-01 and minted again for
+// app-host-02 in the same change. Its plan says what is replaced, its approval names the new
+// identity, and verify --base then passes. A replacement whose receipt drops to rotation: allowed
+// is refused, writing nothing.
+func TestAccept_F46_Replacement(t *testing.T) {
+	const moved = "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+	setup := func(t *testing.T, rotation string) (*sealRepo, string, string) {
+		r := newSealRepo(t)
+		from := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+		r.Commit("base")
+		r.Branch("change")
+		for _, p := range []string{acceptSecret, acceptSecret + ".mint"} {
+			if err := os.Remove(r.Path(p)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		testkit.Encrypt(t, r.Repo, moved, "MYAPP_DATA_KEY", testkit.Canary("data2"))
+		testkit.Mint(t, r.Repo, moved, r.mintKey, testkit.Fields{MintedFor: "app-host-02", Rotation: rotation, MintedAt: "2026-12-08T01:02:03Z"})
+		return r, from, testkit.ContentHash(r.ReadFile(moved))
+	}
+
+	t.Run("forbidden", func(t *testing.T) {
+		r, from, to := setup(t, "forbidden")
+		if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 1 {
+			t.Fatalf("verify --base before the approval: exit %d, want 1\n%s", v.Code, v.Stdout)
+		}
+		res := r.accept(t, "--reason", "moving the store", "--yes", moved)
+		if res.code != 0 {
+			t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		if !strings.Contains(res.stdout, "replaces MYAPP_DATA_KEY for app-host-01 at "+acceptSecret) {
+			t.Errorf("the plan does not say what the file replaces:\n%s", res.stdout)
+		}
+		a := string(r.ReadFile(moved + ".accept"))
+		if !strings.Contains(a, "minted_for: app-host-02\nname: MYAPP_DATA_KEY\nfrom_sha256: "+from+"\nto_sha256: "+to+"\n") {
+			t.Errorf("approval:\n%s", a)
+		}
+		if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+			t.Errorf("verify --base: exit %d:\n%s%s", v.Code, v.Stdout, v.Stderr)
+		}
+	})
+	t.Run("dropped to allowed", func(t *testing.T) {
+		r, _, _ := setup(t, "allowed")
+		res := r.accept(t, "--reason", "moving the store", "--yes", moved)
+		if res.code != 1 || !strings.Contains(res.stderr+res.stdout, "stays forbidden") {
+			t.Errorf("exit %d, want 1 saying it stays forbidden:\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		if r.exists(moved + ".accept") {
+			t.Error("an approval was written")
+		}
+	})
+}
