@@ -38,8 +38,10 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 - `revoke --all`: lists the active tokens, asks `revoke all N tokens? [y/N]` (or `--yes`), revokes
   them all. With none active: says so, exit 0. Without a terminal and without `--yes`: exit 2,
   nothing changed. Declined: exit 1, nothing changed. This is the emergency stop (F24).
+- `create` and `revoke` refuse (exit 1) when run by a user other than the data directory's
+  owner, the minter's user, since the files they wrote would be unreadable to the minter.
 - Exit codes: 0 done; 1 refused (name taken, unknown host, no valid policy, unknown or revoked
-  id, store unreadable); 2 bad flags or arguments.
+  id, store unreadable, wrong user); 2 bad flags or arguments.
 - Each command's `--help` names its runbook in the operator guide (F80).
 
 ## `tokens.json`
@@ -52,7 +54,9 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 
 `expires` is `null` for `--no-expiry`; `revoked` a time or `null`. Parsed strictly (unknown
 fields, duplicate keys or ids or names fail: the minter is then not ready and the commands refuse,
-never rewriting a file they cannot read).
+never rewriting a file they cannot read). A `tokens.json` or `token-usage.json` writable by group
+or others is refused the same way. Recovery: operator guide, "Recovering an unreadable token
+store".
 
 Id: `tok_` + 6 characters from `[A-Za-z0-9]`, unique. Secret: 32 bytes from `crypto/rand`,
 base64url without padding (43 characters). Token: `mmk_` + id + `_` + secret. `sha256`: hex of

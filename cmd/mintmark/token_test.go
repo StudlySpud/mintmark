@@ -47,7 +47,9 @@ func (e *tokenEnv) create(t *testing.T, args ...string) result {
 	if r.code == 0 {
 		tok := strings.TrimSpace(r.stdout)
 		if !tokens.Grammar.MatchString(tok) {
-			t.Fatalf("token create: stdout is not the token alone:\n%s", r.stdout)
+			// The output may hold the token: describe its shape only.
+			t.Fatalf("token create: stdout is not the token alone (%d bytes, %d lines, labelled %v)",
+				len(r.stdout), strings.Count(r.stdout, "\n"), strings.Contains(r.stdout, "token: "))
 		}
 		testkit.RegisterValue(t, tok)
 	}
@@ -307,4 +309,39 @@ func mustReadFile(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// TestToken_WrongUserRefused: a writing token command run as another user than the data
+// directory's owner refuses, before writing anything the minter could not read.
+func TestToken_WrongUserRefused(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkOwner(dir, os.Geteuid()); err != nil {
+		t.Fatalf("the owner was refused: %v", err)
+	}
+	err := checkOwner(dir, os.Geteuid()+1)
+	if err == nil || !strings.Contains(err.Error(), "docker exec without -u") {
+		t.Fatalf("another user: %v, want a refusal naming the fix", err)
+	}
+}
+
+// TestToken_WritableStoreRefused: a token file others can write is refused by the commands
+// (Phase 5 review L2), and never rewritten.
+func TestToken_WritableStoreRefused(t *testing.T) {
+	e := newTokenEnv(t)
+	r := e.create(t, "--name", "agent", "--hosts", "app-host-01")
+	wantCode(t, r, 0, "create")
+	path := filepath.Join(e.data, tokens.StoreFile)
+	if err := os.Chmod(path, 0o620); err != nil {
+		t.Fatal(err)
+	}
+	before := mustReadFile(t, path)
+	for _, args := range [][]string{{"list"}, {"revoke", createdID(t, r)}} {
+		res := mm(t, append([]string{"token", args[0], "--data-dir", e.data}, args[1:]...)...)
+		wantCode(t, res, 1, args[0])
+		wantOut(t, res, args[0], "writable by group or others", "chmod 600", "Recovering an unreadable token store")
+	}
+	wantCode(t, e.create(t, "--name", "agent-2", "--hosts", "app-host-01"), 1, "create")
+	if string(mustReadFile(t, path)) != string(before) {
+		t.Fatal("a writable store was rewritten")
+	}
 }

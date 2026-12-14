@@ -31,6 +31,7 @@ deploy hosts in milestone 6; where a runbook mentions them, it says what will ha
 - [Adding or replacing the master key](#adding-or-replacing-the-master-key)
 - [Issuing a token](#issuing-a-token)
 - [Revoking a token](#revoking-a-token)
+- [Recovering an unreadable token store](#recovering-an-unreadable-token-store)
 - [Moving a service](#moving-a-service)
 - [Approving a forbidden rotation](#approving-a-forbidden-rotation)
 
@@ -174,6 +175,13 @@ that, CI checks everything against the keys the base branch holds.
 
 7. **Trust your key on the minter** (from milestone 4): `docker exec mintmark mintmark
    operator-key add --name alice "<public key line>"`.
+
+8. **Back up the minter's data directory** (`/data`), and again after every token you issue or
+   revoke. It holds the token store `tokens.json`, the trusted operator keys, the minter's
+   signing key and the policy serial record. A lost or damaged `tokens.json` cannot be rebuilt:
+   without a backup, every agent needs a new token
+   ([Recovering an unreadable token store](#recovering-an-unreadable-token-store)). Keep the
+   backup as private as the minter: whoever can restore it can bring revoked tokens back.
 
 **How to tell it worked:** `mintmark policy check --data-dir <minter data dir>` reports both
 signatures valid; `mintmark verify` passes; the CI run of step 4 passes.
@@ -425,6 +433,9 @@ that names every host the token is for.
 not refused as unauthorised. After the agent's first use, `last used` shows a time (written
 within a minute, and when the minter stops).
 
+Run the command as the minter's own user (`docker exec` without `-u`): files written as another
+user cannot be read by the minter, and `token create` refuses to run that way.
+
 **If it fails:** "is not in the signed policy" means the host must be added to the policy, signed
 and deployed first ([Adding a host](#adding-a-host)). "no validly signed policy" gives the
 minter's own reason, the same one its `not_ready` log line names.
@@ -433,20 +444,92 @@ minter's own reason, the same one its `not_ready` log line names.
 
 **When:** a token is no longer needed, may have leaked, or every token must stop at once.
 
-1. **Find it:** `mintmark token list` shows each token's id, name, hosts and status. It never
-   shows a token or its hash.
-2. **Revoke one:** `mintmark token revoke tok_7Q2mX4`. A running minter refuses it from its very
-   next request; there is no restart and no grace period.
-3. **Emergency stop:** `mintmark token revoke --all` lists every active token, asks
-   `revoke all N tokens? [y/N]`, and revokes them all. In a script, add `--yes`. Then issue new
-   tokens one by one, with new names, as you check each agent.
+Run these as the minter's own user, with `docker exec` and no `-u`: files written as another user
+(root, say) cannot be read by the minter, and the commands refuse to run that way.
 
-**How to tell it worked:** `mintmark token list` shows `revoked`; a mint with the token gets the
-same `401` as any wrong token, and the minter's log names the token's id with the reason
-`token revoked`.
+1. **Find it:**
+
+   ```bash
+   docker exec mintmark mintmark token list
+   ```
+
+   Shows each token's id, name, hosts and status. It never shows a token or its hash.
+
+2. **Revoke one:**
+
+   ```bash
+   docker exec mintmark mintmark token revoke tok_7Q2mX4
+   ```
+
+   A running minter refuses it from its very next request; there is no restart and no grace
+   period.
+
+3. **Emergency stop**, every active token at once:
+
+   ```bash
+   docker exec -it mintmark mintmark token revoke --all
+   ```
+
+   Lists every active token, asks `revoke all N tokens? [y/N]`, and revokes them all. Without a
+   terminal (no `-it`, or in a script) it refuses to guess: add `--yes` instead,
+   `docker exec mintmark mintmark token revoke --all --yes`. Then issue new tokens one by one, with
+   new names, as you check each agent.
+
+**How to tell it worked:** `token list` shows `revoked`; a mint with the token gets the same `401`
+as any wrong token, and the minter's log names the token's id with the reason `token revoked`.
 
 A revoked token stays in the list for ever, so its name stays taken and its history stays
 readable.
+
+## Recovering an unreadable token store
+
+**When:** the minter logs `token_store_unreadable` and every mint answers `503 not_ready`, or a
+token command says `tokens.json` cannot be used. Mintmark never rewrites a store it cannot read,
+so nothing is lost until you act.
+
+1. **Read the reason.** The minter logs JSON lines to standard output, so they are in the
+   container's log:
+
+   ```bash
+   docker logs mintmark 2>&1 | grep -E '"event":"(not_ready|token_store_unreadable|token_store_readable)"'
+   ```
+
+   A `not_ready` line lists every reason the minter's trust files were refused, with what to do
+   (fix each, then restart). A `token_store_unreadable` line gives the token store's reason and
+   needs no restart. The token commands print the same reason.
+   - "writable by group or others": `docker exec mintmark chmod 600 /data/tokens.json`. Anyone who
+     can write the file could add a token of their own, so check nobody did:
+     `docker exec mintmark mintmark token list`, and revoke any token you did not issue.
+   - "permission denied": the file belongs to another user, usually because a token command ran
+     with `docker exec -u root`. Give it back to the minter's user:
+     `docker exec -u root mintmark chown 65532:65532 /data/tokens.json /data/tokens.lock`.
+   - Anything else (not valid, a duplicate, a field out of bounds): the file is damaged. Go on.
+2. **Restore `tokens.json` from your backup** of the data directory, as the minter's user, mode
+   0600. The minter reads it on the next request; no restart.
+3. **Revoke again everything revoked since the backup was taken.** A backup is a copy from the
+   past: a token revoked after it, including every token an emergency stop revoked, is active
+   again in the restored copy, and the minter accepts it. Run
+   `docker exec mintmark mintmark token list` and revoke each such token by id. If you cannot tell
+   what was revoked since, revoke them all
+   (`docker exec mintmark mintmark token revoke --all --yes`) and reissue the tokens you need.
+   Tokens created since the backup are gone: issue them again.
+
+**With no backup:** the file cannot be rebuilt, because it holds only hashes and no one, not even
+Mintmark, can recover a token from its hash. Start a new store instead:
+
+1. **Move the broken file aside**, keeping it for reference:
+   `docker exec mintmark mv /data/tokens.json /data/tokens.json.broken`. The minter reads a
+   missing store as an empty one on the next request: it is ready again, and every old token is
+   refused with `401`.
+2. **Issue a new token for each agent** ([Issuing a token](#issuing-a-token)) and replace the token
+   wherever the agent reads it. Old names can be used again, since the record of them is gone;
+   new names make the logs easier to follow.
+
+Every old token stops working the moment the file is moved aside, so this is also a safe
+emergency stop when `revoke --all` itself cannot run.
+
+**How to tell it worked:** the minter logs `token_store_readable`, and `token list` shows each
+token in the state you expect.
 
 ## Moving a service
 

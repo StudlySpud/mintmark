@@ -355,7 +355,7 @@ type ErrUnreadable struct {
 }
 
 func (e *ErrUnreadable) Error() string {
-	return fmt.Sprintf("%s is not a valid token store (%s): restore it from a backup; it is never rewritten while it cannot be read", e.Path, e.Reason)
+	return fmt.Sprintf("%s cannot be used (%s). It is never rewritten while it cannot be read: see docs/operator-guide.md, \"Recovering an unreadable token store\"", e.Path, e.Reason)
 }
 
 // readFile reads a store file, nil when it does not exist.
@@ -368,6 +368,12 @@ func readFile(path string, max int64) ([]byte, error) {
 		return nil, &ErrUnreadable{path, err.Error()}
 	}
 	defer f.Close()
+	// Whoever can write the store can add a token of their own (Phase 5 review L2).
+	if fi, err := f.Stat(); err != nil {
+		return nil, &ErrUnreadable{path, err.Error()}
+	} else if perm := fi.Mode().Perm(); perm&0o022 != 0 {
+		return nil, &ErrUnreadable{path, fmt.Sprintf("writable by group or others (mode %04o): chmod 600 %s", perm, path)}
+	}
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, &ErrUnreadable{path, err.Error()}
@@ -524,7 +530,7 @@ func RecordUsage(dir string, seen Usage) error {
 }
 
 // Cache is the minter's view of tokens.json: reread whenever the file's size, modification
-// time or inode changed since the last read, checked with one stat per call, so a revocation
+// time, mode or inode changed since the last read, checked with one stat per call, so a revocation
 // applies to the very next request (F24, research R3).
 type Cache struct {
 	dir string
@@ -541,6 +547,7 @@ type fileKey struct {
 	size   int64
 	mtime  int64
 	ino    uint64
+	mode   fs.FileMode // so a chmod alone is seen too
 }
 
 // NewCache watches dir's tokens.json.
@@ -572,7 +579,7 @@ func statKey(path string) (fileKey, error) {
 	if err != nil {
 		return fileKey{}, &ErrUnreadable{path, err.Error()}
 	}
-	k := fileKey{exists: true, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
+	k := fileKey{exists: true, size: fi.Size(), mtime: fi.ModTime().UnixNano(), mode: fi.Mode()}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		k.ino = uint64(st.Ino)
 	}

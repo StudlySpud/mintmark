@@ -263,6 +263,57 @@ func TestServe_TokenStoreUnreadableNotReady(t *testing.T) {
 	}
 }
 
+// TestServe_TokenStoreWritableRefused: a token store others can write is not trusted: anyone
+// who can write it could add a token (Phase 5 review L2).
+func TestServe_TokenStoreWritableRefused(t *testing.T) {
+	f := newFixture(t)
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	if !authenticated(t, m, tok) {
+		t.Fatal("token refused")
+	}
+	path := filepath.Join(f.data, tokens.StoreFile)
+	// A chmod in place, then a restore with the wrong mode: both refused.
+	if err := os.Chmod(path, 0o620); err != nil {
+		t.Fatal(err)
+	}
+	if r := m.Mint(tok, []byte(`{}`)); r.Status != 503 {
+		t.Fatalf("mint with a group-writable store: %d %s, want 503", r.Status, r.Body)
+	}
+	writeReplaceMode(t, path, mustRead(t, path), 0o666)
+	if r := m.Mint(tok, []byte(`{}`)); r.Status != 503 {
+		t.Fatalf("mint with a world-writable store: %d %s, want 503", r.Status, r.Body)
+	}
+	lines := logLines(t, m, "token_store_unreadable")
+	if len(lines) != 2 || !strings.Contains(asString(lines[0]["reason"]), "chmod 600") ||
+		!strings.Contains(asString(lines[0]["action"]), "revoke again") {
+		t.Fatalf("token_store_unreadable: %v", lines)
+	}
+}
+
+// TestServe_TokenStoreMovedAside: with no backup, moving the broken store aside makes the
+// minter use an empty store at once: ready, every old token refused, new tokens accepted.
+func TestServe_TokenStoreMovedAside(t *testing.T) {
+	f := newFixture(t)
+	old := f.storeToken("agent", nil)
+	path := filepath.Join(f.data, tokens.StoreFile)
+	m := f.start()
+	writeReplace(t, path, []byte(`{"version":1,"tokens":[`))
+	if r := m.Mint(old, []byte(`{}`)); r.Status != 503 {
+		t.Fatalf("broken store: %d, want 503", r.Status)
+	}
+	if err := os.Rename(path, path+".broken"); err != nil {
+		t.Fatal(err)
+	}
+	if authenticated(t, m, old) {
+		t.Fatal("an old token was accepted after the store was moved aside")
+	}
+	fresh := f.createToken("agent", "--hosts", "app-host-01")
+	if !authenticated(t, m, fresh) {
+		t.Fatal("a token issued into the fresh store was refused")
+	}
+}
+
 // TestServe_TokenStoreUnreadableAtStart: an unreadable store at startup is logged then.
 func TestServe_TokenStoreUnreadableAtStart(t *testing.T) {
 	f := newFixture(t)
@@ -276,8 +327,16 @@ func TestServe_TokenStoreUnreadableAtStart(t *testing.T) {
 // writeReplace replaces path atomically, as the token commands do.
 func writeReplace(t *testing.T, path string, data []byte) {
 	t.Helper()
+	writeReplaceMode(t, path, data, 0o600)
+}
+
+func writeReplaceMode(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
 	tmp := path + ".test-tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmp, path); err != nil {

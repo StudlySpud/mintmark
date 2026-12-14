@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -99,6 +100,22 @@ func parseExpiry(s string) (time.Duration, bool) {
 	return d, d >= minExpiry && d <= maxExpiry
 }
 
+// checkOwner refuses a token command that writes as a user other than the data directory's
+// owner, the minter's user: the files it wrote would be that user's, mode 0600, and the minter
+// could no longer read them (Phase 5 review L3).
+func checkOwner(dataDir string, euid int) error {
+	fi, err := os.Stat(dataDir)
+	if err != nil {
+		return fmt.Errorf("the data directory: %v", err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) == euid {
+		return nil
+	}
+	return fmt.Errorf("you are running as uid %d, but the data directory %s belongs to uid %d, the minter's user; "+
+		"files written now would be unreadable to the minter. Run as that user (docker exec without -u)", euid, dataDir, st.Uid)
+}
+
 // errNameTaken is a --name already used by any token, active or not.
 type errNameTaken struct{ id string }
 
@@ -147,6 +164,10 @@ func runTokenCreate(args []string, stdout, stderr io.Writer) int {
 		life = d
 	}
 	dataDir := orDefault(data, serve.DefaultDataDir)
+	if err := checkOwner(dataDir, os.Geteuid()); err != nil {
+		fmt.Fprintf(stderr, "%s: %v. Nothing was created.\n", fs.Name(), err)
+		return exitFailed
+	}
 	o := serve.Options{Config: orDefault(cfg, configDefault()), Policy: orDefault(pol, serve.DefaultPolicy),
 		SopsConfig: sops.value, DataDir: dataDir}
 	loaded, reasons, err := serve.LoadForTokens(o)
@@ -314,6 +335,10 @@ func runTokenRevoke(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	dataDir := orDefault(data, serve.DefaultDataDir)
+	if err := checkOwner(dataDir, os.Geteuid()); err != nil {
+		fmt.Fprintf(stderr, "%s: %v. Nothing was changed.\n", fs.Name(), err)
+		return exitFailed
+	}
 	switch {
 	case all.value && len(rest) != 0:
 		return usageError(stderr, fs.Name(), tokenRevokeUsage, "give a token id or --all, not both")

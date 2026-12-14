@@ -56,7 +56,7 @@ Order, stopping at the first fatal:
    unsigned, wrongly signed, failing F62, or `.sops.yaml`'s hash not the policy's
    `sops_config_sha256`; policy `serial` lower than the record, or equal with other bytes (F86).
    Ready: log `ready` with policy path, serial and hash, `.sops.yaml` hash, signer names.
-8. Token store unreadable or unparsable: logged as `token_store_unreadable` with the reason, and
+8. Token store unreadable, unparsable, or writable by group or others: logged as `token_store_unreadable` with the reason, and
    every mint answers `503 not_ready` while it stays so; rechecked on each request, and logged
    `token_store_readable` once it is fixed. No restart is needed.
 
