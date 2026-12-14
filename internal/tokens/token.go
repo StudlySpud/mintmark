@@ -66,7 +66,7 @@ func Matches(token, stored string) bool {
 	if !known {
 		stored = dummyHash
 	}
-	eq := compare([]byte(Hash(token)), []byte(stored)) == 1
+	eq := compare([]byte(Hash(token)), []byte(stored)) >= 0
 	return eq && known
 }
 
