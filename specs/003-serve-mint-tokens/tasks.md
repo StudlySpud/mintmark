@@ -42,13 +42,13 @@ of work).
 
 ## Phase 1: Setup (shared infrastructure)
 
-- [ ] T001 Add the multi-stage `Dockerfile` of research R9 (Go builder, Debian `openssh-client` stage, `gcr.io/distroless/base-debian12:nonroot` final; each pinned by digest; user 65532; entrypoint `/mintmark`, command `serve`) at the repository root
-- [ ] T002 [P] Add Renovate rules pinning and grouping the three base-image digests in `renovate.json`, and extend `TestRenovate_FR023` in `internal/archtest/renovate_test.go` to require them
-- [ ] T003 [P] Add an `image` CI job that builds the `Dockerfile` (no push) in `.github/workflows/ci.yml`, actions pinned by commit; extend `TestWorkflows_CIRunsEverything_FR021` in `internal/archtest/workflows_test.go`
-- [ ] T004 Add `testkit.StartServe(t, opts)` in `internal/testkit/serve.go`: writes a `mintmark.yaml`, policy, `.sops.yaml` and data directory from throwaway keys, runs the built binary's `serve` on a free loopback port, waits for `GET /v1/signing-key`, captures stdout and stderr, and on cleanup stops it and scans all captured output and every response body for every registered value
-- [ ] T005 Add `testkit.Minter.Mint(t, token, request)` and `testkit.DecryptValues(t, file, key)` in `internal/testkit/serve.go`: the latter decrypts a minted file with the pinned `sops` and registers its value for scanning (research R13)
+- [X] T001 Add the multi-stage `Dockerfile` of research R9 (Go builder, Debian `openssh-client` stage, `gcr.io/distroless/base-debian12:nonroot` final; each pinned by digest; user 65532; entrypoint `/mintmark`, command `serve`) at the repository root
+- [X] T002 [P] Add Renovate rules pinning and grouping the three base-image digests in `renovate.json`, and extend `TestRenovate_FR023` in `internal/archtest/renovate_test.go` to require them
+- [X] T003 [P] Add an `image` CI job that builds the `Dockerfile` (no push) in `.github/workflows/ci.yml`, actions pinned by commit; extend `TestWorkflows_CIRunsEverything_FR021` in `internal/archtest/workflows_test.go`
+- [X] T004 Add `testkit.StartServe(t, opts)` in `internal/testkit/serve.go`: writes a `mintmark.yaml`, policy, `.sops.yaml` and data directory from throwaway keys, runs the built binary's `serve` on a free loopback port, waits for `GET /v1/signing-key`, captures stdout and stderr, and on cleanup stops it and scans all captured output and every response body for every registered value
+- [X] T005 Add `testkit.Minter.Mint(t, token, request)` and `testkit.DecryptValues(t, file, key)` in `internal/testkit/serve.go`: the latter decrypts a minted file with the pinned `sops` and registers its value for scanning (research R13)
 
-**Checkpoint**: an empty `serve` stub can be started and stopped by a test; the image builds in CI.
+**Checkpoint**: the test kit can start, stop and leak-scan a `serve` process (its wait for HTTP is exercised from Phase 4, when `serve` exists); the image builds in CI.
 
 ---
 

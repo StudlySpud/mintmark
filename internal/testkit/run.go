@@ -49,12 +49,44 @@ func IsCanary(v string) bool {
 	return false
 }
 
-// CheckNoLeak fails the test if any canary value, or the canary prefix, appears in outputs.
+var registered []string
+
+// RegisterValue remembers a secret value that did not come from Canary, such as one the minter
+// generated and a test learned by decrypting its file, so that CheckNoLeak finds it too
+// (research R13 of milestone 4). A value shorter than 8 bytes cannot be scanned for reliably
+// and is refused.
+func RegisterValue(v string) {
+	if len(v) < 8 {
+		panic("testkit.RegisterValue: value too short to scan for")
+	}
+	canaryMu.Lock()
+	registered = append(registered, v)
+	canaryMu.Unlock()
+}
+
+func isRegistered(v string) bool {
+	canaryMu.Lock()
+	defer canaryMu.Unlock()
+	return slices.Contains(registered, v)
+}
+
+// CheckNoLeak fails the test if any canary value, the canary prefix, or any registered value
+// appears in outputs.
 func CheckNoLeak(t testing.TB, outputs ...[]byte) {
 	t.Helper()
+	canaryMu.Lock()
+	vals := slices.Clone(registered)
+	canaryMu.Unlock()
 	for _, out := range outputs {
 		if bytes.Contains(out, []byte(canaryPrefix)) {
 			t.Errorf("a secret value appeared in output (N2):\n%s", out)
+			continue
+		}
+		for _, v := range vals {
+			if bytes.Contains(out, []byte(v)) {
+				t.Errorf("a generated secret value appeared in output (N2):\n%s", out)
+				break
+			}
 		}
 	}
 }
