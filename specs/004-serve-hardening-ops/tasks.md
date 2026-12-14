@@ -134,7 +134,7 @@ client address.
 
 - [ ] T030 [US8] Implement the client address of research R7 (data-model.md *Client address*) in `internal/serve/clientaddr.go`
 - [ ] T031 [US2] Implement the three rate limits with `golang.org/x/time/rate` (data-model.md *Rate limit state*), reading limits from the current config so a reload applies them, in `internal/serve/limits.go`
-- [ ] T032 [US2] Implement the request cap, the `netutil.LimitListener` connection cap and the timeout budget of research R3, and throttle `http_error`, in `internal/serve/http.go`; allow `golang.org/x/net/netutil` in `internal/serve` only in `internal/archtest/keys_test.go`'s confined imports, with the rest of `golang.org/x/net` still refused everywhere
+- [ ] T032 [US2] Implement the request cap, the `netutil.LimitListener` connection cap and the timeout budget of research R3, and throttle `http_error`, in `internal/serve/http.go`; allow `golang.org/x/net/netutil` in `internal/serve` only in `internal/archtest/keys_test.go`'s confined imports, with the rest of `golang.org/x/net` still refused everywhere, proved by `TestConfinedImports` table cases: `netutil` allowed in `internal/serve`, refused in `internal/verify`, and `golang.org/x/net/http2` still refused in `internal/serve` (phase 1 review N2)
 - [ ] T033 [US2] Put the request order of research R11 into `ServeHTTP`, recording the new address-gate `429`, cap `429` and forwarded-header `400` as attempts (the `401` path already is, T021) and token-limit `429` as `mint` audit events, in `internal/serve/http.go` and `internal/serve/auth.go`
 
 **Checkpoint**: quickstart parts 4 and 8 work. Stop for review.
@@ -171,7 +171,7 @@ client address.
 ### Tests for User Story 1
 
 - [ ] T039 [P] [US1] Write `TestTLSKey_FR002_GroupReadableRefusedUnopened` (an `inotify` watch proves the key file is never opened), `TestTLSKey_FR003_Mismatched`, `_Expired`, `_Unparsable`, and `TestTLSKey_Summary` (subject, leaf SHA-256, `not_after`; no key material) in `internal/tlskey/tlskey_test.go`
-- [ ] T040 [P] [US1] Write `TestTLS_US1_AC1_ServesHTTPSOnly`, `TestTLS_US1_AC3_RenewalNoRestart` (new connections get the new leaf; an open connection keeps working), `TestTLS_US1_AC4_BrokenReplacementKeepsOld` (each broken kind, logged once), `TestTLS_US1_AC5_ExpiryWarning` (injected clock: warning log daily and `tls_certificate_expiring` in `/readyz`), `TestTLS_US1_AC6_PlainHTTPRefused`, and `TestTLS_FR004_GoDefaults` (a TLS 1.1 client is refused; no cipher or version setting exists in the config grammar) in `internal/serve/tls_test.go`
+- [ ] T040 [P] [US1] Write `TestTLS_US1_AC1_ServesHTTPSOnly`, `TestTLS_US1_AC3_RenewalNoRestart` (new connections get the new leaf; an open connection keeps working; run both for a renewal rewritten in place, the certificate then the key, and for one swapped atomically by writing temporary files and renaming them, through a new `TLSOptions.Atomic` in `internal/testkit/tls.go`, phase 1 review L3), `TestTLS_US1_AC4_BrokenReplacementKeepsOld` (each broken kind, logged once), `TestTLS_US1_AC5_ExpiryWarning` (injected clock: warning log daily and `tls_certificate_expiring` in `/readyz`), `TestTLS_US1_AC6_PlainHTTPRefused`, and `TestTLS_FR004_GoDefaults` (a TLS 1.1 client is refused; no cipher or version setting exists in the config grammar) in `internal/serve/tls_test.go`
 - [ ] T041 [P] [US1] Extend `internal/archtest/keys_test.go`: the TLS-key functions of research R1 appear only in `internal/tlskey`; private-key parsers nowhere else; show the test fails on a planted call
 
 ### Implementation for User Story 1

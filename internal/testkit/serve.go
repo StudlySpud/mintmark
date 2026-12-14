@@ -420,10 +420,18 @@ func (m *Minter) Signal(sig syscall.Signal) {
 }
 
 // LogLines returns every JSON log line so far as a map, in order; a line that is not one JSON
-// object fails the test (N17).
+// object fails the test (N17). While the minter runs, a last line not yet ended by a newline is
+// still being written and is left for a later call (phase 1 review L2); once it has exited, its
+// output must end with a newline.
 func (m *Minter) LogLines() []map[string]any {
 	m.t.Helper()
-	return parseJSONLines(m.t, "the minter's output", m.Output())
+	out := m.Output()
+	select {
+	case <-m.done:
+	default:
+		out = out[:bytes.LastIndexByte(out, '\n')+1]
+	}
+	return parseJSONLines(m.t, "the minter's output", out)
 }
 
 // WaitLog waits up to timeout for the log to hold more than after lines of event, and returns
@@ -461,6 +469,7 @@ func (m *Minter) LogLinesOf(event string) []map[string]any {
 // line one JSON object. A missing file is no lines.
 func (m *Minter) AuditLines() []map[string]any {
 	m.t.Helper()
+	m.needDataDir()
 	return readJSONLines(m.t, filepath.Join(m.dataDir, "audit.jsonl"))
 }
 
@@ -468,11 +477,21 @@ func (m *Minter) AuditLines() []map[string]any {
 // current file), strictly.
 func (m *Minter) AttemptLines() []map[string]any {
 	m.t.Helper()
+	m.needDataDir()
 	var out []map[string]any
 	for i := 5; i >= 1; i-- {
 		out = append(out, readJSONLines(m.t, filepath.Join(m.dataDir, fmt.Sprintf("attempts.jsonl.%d", i)))...)
 	}
 	return append(out, readJSONLines(m.t, filepath.Join(m.dataDir, "attempts.jsonl"))...)
+}
+
+// needDataDir fails the test when the minter was started without a data directory, rather than
+// reading audit files from the test's working folder (phase 1 review N1).
+func (m *Minter) needDataDir() {
+	m.t.Helper()
+	if m.dataDir == "" {
+		m.t.Fatalf("the minter was started without ServeOptions.DataDir: it has no audit files to read")
+	}
 }
 
 // auditFiles returns the contents of every audit and attempts file in the data directory, for

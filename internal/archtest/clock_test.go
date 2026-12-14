@@ -10,19 +10,24 @@ import (
 )
 
 // fakeClockUses returns the positions in src where a selector names clock.Fake or
-// clock.NewFake, for any import name of internal/clock.
+// clock.NewFake, for any import name of internal/clock, and any dot import of internal/clock
+// (which would let Fake and NewFake be named bare).
 func fakeClockUses(fset *token.FileSet, f *ast.File) []token.Position {
 	names := map[string]bool{}
+	var out []token.Position
 	for _, imp := range f.Imports {
 		if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), "/internal/clock") {
 			n := "clock"
 			if imp.Name != nil {
 				n = imp.Name.Name
 			}
+			if n == "." {
+				out = append(out, fset.Position(imp.Pos()))
+				continue
+			}
 			names[n] = true
 		}
 	}
-	var out []token.Position
 	ast.Inspect(f, func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
@@ -41,7 +46,7 @@ func fakeClockUses(fset *token.FileSet, f *ast.File) []token.Position {
 func TestFakeClockOnlyInTests(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, p := range productFiles(t) {
-		if filepath.Base(filepath.Dir(p)) == "clock" {
+		if filepath.ToSlash(filepath.Dir(rel(p))) == "internal/clock" {
 			continue
 		}
 		f, err := parser.ParseFile(fset, p, nil, 0)
@@ -54,18 +59,26 @@ func TestFakeClockOnlyInTests(t *testing.T) {
 	}
 }
 
-// TestFakeClockOnlyInTestsIsLive: the scan finds a use when one is there, under any import name.
+// TestFakeClockOnlyInTestsIsLive: the scan finds a use when one is there, under any import
+// name, and refuses a dot import (phase 1 review L1). TestFakeClockOnlyInTests skips only
+// internal/clock itself, compared by its path from the repository root, not any folder named
+// clock.
 func TestFakeClockOnlyInTestsIsLive(t *testing.T) {
-	src := `package x
-import c "github.com/StudlySpud/mintmark/internal/clock"
-var k = c.NewFake
-var _ *c.Fake`
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "x.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(fakeClockUses(fset, f)); n != 2 {
-		t.Fatalf("found %d uses, want 2", n)
+	for _, c := range []struct {
+		src  string
+		want int
+	}{
+		{"package x\nimport c \"github.com/StudlySpud/mintmark/internal/clock\"\nvar k = c.NewFake\nvar _ *c.Fake", 2},
+		{"package x\nimport . \"github.com/StudlySpud/mintmark/internal/clock\"\nvar k = NewFake", 1},
+		{"package x\nimport \"github.com/StudlySpud/mintmark/internal/clock\"\nvar k = clock.Real{}", 0},
+	} {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "x.go", c.src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(fakeClockUses(fset, f)); n != c.want {
+			t.Errorf("found %d uses in %q, want %d", n, c.src, c.want)
+		}
 	}
 }

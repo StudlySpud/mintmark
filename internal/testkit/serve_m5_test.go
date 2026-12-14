@@ -167,3 +167,39 @@ func TestParseJSONLines_Strict(t *testing.T) {
 		}
 	}
 }
+
+// TestLogLines_PartialLineWhileRunning: while the minter runs, a line still being written is
+// left for later instead of failing the test; after it exits, a missing final newline fails
+// (phase 1 review L2).
+func TestLogLines_PartialLineWhileRunning(t *testing.T) {
+	m := &Minter{t: t, done: make(chan struct{})}
+	m.out.WriteString("{\"event\":\"ready\"}\n{\"event\":\"conf")
+	if got := m.LogLines(); len(got) != 1 || got[0]["event"] != "ready" {
+		t.Fatalf("got %v", got)
+	}
+	m.out.WriteString("ig_reload\"}\n")
+	if got := m.LogLinesOf("config_reload"); len(got) != 1 {
+		t.Fatalf("the completed line was not read: %v", m.LogLines())
+	}
+	f := &fakeTB{TB: t}
+	exited := &Minter{t: f, done: make(chan struct{})}
+	close(exited.done)
+	exited.out.WriteString("{\"event\":\"ready\"}\n{\"event\":\"cut")
+	if !callFatal(f, func() { exited.LogLines() }) {
+		t.Fatal("an exited minter's unterminated output was accepted")
+	}
+}
+
+// TestAuditLines_NeedsDataDir: without a data directory the readers fail, instead of reading
+// the test's working folder (phase 1 review N1).
+func TestAuditLines_NeedsDataDir(t *testing.T) {
+	for name, read := range map[string]func(*Minter){
+		"AuditLines":   func(m *Minter) { m.AuditLines() },
+		"AttemptLines": func(m *Minter) { m.AttemptLines() },
+	} {
+		f := &fakeTB{TB: t}
+		if !callFatal(f, func() { read(&Minter{t: f}) }) {
+			t.Errorf("%s read without a data directory", name)
+		}
+	}
+}
