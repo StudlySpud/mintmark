@@ -1015,11 +1015,18 @@ that gets past CI still cannot destroy data.
 - **F46 (must).** `mintmark verify --base <ref>` refuses any change that gives a secret whose
   receipt at `<ref>` says `rotation: forbidden` different content (F65), or a different receipt.
   The secret is identified by its receipt's `minted_for` and `name` (F14, check 7), so moving
-  or renaming its file does not escape the check. A re-key changes neither the content nor the
-  receipt, and is accepted as F67 describes. A change the operator has approved with a signed
-  approval (F83) is accepted.
+  or renaming its file does not escape the check. A secret that is gone from the change is
+  **replaced** by a new one in the same change, and the new one is judged as its rotation, when
+  the new file takes the old one's path (a re-mint after a move, whose new receipt names the new
+  host), or, for a forbidden secret, when the new one has the same `service` and `name` under
+  any host (a service "moved" by deleting it and minting it again elsewhere). A re-key changes
+  neither the content nor the receipt, and is accepted as F67 describes. A change the operator
+  has approved with a signed approval (F83) is accepted, but never one whose new receipt says
+  `rotation: allowed`: a forbidden secret stays forbidden after a rotation, because what it
+  protects still depends on it. `verify` and `mintmark accept` apply the same matching rule.
 - **F47 (must).** **Deleting** a forbidden secret is allowed, because removing a service is
-  legitimate, but the verifier's summary lists it first and prominently. A deliberate **rotation**
+  legitimate, but the verifier's summary lists it first and prominently. Deleting it and adding
+  one with the same service and name in the same change is a replacement (F46), not a deletion. A deliberate **rotation**
   of a forbidden secret (after a suspected leak, say, accepting the data loss or migrating the
   data first) needs the operator's signed approval (F83): the requester mints the new value with
   `--replace`, the operator runs `mintmark accept`, and both go in one pull request that CI
@@ -2681,7 +2688,10 @@ own changes are in `CHANGELOG.md`.
   backdate `minted_at`: a copied key is removed and its rotatable files re-minted, and its
   `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
   phase 8 review. The 7.4 compose entry's `healthcheck` is marked as arriving with
-  `mintmark healthcheck` in milestone 5 (N15).
+  `mintmark healthcheck` in milestone 5 (N15). A forbidden secret replaced in one change, at
+  its old path or under another host with the same service and name, is judged as its
+  rotation, and a rotation never turns `forbidden` into `allowed` (F46, F47). Found walking the
+  milestone 4 quickstart and in its final review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

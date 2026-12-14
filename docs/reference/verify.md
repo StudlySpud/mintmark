@@ -55,7 +55,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 | `recipients` | Recipient set equals the `.sops.yaml` rule for the path; post-quantum only unless allowed. When check 8 verified a policy, a file anywhere under a host's directory (the template up to `{host}/`) must also have exactly that host's recipients (those of its sample path), whichever rule the path matches first | F14 check 4, F66, F29, F28 |
 | `names` | A minted file holds exactly one variable, the receipt's `name`; a sealed dotenv file's names equal its seal's `names` | F14 check 6 |
 | `duplicates` | No variable name in two dotenv secret files with the same recipient set | F14 check 9 |
-| `rotation` | With `--base`: no forbidden secret given new content without a matching approval signed by a base operator key; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67, F83 |
+| `rotation` | With `--base`: no forbidden secret given new content without a matching approval signed by a base operator key, and none made `rotation: allowed` even with one; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67, F83 |
 
 When `.sops.yaml` changes under the `trust-files` exception, `recipients` uses the **changed**
 `.sops.yaml`, and F82's "previous `.sops.yaml`" hint compares against the base's.
@@ -119,10 +119,14 @@ Sealed files are listed by path, with the kinds `added`, `changed` (new content 
 seal), `re-keyed`, `moved` and `deleted`. Approved forbidden changes come first, then deleted
 forbidden secrets; then added, rotated, re-keyed, moved, deleted, each sorted
 by host then name. A secret both moved and re-keyed is listed as moved. A secret is matched
-across the two sides by `minted_for` and `name`; a new one whose file takes the path of a base
-secret that is gone from the change (a re-mint after a move, whose receipt names the new host)
-replaces that secret: it is listed as `rotated`, and if the replaced secret is
-`rotation: forbidden` it needs an approval, which `mintmark accept` writes for it (F46, F47). With no changes to secret
+across the two sides by `minted_for` and `name`. A new one replaces a base secret that is gone
+from the change when its file takes that secret's path (a re-mint after a move, whose receipt
+names the new host), or, for a `rotation: forbidden` secret, when it has the same `service` and
+`name` under any host. It is then listed as `rotated`; a replaced forbidden secret needs an
+approval, which `mintmark accept` writes for it, and its new receipt must still say
+`rotation: forbidden` (F46, F47). Deleting a forbidden secret in one change and minting it
+elsewhere in a later one is not caught by CI, which sees one change at a time: the first change
+lists the deletion prominently. With no changes to secret
 files the summary is the line `changes since <ref> (<commit>):` followed by
 `  no changes to secret files`.
 

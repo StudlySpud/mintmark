@@ -404,3 +404,47 @@ func TestKit_F34_ReplacingTheSigningKey(t *testing.T) {
 		t.Errorf("verify with the old line removed: exit %d, want 1 naming the old key's files\n%s%s", res.Code, res.Stdout, res.Stderr)
 	}
 }
+
+// TestKit_F46_ForbiddenReplacedElsewhere: product spec F46 and F47, against the kit's minter.
+// Deleting a service on app-host-01 and minting it again for app-host-02 in one change replaces
+// its forbidden secret, so CI refuses it until the operator approves; and a replacement minted
+// with rotation: allowed is refused even then, by accept and by CI.
+func TestKit_F46_ForbiddenReplacedElsewhere(t *testing.T) {
+	k := startKit(t)
+	k.mint(kitMyapp)
+	k.commit("Mint myapp's secrets")
+
+	k.git("checkout", "-q", "-b", "remint-elsewhere")
+	k.git("rm", "-q", "-r", "hosts/app-host-01/secrets/myapp")
+	k.mint(strings.Replace(kitMyapp, `"host":"app-host-01"`, `"host":"app-host-02"`, 1))
+	k.commit("Move myapp by minting it again on app-host-02")
+	res := k.verifyBase(1)
+	if out := string(res.Stdout) + string(res.Stderr); !strings.Contains(out, "MYAPP_DATA_KEY for app-host-02 is rotation: forbidden") {
+		t.Errorf("CI does not refuse the replaced forbidden secret:\n%s", out)
+	}
+	p := "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+	acc := RunPTY(t, k.repo, k.opEnv, "y\n", Binary(t), "accept", "--reason", "moving the store", p)
+	if acc.ExitCode != 0 || !strings.Contains(string(acc.Transcript), "replaces MYAPP_DATA_KEY for app-host-01") {
+		t.Fatalf("accept: exit %d\n%s", acc.ExitCode, acc.Transcript)
+	}
+	k.commit("Approve")
+	res = k.verifyBase(0)
+	if !strings.Contains(string(res.Stdout), "moving the store") || strings.Contains(string(res.Stdout), "DELETED") {
+		t.Errorf("verify --base does not list one approved rotation:\n%s", res.Stdout)
+	}
+
+	// Dropping the protection: the replacement says rotation: allowed.
+	k.git("checkout", "-q", "main")
+	k.git("checkout", "-q", "-b", "drop-protection")
+	k.mint(`{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_DATA_KEY","type":"base64","bytes":32,"rotation":"allowed"}]}`)
+	k.commit("Re-mint the data key as allowed")
+	q := "hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+	acc = RunPTY(t, k.repo, k.opEnv, "y\n", Binary(t), "accept", "--reason", "suspected leak", q)
+	if acc.ExitCode != 1 || !strings.Contains(string(acc.Transcript), "stays forbidden") {
+		t.Errorf("accept of a forbidden secret made allowed: exit %d, want 1\n%s", acc.ExitCode, acc.Transcript)
+	}
+	res = k.verifyBase(1)
+	if !strings.Contains(string(res.Stdout)+string(res.Stderr), "stays forbidden") {
+		t.Errorf("CI does not refuse a forbidden secret made allowed:\n%s%s", res.Stdout, res.Stderr)
+	}
+}

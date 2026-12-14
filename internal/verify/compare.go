@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/rotation"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 )
 
@@ -194,25 +195,18 @@ func (c *checker) checkRotation() *Failure {
 			Service: s.rc.Service, Rotation: s.rc.Rotation, MintedBy: s.rc.MintedBy,
 			Path: s.secretPath(), FromPath: from})
 	}
-	// A new identity whose file takes the path of a base secret that is gone from the change
-	// replaces that secret: a re-mint after a move (the moved receipt keeps its old minted_for)
-	// changes the identity, but the host's file at that path, and its variable, are the same. So
-	// it is judged as a rotation of the secret it replaces (F46, F47: replacing a forbidden secret
-	// in one change needs an approval), not as a deletion and an unrelated addition.
-	byPath := map[string][2]string{}
-	for id, bs := range was {
-		for _, b := range bs {
-			byPath[b.secretPath()] = id
-		}
-	}
+	// A secret new in the change may replace one that is gone from it: the shared rule of
+	// internal/rotation (F46, F47). The pair is judged as one secret, by row 3.
+	repl := rotation.Replacements(rotationSecrets(was), rotationSecrets(now))
 	replaced := map[[2]string]bool{}
 	for _, id := range ids {
 		n := now[id][0]
 		bs := was[id]
 		if len(bs) == 0 {
-			if old, ok := byPath[n.secretPath()]; ok && len(now[old]) == 0 && !replaced[old] {
-				replaced[old] = true
-				bs = was[old]
+			if old, ok := repl[rotation.ID{MintedFor: id[0], Name: id[1]}]; ok {
+				oid := [2]string{old.MintedFor, old.Name}
+				replaced[oid] = true
+				bs = was[oid]
 			}
 		}
 		if len(bs) == 0 {
@@ -232,7 +226,11 @@ func (c *checker) checkRotation() *Failure {
 			var approved *ApprovalRef
 			if forbidden {
 				var f *Failure
-				approved, f = c.forbiddenChange(id, bs[0], n)
+				if n.rc.Rotation != receipt.RotationForbidden { // no approval can pass it, so say so first
+					f = c.forbiddenDowngrade(id, n)
+				} else {
+					approved, f = c.forbiddenChange(id, bs[0], n)
+				}
 				if f != nil && first == nil {
 					first = f
 				}
@@ -276,6 +274,27 @@ func (c *checker) checkRotation() *Failure {
 	return first
 }
 
+// rotationSecrets lists the sides of one comparison for the shared replacement rule.
+func rotationSecrets(m map[[2]string][]*side) []rotation.Secret {
+	var out []rotation.Secret
+	for id, ss := range m {
+		for _, s := range ss {
+			out = append(out, rotation.Secret{ID: rotation.ID{MintedFor: id[0], Name: id[1]},
+				Service: s.rc.Service, Rotation: s.rc.Rotation, Path: s.secretPath()})
+		}
+	}
+	return out
+}
+
+// forbiddenDowngrade fails a forbidden secret's new content whose receipt says rotation:
+// allowed, approved or not: a forbidden secret stays forbidden after a rotation (F46).
+func (c *checker) forbiddenDowngrade(id [2]string, n *side) *Failure {
+	return fail(CheckRotation, n.secretPath(), "%s for %s is rotation: forbidden at %s, and its new receipt says rotation: %s.\n"+
+		"A forbidden secret stays forbidden after a rotation: what it protects still depends on it,\n"+
+		"and an allowed one could later be replaced with no approval. Mint the replacement with\n"+
+		"\"rotation\": \"forbidden\" (F46).", id[1], id[0], c.baseRef, n.rc.Rotation)
+}
+
 // forbiddenChange decides a rotation: forbidden secret given new content (F46, F83, research R12):
 // it passes only with an approval beside the new file whose minted_for, name, from_sha256 (the
 // base's content hash) and to_sha256 (the change's) all match. Each mismatch is named.
@@ -286,7 +305,7 @@ func (c *checker) forbiddenChange(id [2]string, b, n *side) (*ApprovalRef, *Fail
 		head += fmt.Sprintf(" At %s it is %s.", c.baseRef, bp)
 	}
 	if b.rc.MintedFor != id[0] {
-		head += fmt.Sprintf(" At %s its file there was minted for %s, and moved: this change replaces it.", c.baseRef, b.rc.MintedFor)
+		head += fmt.Sprintf(" This change replaces %s for %s, deleted in it.", b.rc.Name, b.rc.MintedFor)
 	}
 	a := c.approvals[n.secretPath()+acceptSuffix]
 	if a == nil {

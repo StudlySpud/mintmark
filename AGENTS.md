@@ -88,7 +88,7 @@ throwaway spike, is recorded in
 - `internal/testkit` makes throwaway keys, repositories and minted files for tests. Run the
   binary only through `testkit.Verify`, `testkit.Run`/`RunEnv`, `testkit.RunPTY` or, for the
   minter, `testkit.StartServe` (whose `Minter.Do`/`Send` check every response's headers): they check
-  every run for leaked values (and `Verify` also offline and in JSON mode). `internal/archtest` tests the repository itself: no private-key APIs in product
+  every run for leaked values (and `Verify` also offline and in JSON mode). `internal/rotation` holds the replacement rule verify and accept share. `internal/archtest` tests the repository itself: no private-key APIs in product
   code, the HTTP server only in `internal/serve`, no `math/rand`, pinned actions and tools.
 - Tests need `sops` 3.13.3, `age-keygen` 1.4.0 (for the local test kit's test), `ssh-keygen`,
   `ssh-agent`, `ssh-add`, `script` (util-linux), `git` and `curl` (for the kit's `minter.sh`) on `PATH`; a missing one fails the

@@ -70,6 +70,14 @@ identity. **Rows are tried in order; the first that matches decides.**
 
 Row 4 comes before row 5, so a move cannot hide recipient lines rewritten for an unchanged set.
 
+**Replacement** (added in milestone 4, product spec F46): before the rows, an identity present
+only in the change is matched to one present only at the base that it replaces: first one whose
+base file is at the new file's path, then a `rotation: forbidden` one with the same `service`
+and `name` under any host. A matched pair is judged by row 3 as one secret (listed as `rotated`,
+not as `deleted` and `added`), and row 3 also fails when a forbidden secret's new receipt says
+`rotation: allowed`, approved or not. The rule lives in `internal/rotation`, shared with
+`mintmark accept`.
+
 "Same receipt" means byte-identical `.mint` files. A changed receipt with unchanged content
 cannot come from the minter (a new mint has new content) and is treated as `rotated`.
 

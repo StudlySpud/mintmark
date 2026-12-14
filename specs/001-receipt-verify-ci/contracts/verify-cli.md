@@ -45,7 +45,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 | `recipients` | Recipient set equals the `.sops.yaml` rule for the path; post-quantum only unless allowed | F14 check 4, F66, F29 |
 | `names` | The file holds exactly one variable, the receipt's `name` | F14 check 6 |
 | `duplicates` | No variable name in two dotenv secret files with the same recipient set | F14 check 9 |
-| `rotation` | With `--base`: no forbidden secret given new content; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67 |
+| `rotation` | With `--base`: no forbidden secret given new content (including one replaced in the change, data-model.md Change, "Replacement"), or made `rotation: allowed`; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67 |
 
 The first failure ends the run. A non-dotenv SOPS file, or any SOPS file without a receipt,
 fails `pairing`; there is no way to skip it.
