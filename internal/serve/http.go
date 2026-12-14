@@ -134,24 +134,6 @@ func bearer(r *http.Request) (string, bool) {
 	return tok, tokens.Grammar.MatchString(tok)
 }
 
-// mint answers POST /v1/mint: authentication first (401), so an unauthenticated caller learns
-// nothing of the minter's state, then readiness (503). Minting itself arrives with user story 1
-// (Phase 6): until then an authenticated request to a ready minter is 501.
-func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
-	rid := requestID()
-	t, ok := s.authenticate(w, r, rid)
-	if !ok {
-		return
-	}
-	if !s.Ready() {
-		s.log.Info("mint", F("request_id", rid), F("outcome", "refused"), F("error", "not_ready"), F("token_id", t.ID), F("token_name", t.Name))
-		writeError(w, http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log", rid)
-		return
-	}
-	s.log.Info("mint", F("request_id", rid), F("outcome", "refused"), F("error", "not_implemented"), F("token_id", t.ID), F("token_name", t.Name))
-	writeError(w, http.StatusNotImplemented, "not_implemented", "minting is not built yet", rid)
-}
-
 // writeError writes a section 5.4 error.
 func writeError(w http.ResponseWriter, status int, code, detail, id string) {
 	writeJSON(w, status, struct {

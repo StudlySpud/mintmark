@@ -15,12 +15,14 @@ import (
 // fixture is a minter's inputs: a repository with a signed policy and .sops.yaml, a data
 // directory trusting one operator key, and a configuration.
 type fixture struct {
-	t      *testing.T
-	repo   *testkit.Repo
-	op     testkit.OperatorKey
-	data   string
-	config string
-	host   string // app-host-01's age recipient
+	t                 *testing.T
+	repo              *testkit.Repo
+	op                testkit.OperatorKey
+	data              string
+	config            string
+	host              string // app-host-01's age recipient
+	hostKey, opAgeKey string // age identity files: app-host-01's and the operator recipient's
+	opAge             string // the operator recipient
 
 	sopsConfig string // --sops-config; empty: the repository's .sops.yaml
 }
@@ -30,8 +32,9 @@ const baseConfig = "name: mint-01\nrepository: " + testkit.TestRepository + "\nl
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, repo: testkit.NewRepo(t), op: testkit.NewOperatorKey(t), data: t.TempDir(), config: baseConfig}
-	_, f.host = testkit.NewAgeKey(t, true)
-	_, opR := testkit.NewAgeKey(t, true)
+	f.hostKey, f.host = testkit.NewAgeKey(t, true)
+	f.opAgeKey, f.opAge = testkit.NewAgeKey(t, true)
+	opR := f.opAge
 	f.repo.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{f.host, opR}})
 	f.repo.WritePolicy(`output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"

@@ -164,18 +164,18 @@ of work).
 
 ### Tests for User Story 1
 
-- [ ] T042 [P] [US1] Write `TestMint_F4_OneFilePerSecret`, `TestMint_F3_DecryptsToRequestedTypeAndSize` and `TestMint_F10_FreshValues` in `internal/serve/mint_test.go` (US1/AC1, AC3, AC6)
-- [ ] T043 [P] [US1] Write `TestMint_F14_VerifyPasses` and `TestMint_F59_VerifyBasePasses` in `internal/serve/mint_verify_test.go`: files written into a `testkit.Repo`, `testkit.Verify` both ways (US1/AC2)
+- [X] T042 [P] [US1] Write `TestMint_F4_OneFilePerSecret`, `TestMint_F3_DecryptsToRequestedTypeAndSize` and `TestMint_F10_FreshValues` in `internal/serve/mint_test.go` (US1/AC1, AC3, AC6)
+- [X] T043 [P] [US1] Write `TestMint_F14_VerifyPasses` and `TestMint_F59_VerifyBasePasses` in `internal/serve/mint_verify_test.go`: files written into a `testkit.Repo`, `testkit.Verify` both ways (US1/AC2)
 - [X] T043a [US1] Add `requester_id` (the token's id, `^tok_[A-Za-z0-9]{22}$`, required, after `requester`) to the `mintmark/v1` receipt grammar in `internal/receipt`, the verifier, `testkit.Mint` and every receipt fixture, and to `docs/reference/` (F11 as revised 2026-12-14; no compatibility path, nothing was deployed)
-- [ ] T044 [P] [US1] Write `TestMint_F11_ReceiptFormatAndSignature` (exact fields, `requester` = token name, `requester_id` = token id, `minted_by` = config name, `ssh-keygen -Y verify`) in `internal/serve/mint_test.go` (US1/AC4)
-- [ ] T045 [P] [US1] Write `TestMint_N12_SopsCompatibility` (decrypt with every key to exact bytes; same `sops_` metadata keys in the same order as `sops encrypt --input-type dotenv`), `TestMint_N12_PostQuantum` and `TestMint_F5_PartialEncryptionRulesIgnored` in `internal/mint/sops_compat_test.go` (US1/AC5, FR-024)
-- [ ] T046 [P] [US1] Write `TestMint_F8_NoValueAnywhere` (every log level, data directory scanned after mints) in `internal/serve/leak_test.go` (US1/AC7)
+- [X] T044 [P] [US1] Write `TestMint_F11_ReceiptFormatAndSignature` (exact fields, `requester` = token name, `requester_id` = token id, `minted_by` = config name, `ssh-keygen -Y verify`) in `internal/serve/mint_test.go` (US1/AC4)
+- [X] T045 [P] [US1] Write `TestMint_N12_SopsCompatibility` (decrypt with every key to exact bytes; same `sops_` metadata keys in the same order as `sops encrypt --input-type dotenv`), `TestMint_N12_PostQuantum` and `TestMint_F5_PartialEncryptionRulesIgnored` in `internal/mint/sops_compat_test.go` (US1/AC5, FR-024)
+- [X] T046 [P] [US1] Write `TestMint_F8_NoValueAnywhere` (every log level, data directory scanned after mints) in `internal/serve/leak_test.go` (US1/AC7)
 
 ### Implementation for User Story 1
 
-- [ ] T047 [US1] Implement render and encrypt per research R1 (recipients only from loaded trust, recipient kinds re-checked, buffers and data key overwritten) in `internal/mint/encrypt.go`
-- [ ] T048 [US1] Implement the per-secret pipeline (generate, render, encrypt, parse back with `sopsfile.Parse`, `ContentHash`, receipt manifest with `receipt.Emit`, `sign.SignAs`) and all-or-nothing assembly in `internal/mint/mint.go`
-- [ ] T049 [US1] Implement the mint handler (steps 3 to 8 of contract `mint-api.md`, path and receipt path from the template, `201` body, the `mint` log line) in `internal/serve/mint.go`
+- [X] T047 [US1] Implement render and encrypt per research R1 (recipients only from loaded trust, recipient kinds re-checked, buffers and data key overwritten) in `internal/mint/encrypt.go`
+- [X] T048 [US1] Implement the per-secret pipeline (generate, render, encrypt, parse back with `sopsfile.Parse`, `ContentHash`, receipt manifest with `receipt.Emit`, `sign.SignAs`) and all-or-nothing assembly in `internal/mint/mint.go`
+- [X] T049 [US1] Implement the mint handler (steps 3 to 8 of contract `mint-api.md`, path and receipt path from the template, `201` body, the `mint` log line) in `internal/serve/mint.go`
 
 **Checkpoint (MVP)**: an authorised `curl` mints a file that `mintmark verify` accepts (section 14's outcome).
 
@@ -196,7 +196,7 @@ of work).
 
 ### Implementation for User Story 2
 
-- [ ] T054 [US2] Implement the error writer and the content-type, size, dry-run and host-permission steps of contract `mint-api.md` in `internal/serve/errors.go` and `internal/serve/mint.go`
+- [ ] T054 [US2] Implement the error writer and the content-type, size, dry-run and host-permission steps of contract `mint-api.md` in `internal/serve/errors.go` and `internal/serve/mint.go` (Phase 6 built these steps in T049; what remains is the full test tables T050–T053 and any gaps they show)
 - [ ] T055 [US2] Make every error path log by error type and field path only, never `%v` of a SOPS or request error that may hold input, in `internal/serve/mint.go` and `internal/mint/mint.go`
 
 **Checkpoint**: every counterexample is refused as the contract says; leak scans pass on every path.
