@@ -37,5 +37,6 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark serve` mints: `POST /v1/mint` generates each secret, encrypts it to the host's recipients from the signed policy, and returns one SOPS file and signed receipt per secret, all or nothing; `dry_run` validates without minting. Each request is logged as one `mint` line with no values.
 - The minter encrypts a host's files only to the recipients the policy check approved for that host: a request whose service or name gives a path other recipients is refused with `403 host_not_permitted`. It checks each receipt signature against its loaded key before returning it.
 - `mintmark verify` (check 4) refuses a secret file anywhere under a host's directory whose recipients are not that host's in the signed policy; `mintmark policy check` warns about a `.sops.yaml` rule that catches another host's paths or is not anchored at `^`.
+- `mintmark verify --base` treats a re-mint after a move (a new receipt at a moved secret's path) as a rotation of that secret, so a `rotation: forbidden` one needs an approval; `mintmark accept` writes it.
 - `mintmark signing-key show`: prints the minter's name, public key, fingerprint and `allowed_signers` line from the public key.
 - `mintmark` with no command prints the commands and starts nothing.

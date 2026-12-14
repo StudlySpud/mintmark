@@ -118,7 +118,11 @@ both paths of a rotation that also changed path. Columns are padded to line up.
 Sealed files are listed by path, with the kinds `added`, `changed` (new content with a valid
 seal), `re-keyed`, `moved` and `deleted`. Approved forbidden changes come first, then deleted
 forbidden secrets; then added, rotated, re-keyed, moved, deleted, each sorted
-by host then name. A secret both moved and re-keyed is listed as moved. With no changes to secret
+by host then name. A secret both moved and re-keyed is listed as moved. A secret is matched
+across the two sides by `minted_for` and `name`; a new one whose file takes the path of a base
+secret that is gone from the change (a re-mint after a move, whose receipt names the new host)
+replaces that secret: it is listed as `rotated`, and if the replaced secret is
+`rotation: forbidden` it needs an approval, which `mintmark accept` writes for it (F46, F47). With no changes to secret
 files the summary is the line `changes since <ref> (<commit>):` followed by
 `  no changes to secret files`.
 

@@ -220,6 +220,36 @@ func TestKit_US6_3_MovingAService(t *testing.T) {
 		t.Error("app-host-02's key does not decrypt the moved file")
 	}
 	RegisterValue(t, strings.TrimSpace(strings.TrimPrefix(string(out), "MYAPP_DATA_KEY=")))
+
+	// After the move, the receipts still say minted_for app-host-01. Re-minting at the new host
+	// makes receipts for app-host-02 at the same paths: a replacement of the moved secrets, never
+	// a deletion and an unrelated addition. The rotatable one is listed as rotated; the forbidden
+	// one fails CI until the operator approves it (F46, F47), as "Approving a forbidden rotation"
+	// says. Found walking the quickstart.
+	k.git("checkout", "-q", "main")
+	k.git("merge", "-q", "--ff-only", "move-myapp")
+	k.git("checkout", "-q", "-b", "remint-after-move")
+	k.mint(`{"host":"app-host-02","service":"myapp","secrets":[{"name":"MYAPP_JWT_SECRET","type":"base64","bytes":32,"rotation":"allowed"}]}`)
+	k.commit("Rotate the session key after the move")
+	res = k.verifyBase(0)
+	if !regexp.MustCompile(`(?m)^\s*rotated\s+app-host-02\s+MYAPP_JWT_SECRET`).Match(res.Stdout) || strings.Contains(string(res.Stdout), "deleted") {
+		t.Errorf("a re-mint after a move is not listed as a rotation:\n%s", res.Stdout)
+	}
+	k.mint(`{"host":"app-host-02","service":"myapp","secrets":[{"name":"MYAPP_DATA_KEY","type":"base64","bytes":32,"rotation":"forbidden"}]}`)
+	k.commit("Re-mint the data key after the move")
+	res = k.verifyBase(1)
+	if !strings.Contains(string(res.Stdout)+string(res.Stderr), "rotation: forbidden") || strings.Contains(string(res.Stdout), "DELETED") {
+		t.Errorf("a forbidden secret replaced after a move passed as a deletion and an addition:\n%s%s", res.Stdout, res.Stderr)
+	}
+	p := "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops"
+	if acc := RunPTY(t, k.repo, k.opEnv, "y\n", Binary(t), "accept", "--reason", "re-encrypting the store", p); acc.ExitCode != 0 {
+		t.Fatalf("accept after a move: exit %d\n%s", acc.ExitCode, acc.Transcript)
+	}
+	k.commit("Approve the data key's rotation")
+	res = k.verifyBase(0)
+	if !strings.Contains(string(res.Stdout), "re-encrypting the store") {
+		t.Errorf("verify --base does not list the approved rotation after the move:\n%s", res.Stdout)
+	}
 }
 
 // TestKit_US6_4_ApprovingAForbiddenRotation: US6 scenarios 4 and 5, issue #19. The operator

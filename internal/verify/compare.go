@@ -194,9 +194,27 @@ func (c *checker) checkRotation() *Failure {
 			Service: s.rc.Service, Rotation: s.rc.Rotation, MintedBy: s.rc.MintedBy,
 			Path: s.secretPath(), FromPath: from})
 	}
+	// A new identity whose file takes the path of a base secret that is gone from the change
+	// replaces that secret: a re-mint after a move (the moved receipt keeps its old minted_for)
+	// changes the identity, but the host's file at that path, and its variable, are the same. So
+	// it is judged as a rotation of the secret it replaces (F46, F47: replacing a forbidden secret
+	// in one change needs an approval), not as a deletion and an unrelated addition.
+	byPath := map[string][2]string{}
+	for id, bs := range was {
+		for _, b := range bs {
+			byPath[b.secretPath()] = id
+		}
+	}
+	replaced := map[[2]string]bool{}
 	for _, id := range ids {
 		n := now[id][0]
 		bs := was[id]
+		if len(bs) == 0 {
+			if old, ok := byPath[n.secretPath()]; ok && len(now[old]) == 0 && !replaced[old] {
+				replaced[old] = true
+				bs = was[old]
+			}
+		}
 		if len(bs) == 0 {
 			add(KindAdded, n, "") // row 2
 			continue
@@ -242,7 +260,7 @@ func (c *checker) checkRotation() *Failure {
 		// row 7: unchanged
 	}
 	for id, bs := range was {
-		if len(now[id]) == 0 { // row 1
+		if len(now[id]) == 0 && !replaced[id] { // row 1
 			b := bs[0]
 			ch := Change{Kind: KindDeleted, MintedFor: b.rc.MintedFor, Name: b.rc.Name,
 				Service: b.rc.Service, Rotation: b.rc.Rotation, MintedBy: b.rc.MintedBy, FromPath: b.secretPath()}
@@ -266,6 +284,9 @@ func (c *checker) forbiddenChange(id [2]string, b, n *side) (*ApprovalRef, *Fail
 		"new content. Changing it makes data encrypted with it unreadable.", id[1], id[0], c.baseRef)
 	if bp := b.secretPath(); bp != n.secretPath() {
 		head += fmt.Sprintf(" At %s it is %s.", c.baseRef, bp)
+	}
+	if b.rc.MintedFor != id[0] {
+		head += fmt.Sprintf(" At %s its file there was minted for %s, and moved: this change replaces it.", c.baseRef, b.rc.MintedFor)
 	}
 	a := c.approvals[n.secretPath()+acceptSuffix]
 	if a == nil {

@@ -148,6 +148,14 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 			return f, from, to, "", err
 		}
 		if brc == nil {
+			// A re-mint after a move: the base's secret at this path has another minted_for, and
+			// verify judges the new file as replacing it (F46, F47).
+			bfile, brc, err = baseAtPath(commit, rel)
+			if err != nil {
+				return f, from, to, "", err
+			}
+		}
+		if brc == nil {
 			return f, from, to, "", Failed("%s for %s is not at %s: a new secret needs no approval. Nothing was written.", rc.Name, rc.MintedFor, baseRef)
 		}
 		f.MintedFor, f.Name = rc.MintedFor, rc.Name
@@ -210,6 +218,31 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 }
 
 // baseMinted finds the base's receipt for an identity, and its file. nil when there is none.
+// baseAtPath reads the base's minted secret at rel, with its receipt; nil, nil when the base has
+// none there that parses.
+func baseAtPath(commit *gitread.Commit, rel string) (*sopsfile.File, *receipt.Receipt, error) {
+	rdata, ok, err := commit.Read(rel+".mint", receipt.MaxSize)
+	if err != nil {
+		return nil, nil, CannotRun("reading %s.mint at %s: %v", rel, commit.Ref(), err)
+	}
+	if !ok {
+		return nil, nil, nil
+	}
+	brc, err := receipt.Parse(rdata)
+	if err != nil {
+		return nil, nil, nil
+	}
+	data, ok, err := commit.Read(rel, sopsfile.MaxFileSize)
+	if err != nil || !ok {
+		return nil, nil, CannotRun("%s at %s cannot be read", rel, commit.Ref())
+	}
+	bfile, err := sopsfile.Parse(rel, data)
+	if err != nil {
+		return nil, nil, CannotRun("%s at %s: %v", rel, commit.Ref(), err)
+	}
+	return bfile, brc, nil
+}
+
 func baseMinted(commit *gitread.Commit, mintedFor, name string) (*sopsfile.File, *receipt.Receipt, error) {
 	files, err := commit.Files()
 	if err != nil {

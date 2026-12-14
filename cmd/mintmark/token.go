@@ -547,7 +547,7 @@ func revokeAll(name, dataDir string, yes bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v. Nothing was changed.\n", name, err)
 		return exitFailed
 	}
-	fmt.Fprintf(stdout, "revoked %d tokens: %s; a running minter refuses them from its next request\n", len(revoked), strings.Join(revoked, ", "))
+	fmt.Fprintf(stdout, "revoked %s: %s; a running minter refuses them from its next request\n", plural(len(revoked), "token"), strings.Join(revoked, ", "))
 	return exitOK
 }
 
@@ -568,4 +568,12 @@ func readAnswer(r io.Reader) string {
 		}
 	}
 	return b.String()
+}
+
+// plural is "1 token" or "n tokens".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
