@@ -47,8 +47,17 @@ func (r *trustRef) release() {
 	}
 }
 
+// trustState is the trust in force, or why there is none. Readiness and its reasons live in
+// one value so a reader never sees a trust with stale not-ready reasons, or the reverse (phase 2
+// review L2).
+type trustState struct {
+	ref      *trustRef // nil: not ready
+	notReady []string  // why ref is nil; empty once a trust loads, and after shutdown clears it
+}
+
 // state holds what a reload may replace while requests run: the configuration and the trust.
-// Each request reads both once, at its start, and uses only what it read.
+// Each request reads both once, at its start, and uses only what it read. Only startup, the
+// reload loop and shutdown write it, one at a time (reload.go).
 //
 // The two are separate pointers, so a request may pair a trust with a configuration loaded a
 // little before or after it. That is safe only because loading a trust reads no configuration
@@ -56,7 +65,7 @@ func (r *trustRef) release() {
 // load reads MUST be one that config.FixedFieldsDiffer names (TestTrust_L4_ReadsOnlyFixedFields).
 type state struct {
 	cfg   atomic.Pointer[config.Config]
-	trust atomic.Pointer[trustRef]
+	trust atomic.Pointer[trustState]
 }
 
 // config returns the configuration in force.
@@ -66,24 +75,43 @@ func (st *state) config() *config.Config { return st.cfg.Load() }
 // ready). The caller releases it when its request ends.
 func (st *state) acquireTrust() *trustRef {
 	for {
-		r := st.trust.Load()
-		if r == nil {
+		ts := st.trust.Load()
+		if ts == nil || ts.ref == nil {
 			return nil
 		}
-		if r.tryAcquire() {
-			return r
+		if ts.ref.tryAcquire() {
+			return ts.ref
 		}
 		// Retired and closed between Load and tryAcquire: the pointer has moved on; read it again.
 	}
 }
 
-// swapTrust makes r the current trust (nil: none) and gives up the server's hold on the one it
-// replaces, which closes once its last request ends.
-func (st *state) swapTrust(r *trustRef) {
-	if old := st.trust.Swap(r); old != nil {
-		old.release()
+// swapTrust makes r the current trust (nil: none, with no reasons, at shutdown) and gives up
+// the server's hold on the one it replaces, which closes once its last request ends.
+func (st *state) swapTrust(r *trustRef) { st.replace(&trustState{ref: r}) }
+
+// setNotReady records why no trust is in force. Called only while none is: a reload that fails
+// while a trust is in force keeps that trust and leaves this alone.
+func (st *state) setNotReady(reasons []string) {
+	st.replace(&trustState{notReady: append([]string(nil), reasons...)})
+}
+
+func (st *state) replace(ts *trustState) {
+	if old := st.trust.Swap(ts); old != nil && old.ref != nil {
+		old.ref.release()
 	}
 }
 
 // ready reports whether a trust is in force.
-func (st *state) ready() bool { return st.trust.Load() != nil }
+func (st *state) ready() bool {
+	ts := st.trust.Load()
+	return ts != nil && ts.ref != nil
+}
+
+// notReadyReasons returns why no trust is in force, or nil when one is.
+func (st *state) notReadyReasons() []string {
+	if ts := st.trust.Load(); ts != nil && ts.ref == nil {
+		return ts.notReady
+	}
+	return nil
+}

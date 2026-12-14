@@ -81,6 +81,8 @@ type Minter struct {
 	cmd     *exec.Cmd
 	client  *http.Client
 	dataDir string
+	addr    string // the listen address "{{listen}}" stood for
+	config  string // the mintmark.yaml it runs with
 	mu      sync.Mutex
 	out     bytes.Buffer // stdout and stderr, interleaved
 	bodies  [][]byte     // every response body read through Do
@@ -193,7 +195,8 @@ func RunServe(t testing.TB, o ServeOptions) *Minter {
 	if o.CAFile != "" {
 		scheme = "https://"
 	}
-	m := &Minter{URL: scheme + addr, t: t, done: make(chan struct{}), client: newClient(t, o.CAFile), dataDir: o.DataDir}
+	m := &Minter{URL: scheme + addr, t: t, done: make(chan struct{}), client: newClient(t, o.CAFile), dataDir: o.DataDir,
+		addr: addr, config: cfg}
 	bin := o.binary
 	if bin == "" {
 		bin = Binary(t)
@@ -408,6 +411,20 @@ func CheckResponseHeaders(status int, h http.Header, body []byte) error {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// WriteConfig replaces the running minter's mintmark.yaml with content, in which "{{listen}}"
+// is its own listen address, by writing a new file and renaming it over the old, as an editor
+// or a deploy does: a check never reads it half-written.
+func (m *Minter) WriteConfig(content string) {
+	m.t.Helper()
+	tmp := m.config + ".new"
+	if err := os.WriteFile(tmp, []byte(strings.ReplaceAll(content, "{{listen}}", m.addr)), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.Rename(tmp, m.config); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 // Signal sends sig to the server process alone (not its group: a child such as ssh-keygen

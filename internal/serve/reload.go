@@ -1,0 +1,207 @@
+package serve
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/StudlySpud/mintmark/internal/config"
+	"github.com/StudlySpud/mintmark/internal/policy"
+)
+
+// reloadEvery is how often the minter checks its files for a change (F30, FR-012).
+const reloadEvery = 30 * time.Second
+
+// maxHashed bounds how much of one file a check reads. Every file the minter loads is smaller;
+// a larger one still hashes differently from any it loaded, and its load then refuses it.
+const maxHashed = 4 << 20
+
+// reloadMemory is what the reload loop saw last (research R4). Startup fills it in before the
+// loop starts, and only the loop touches it afterwards.
+type reloadMemory struct {
+	cfgSeen     string       // hash of mintmark.yaml as last read
+	trustSeen   []hashedFile // the trust inputs as last read
+	trustLoaded bool         // those inputs loaded; false: the loop tries them again each pass
+	trustFailed string       // the trust failure last logged (inputs and reasons), logged once
+}
+
+// hashedFile is one file's path and the hash of its content, or a marker when it is missing
+// or cannot be read.
+type hashedFile struct{ path, hash string }
+
+// reloadLoop checks the files every 30 seconds and on SIGHUP until ctx ends (F30, FR-012).
+func (s *Server) reloadLoop(ctx context.Context, hup <-chan os.Signal) {
+	t := s.clock.NewTicker(reloadEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C():
+		case <-hup:
+		}
+		s.reloadPass()
+	}
+}
+
+// reloadPass is one check: the configuration, then the trust. Each applies all or nothing.
+func (s *Server) reloadPass() {
+	defer func() {
+		// A bug in a pass must not end the minter, nor log a panic's value (N2, N17).
+		if recover() != nil {
+			s.log.Log(config.LevelError, "reload_failed", F("reason", "a check of the minter's files failed unexpectedly; the configuration and trust in force are kept"))
+		}
+	}()
+	s.reloadConfig()
+	s.reloadTrust()
+}
+
+// reloadConfig applies a changed mintmark.yaml: parsed as at startup, refused whole when
+// invalid or when it changes a setting that needs a restart (FR-008, FR-010).
+func (s *Server) reloadConfig() {
+	path := s.opts.Config
+	data, err := readConfigData(path)
+	h := contentHash(data)
+	if err != nil {
+		h = "unreadable: " + err.Error()
+	}
+	if h == s.rl.cfgSeen {
+		return // unchanged: nothing reloaded, nothing logged
+	}
+	s.rl.cfgSeen = h
+	var cfg *config.Config
+	if err == nil {
+		cfg, err = parseConfig(path, data)
+	}
+	if err != nil {
+		s.log.Warn("config_reload", F("outcome", "refused"), F("files", []string{path}), F("reason", err.Error()),
+			F("action", "the configuration in force is kept; fix the file and the next check applies it"))
+		return
+	}
+	if fixed := s.config().FixedFieldsDiffer(cfg); len(fixed) > 0 {
+		s.log.Warn("config_reload", F("outcome", "needs_restart"), F("files", []string{path}), F("fields", fixed),
+			F("reason", "these settings change only when the minter restarts; the configuration in force is kept whole until then"))
+		return
+	}
+	s.log.Info("config_reload", F("outcome", "applied"), F("files", []string{path}))
+	s.cfg.Store(cfg)
+	s.log.SetLevel(cfg.LogLevel)
+}
+
+// reloadTrust loads changed trust files through startup's own load (FR-009). Success puts the
+// new trust in force; failure keeps the trust in force, if any, and is logged once per distinct
+// failure. While the files as last read did not load, every pass tries them again, so a
+// failure that was not in the files (the serial record, say) clears without a change.
+func (s *Server) reloadTrust() {
+	in := s.trustInputs()
+	changed := changedFiles(s.rl.trustSeen, in)
+	if len(changed) == 0 && s.rl.trustLoaded {
+		return
+	}
+	s.rl.trustSeen = in
+	wasReady := s.ready()
+	loaded, reasons := s.tryLoadTrust()
+	if len(reasons) > 0 {
+		s.rl.trustLoaded = false
+		if !wasReady {
+			s.setNotReady(reasons)
+		}
+		key := failureKey(in, reasons)
+		if key == s.rl.trustFailed {
+			return
+		}
+		s.rl.trustFailed = key
+		kept := "none: the minter stays not ready"
+		if wasReady {
+			kept = "the policy and .sops.yaml in force"
+		}
+		s.log.Warn("policy_rejected", F("reasons", reasons), F("files", nonNil(changed)),
+			F("policy_sha256", in[0].hash), F("sops_config_sha256", in[2].hash), F("kept", kept))
+		return
+	}
+	s.rl.trustLoaded, s.rl.trustFailed = true, ""
+	s.log.Info("config_reload", F("outcome", "applied"), F("files", nonNil(changed)),
+		F("serial", loaded.Policy.Serial), F("policy_sha256", loaded.PolicyAt.SHA256), F("sops_config_sha256", loaded.SopsAt.SHA256),
+		F("policy_signer", loaded.PolicyAt.Signer), F("sops_config_signer", loaded.SopsAt.Signer))
+	if !wasReady {
+		s.logReady(loaded)
+	}
+	s.swapTrust(newTrustRef(loaded))
+}
+
+// trustInputs hashes every file the trust load reads, in a fixed order: the policy and its
+// signature, .sops.yaml and its signature, and the operator keys. .sops.yaml is --sops-config,
+// or the policy's sops_config_file when the policy parses.
+func (s *Server) trustInputs() []hashedFile {
+	pol := s.opts.Policy
+	sops := s.opts.SopsConfig
+	polHash, polData := hashFile(pol)
+	if sops == "" && polData != nil {
+		if p, err := policy.Parse(polData); err == nil {
+			sops = p.SopsConfigFile
+		}
+	}
+	out := []hashedFile{{pol, polHash}, hashed(pol + ".sig")}
+	if sops == "" {
+		out = append(out, hashedFile{"(the policy's sops_config_file)", "unknown"}, hashedFile{"(its .sig)", "unknown"})
+	} else {
+		out = append(out, hashed(sops), hashed(sops+".sig"))
+	}
+	return append(out, hashed(filepath.Join(s.opts.DataDir, operatorSignersFile)))
+}
+
+func hashed(path string) hashedFile {
+	h, _ := hashFile(path)
+	return hashedFile{path, h}
+}
+
+// hashFile returns the hash of a file's content and the content, or a marker and nil.
+func hashFile(path string) (string, []byte) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "missing", nil
+	}
+	if err != nil {
+		return "unreadable: " + err.Error(), nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxHashed))
+	if err != nil {
+		return "unreadable: " + err.Error(), nil
+	}
+	return contentHash(data), data
+}
+
+// contentHash is the lowercase hex SHA-256 of data.
+func contentHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// changedFiles names the files whose hash differs between two readings of the trust inputs.
+func changedFiles(before, after []hashedFile) []string {
+	var out []string
+	for i, a := range after {
+		if i >= len(before) || before[i] != a {
+			out = append(out, a.path)
+		}
+	}
+	return out
+}
+
+// failureKey identifies one failure: the inputs as read and the reasons given.
+func failureKey(in []hashedFile, reasons []string) string {
+	var b strings.Builder
+	for _, f := range in {
+		b.WriteString(f.path + "\x00" + f.hash + "\x00")
+	}
+	b.WriteString("\x01" + strings.Join(reasons, "\x00"))
+	return b.String()
+}

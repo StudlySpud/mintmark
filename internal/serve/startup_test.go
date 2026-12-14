@@ -204,7 +204,7 @@ func TestServe_6_3_NotReady(t *testing.T) {
 			c.setup(t, f)
 			m := f.start()
 			nr := logLines(t, m, "not_ready")
-			if len(nr) != 1 || !strings.Contains(asString(nr[0]["reasons"]), c.want) || nr[0]["action"] != "fix each reason, then restart the minter" {
+			if len(nr) != 1 || !strings.Contains(asString(nr[0]["reasons"]), c.want) || nr[0]["action"] != "fix each reason; the minter checks its files again every 30 seconds, and at once on SIGHUP" {
 				t.Fatalf("not_ready naming %q, got:\n%s", c.want, m.Output())
 			}
 			if len(logLines(t, m, "ready")) != 0 {

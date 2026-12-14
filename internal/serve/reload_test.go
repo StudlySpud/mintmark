@@ -1,0 +1,365 @@
+package serve_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/StudlySpud/mintmark/internal/sopsfile"
+	"github.com/StudlySpud/mintmark/internal/testkit"
+)
+
+// Milestone 5 phase 3: the minter reloads its configuration and trust files every 30 seconds
+// and on SIGHUP, all or nothing, keeping the last valid state (F30, spec User Story 3).
+
+const oneSecret = `{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_X","type":"hex","bytes":16,"rotation":"allowed"}]}`
+
+// hupWait bounds how long a SIGHUP's check may take to show in the log: well under the 30 s
+// timer, so a test that waits this long proves the signal, not the timer, did it.
+const hupWait = 10 * time.Second
+
+// recipientsOf mints one file and returns its sorted age recipients.
+func recipientsOf(t *testing.T, m *testkit.Minter, tok string) []string {
+	t.Helper()
+	out := mintOK(t, m, tok, oneSecret)
+	p, err := sopsfile.Parse(out.Files[0].Path, []byte(out.Files[0].File))
+	if err != nil {
+		t.Fatalf("minted file does not parse: %v", err)
+	}
+	return p.RecipientSet
+}
+
+func sorted(s ...string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
+}
+
+// settledMintLines counts the mint log lines once the last response's line has had time to
+// be written: it follows the response, so a count straight after could miss it.
+func settledMintLines(m *testkit.Minter) int {
+	time.Sleep(300 * time.Millisecond)
+	return len(m.LogLinesOf("mint"))
+}
+
+// hup sends SIGHUP and waits for one more event than the log held before.
+func hup(t *testing.T, m *testkit.Minter, event string) map[string]any {
+	t.Helper()
+	n := len(m.LogLinesOf(event))
+	m.Signal(syscall.SIGHUP)
+	return m.WaitLog(event, n, hupWait)
+}
+
+// policySerial reads the serial line of the fixture's policy.
+func policySerial(t *testing.T, f *fixture) uint64 {
+	t.Helper()
+	for _, l := range strings.Split(string(f.repo.ReadFile(".mintmark/policy.yaml")), "\n") {
+		if v, ok := strings.CutPrefix(l, "serial:"); ok {
+			n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+	}
+	t.Fatal("the policy has no serial")
+	return 0
+}
+
+func fileSHA(t *testing.T, p string) string {
+	t.Helper()
+	sum := sha256.Sum256(mustRead(t, p))
+	return hex.EncodeToString(sum[:])
+}
+
+// deployNewRecipient re-keys app-host-01's rule to add a recipient, stamps and signs the
+// policy as mintmark sign does, and returns the new recipient.
+func deployNewRecipient(t *testing.T, f *fixture) string {
+	t.Helper()
+	_, extra := testkit.NewAgeKey(t, true)
+	f.repo.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{f.host, f.opAge, extra}})
+	f.repo.StampPolicy()
+	f.sign()
+	return extra
+}
+
+// TestReload_US3_AC1_NewSignedPolicyApplied: a newly signed policy and .sops.yaml with a higher
+// serial load without a restart, config_reload names the new serial, hashes and signers, and
+// the next mint uses the new recipients (F30, F82, F86).
+func TestReload_US3_AC1_NewSignedPolicyApplied(t *testing.T) {
+	f := newFixture(t)
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	if got := recipientsOf(t, m, tok); !slices.Equal(got, sorted(f.host, f.opAge)) {
+		t.Fatalf("recipients before: %v", got)
+	}
+	extra := deployNewRecipient(t, f)
+	ev := hup(t, m, "config_reload")
+	pol, sops := f.repo.Path(".mintmark/policy.yaml"), f.repo.Path(".sops.yaml")
+	if ev["outcome"] != "applied" || ev["serial"] != float64(policySerial(t, f)) ||
+		ev["policy_sha256"] != fileSHA(t, pol) || ev["sops_config_sha256"] != fileSHA(t, sops) ||
+		asString(ev["policy_signer"]) == "" || asString(ev["sops_config_signer"]) == "" {
+		t.Fatalf("config_reload: %v", ev)
+	}
+	for _, p := range []string{pol, pol + ".sig", sops, sops + ".sig"} {
+		if !strings.Contains(asString(ev["files"]), p) {
+			t.Errorf("config_reload files %v do not name %s", ev["files"], p)
+		}
+	}
+	if got := recipientsOf(t, m, tok); !slices.Equal(got, sorted(f.host, f.opAge, extra)) {
+		t.Fatalf("recipients after the reload: %v, want the new set", got)
+	}
+	if len(m.LogLinesOf("policy_rejected")) != 0 || len(m.LogLinesOf("ready")) != 1 {
+		t.Errorf("unexpected log lines:\n%s", m.Output())
+	}
+}
+
+// TestReload_US3_AC2_RejectedPolicyKeepsLast: a policy or .sops.yaml that fails any check of
+// milestone 4's load is refused: policy_rejected names the cause and the hashes on disk, and
+// mints continue with the last valid pair (F30, N19, N12).
+func TestReload_US3_AC2_RejectedPolicyKeepsLast(t *testing.T) {
+	cases := []struct {
+		name   string
+		deploy func(t *testing.T, f *fixture)
+		want   string
+	}{
+		{"unsigned", func(t *testing.T, f *fixture) {
+			deployNewRecipient(t, f)
+			os.Remove(f.repo.Path(".mintmark/policy.yaml.sig"))
+		}, "has no signature"},
+		{"signed by another key", func(t *testing.T, f *fixture) {
+			deployNewRecipient(t, f)
+			testkit.SignFile(t, f.repo, ".mintmark/policy.yaml", testkit.NewOperatorKey(t).Signer(), testkit.NSPolicy)
+		}, "policy.yaml.sig is not a valid operator signature"},
+		{"edited after signing", func(t *testing.T, f *fixture) {
+			deployNewRecipient(t, f)
+			f.repo.WriteFile(".mintmark/policy.yaml", append(f.repo.ReadFile(".mintmark/policy.yaml"), "# edited\n"...))
+		}, "policy.yaml.sig is not a valid operator signature"},
+		{"lower serial", func(t *testing.T, f *fixture) {
+			n := policySerial(t, f)
+			pol := strings.Replace(string(f.repo.ReadFile(".mintmark/policy.yaml")), "serial: "+strconv.FormatUint(n, 10),
+				"serial: "+strconv.FormatUint(n-1, 10), 1)
+			f.repo.WriteFile(".mintmark/policy.yaml", []byte(pol))
+			f.sign()
+		}, "serial"},
+		{".sops.yaml not the policy's", func(t *testing.T, f *fixture) {
+			f.repo.WriteFile(".sops.yaml", append(f.repo.ReadFile(".sops.yaml"), "# changed\n"...))
+			f.sign()
+		}, "does not match the policy's sops_config_sha256"},
+		{"fails policy check", func(t *testing.T, f *fixture) {
+			_, other := testkit.NewAgeKey(t, true)
+			pol := strings.Replace(string(f.repo.ReadFile(".mintmark/policy.yaml")), "  - "+f.opAge, "  - "+other, 1)
+			f.repo.WriteFile(".mintmark/policy.yaml", []byte(pol))
+			f.repo.StampPolicy()
+			f.sign()
+		}, "fails policy check"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.repo.StampPolicy() // serial 2, so a lower one exists
+			f.sign()
+			tok := f.storeToken("agent", nil)
+			m := f.start()
+			before := recipientsOf(t, m, tok)
+			c.deploy(t, f)
+			ev := hup(t, m, "policy_rejected")
+			if !strings.Contains(asString(ev["reasons"]), c.want) || ev["kept"] != "the policy and .sops.yaml in force" ||
+				ev["sops_config_sha256"] != fileSHA(t, f.repo.Path(".sops.yaml")) {
+				t.Fatalf("policy_rejected naming %q: %v", c.want, ev)
+			}
+			if h, _ := ev["policy_sha256"].(string); len(h) != 64 {
+				t.Errorf("policy_sha256 %v is not the rejected file's hash", ev["policy_sha256"])
+			}
+			if got := recipientsOf(t, m, tok); !slices.Equal(got, before) {
+				t.Fatalf("recipients after the rejection: %v, want the last valid %v", got, before)
+			}
+			for _, l := range m.LogLinesOf("config_reload") {
+				t.Errorf("a refused trust logged config_reload: %v", l)
+			}
+		})
+	}
+}
+
+// TestReload_US3_AC3_ConfigApplied: log.level, limits and trusted_proxies change without a
+// restart. The level shows at once: at warn, a successful mint's info line is no longer logged.
+func TestReload_US3_AC3_ConfigApplied(t *testing.T) {
+	f := newFixture(t)
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	mintOK(t, m, tok, oneSecret)
+	m.WaitLog("mint", 0, hupWait) // the line follows the response
+	m.WriteConfig(f.config + "trusted_proxies: [10.0.0.0/8]\nlimits:\n  global_per_minute: 7\nlog:\n  level: warn\n")
+	ev := hup(t, m, "config_reload")
+	if ev["outcome"] != "applied" || !strings.Contains(asString(ev["files"]), "mintmark.yaml") {
+		t.Fatalf("config_reload: %v", ev)
+	}
+	mintOK(t, m, tok, oneSecret)
+	if n := settledMintLines(m); n != 1 {
+		t.Fatalf("a mint at log level warn logged an info line (%d mint lines)", n)
+	}
+	m.WriteConfig(f.config + "log:\n  level: info\n")
+	m.Signal(syscall.SIGHUP)
+	// The applied line is logged before the level changes, so at warn it is not shown: wait for
+	// the effect instead.
+	deadline := time.Now().Add(hupWait)
+	for {
+		mintOK(t, m, tok, oneSecret)
+		if len(m.LogLinesOf("mint")) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("back at info, a mint still logs nothing:\n%s", m.Output())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestReload_US3_AC3_InvalidConfigKept: a configuration that fails validation is refused whole:
+// config_reload says refused with the parser's reason, and the configuration in force (here
+// its log level) stays.
+func TestReload_US3_AC3_InvalidConfigKept(t *testing.T) {
+	f := newFixture(t)
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	// Valid level, invalid limit: none of it applies, not even the level.
+	m.WriteConfig(f.config + "log:\n  level: warn\nlimits:\n  global_per_minute: 0\n")
+	ev := hup(t, m, "config_reload")
+	if ev["outcome"] != "refused" || !strings.Contains(asString(ev["reason"]), "limits.global_per_minute") {
+		t.Fatalf("config_reload: %v", ev)
+	}
+	mintOK(t, m, tok, oneSecret)
+	if n := settledMintLines(m); n != 1 {
+		t.Fatalf("the refused configuration's log level applied (%d mint lines)", n)
+	}
+}
+
+// TestReload_FR010_FixedFieldNeedsRestart: a change to a setting a running minter cannot change
+// keeps the whole configuration in force, even the parts that could change, and says which
+// setting needs a restart. Turning tls on or off is added with native TLS (T043).
+func TestReload_FR010_FixedFieldNeedsRestart(t *testing.T) {
+	key, _ := testkit.NewSigningKey(t)
+	cases := []struct{ field, from, to string }{
+		{"name", "name: mint-01\n", "name: mint-02\n"},
+		{"repository", "repository: " + testkit.TestRepository + "\n", "repository: acme/other\n"},
+		{"listen", "listen: \"{{listen}}\"\n", "listen: \"127.0.0.1:1\"\n"},
+		{"signing_key_file", "", "signing_key_file: " + key + "\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.field, func(t *testing.T) {
+			f := newFixture(t)
+			tok := f.storeToken("agent", nil)
+			m := f.start()
+			cfg := f.config + "log:\n  level: warn\n"
+			if c.from == "" {
+				cfg += c.to
+			} else {
+				cfg = strings.Replace(cfg, c.from, c.to, 1)
+			}
+			m.WriteConfig(cfg)
+			ev := hup(t, m, "config_reload")
+			if ev["outcome"] != "needs_restart" || asString(ev["fields"]) != asString([]any{c.field}) {
+				t.Fatalf("config_reload: %v", ev)
+			}
+			mintOK(t, m, tok, oneSecret)
+			if n := settledMintLines(m); n != 1 {
+				t.Errorf("part of the refused configuration applied (%d mint lines at the old level)", n)
+			}
+			if r := m.Do("GET", "/v1/signing-key", "", "", nil); !strings.Contains(string(r.Body), `"name":"mint-01"`) {
+				t.Errorf("signing-key after the refused change: %s", r.Body)
+			}
+		})
+	}
+}
+
+// TestReload_US3_AC5_OperatorKeyMakesReady: a minter with no operator key is not ready; adding
+// one with mintmark operator-key add while it runs makes it ready at the next timed check, with
+// no restart and no signal (6.3, 8.1). It waits for the 30-second timer.
+func TestReload_US3_AC5_OperatorKeyMakesReady(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the 30-second reload timer")
+	}
+	f := newFixture(t)
+	os.Remove(filepath.Join(f.data, "operator_signers"))
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	if len(m.LogLinesOf("not_ready")) != 1 {
+		t.Fatalf("not not ready:\n%s", m.Output())
+	}
+	if r := m.Mint(tok, []byte(oneSecret)); r.Status != 503 {
+		t.Fatalf("mint while not ready: %d", r.Status)
+	}
+	if res := testkit.Run(t, f.data, "operator-key", "add", "--data-dir", f.data, f.op.PublicKey); res.Code != 0 {
+		t.Fatalf("operator-key add: exit %d\n%s", res.Code, res.Stderr)
+	}
+	ready := m.WaitLog("ready", 0, 40*time.Second)
+	if ready["serial"] != float64(policySerial(t, f)) {
+		t.Errorf("ready: %v", ready)
+	}
+	if ev := m.LogLinesOf("config_reload"); len(ev) != 1 || !strings.Contains(asString(ev[0]["files"]), "operator_signers") {
+		t.Errorf("config_reload: %v", ev)
+	}
+	mintOK(t, m, tok, oneSecret)
+}
+
+// TestReload_US3_AC7_SIGHUPImmediate: SIGHUP checks at once, well before the timer, and the
+// minter keeps running (Go's default would end it).
+func TestReload_US3_AC7_SIGHUPImmediate(t *testing.T) {
+	f := newFixture(t)
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	started := time.Now()
+	extra := deployNewRecipient(t, f)
+	hup(t, m, "config_reload")
+	if d := time.Since(started); d > 25*time.Second {
+		t.Fatalf("took %s: the timer, not SIGHUP, may have done it", d)
+	}
+	if got := recipientsOf(t, m, tok); !slices.Contains(got, extra) {
+		t.Fatalf("recipients: %v", got)
+	}
+}
+
+// TestReload_FR012_UnchangedPassSilent: a check that finds nothing changed logs nothing, and a
+// failing file is logged once however often it is checked, until its content changes.
+func TestReload_FR012_UnchangedPassSilent(t *testing.T) {
+	f := newFixture(t)
+	m := f.start()
+	// mark changes the configuration and waits for its config_reload. Checks run one at a time,
+	// in order, and signals sent close together may merge into one check, so the count is taken
+	// before the change: whichever check sees it, the line is new.
+	mark := func(level string) {
+		t.Helper()
+		n := len(m.LogLinesOf("config_reload"))
+		m.WriteConfig(f.config + "log:\n  level: " + level + "\n")
+		m.Signal(syscall.SIGHUP)
+		m.WaitLog("config_reload", n, hupWait)
+	}
+	n := len(m.LogLines())
+	m.Signal(syscall.SIGHUP)
+	m.Signal(syscall.SIGHUP)
+	mark("info")
+	if got := m.LogLines()[n:]; len(got) != 1 || got[0]["event"] != "config_reload" {
+		t.Fatalf("unchanged checks logged: %v", got)
+	}
+
+	f.repo.WriteFile(".mintmark/policy.yaml", append(f.repo.ReadFile(".mintmark/policy.yaml"), "# edited\n"...))
+	hup(t, m, "policy_rejected")
+	m.Signal(syscall.SIGHUP)
+	m.Signal(syscall.SIGHUP)
+	mark("debug")
+	if n := len(m.LogLinesOf("policy_rejected")); n != 1 {
+		t.Fatalf("the same failing policy was logged %d times, want once:\n%s", n, m.Output())
+	}
+	// New content, still failing: logged again.
+	n = len(m.LogLinesOf("policy_rejected"))
+	f.repo.WriteFile(".mintmark/policy.yaml", append(f.repo.ReadFile(".mintmark/policy.yaml"), "# edited again\n"...))
+	m.Signal(syscall.SIGHUP)
+	m.WaitLog("policy_rejected", n, hupWait)
+}

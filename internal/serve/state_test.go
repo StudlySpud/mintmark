@@ -173,3 +173,23 @@ func TestTrust_L4_ReadsOnlyFixedFields(t *testing.T) {
 		t.Fatalf("FixedFieldsDiffer on a repository change = %v, want [repository]", got)
 	}
 }
+
+// TestTrust_L2_ReasonsTravelWithTrust: phase 2 review L2. Readiness and its reasons are one
+// value: a trust in force has no reasons, not ready has the reasons last set, and shutdown's
+// clearing leaves neither.
+func TestTrust_L2_ReasonsTravelWithTrust(t *testing.T) {
+	var st state
+	var closed atomic.Int32
+	st.setNotReady([]string{"no operator key"})
+	if st.ready() || len(st.notReadyReasons()) != 1 {
+		t.Fatalf("not ready: ready=%v reasons=%v", st.ready(), st.notReadyReasons())
+	}
+	st.swapTrust(testTrust(&closed))
+	if !st.ready() || st.notReadyReasons() != nil {
+		t.Fatalf("ready: ready=%v reasons=%v", st.ready(), st.notReadyReasons())
+	}
+	st.swapTrust(nil)
+	if st.ready() || st.notReadyReasons() != nil || closed.Load() != 1 {
+		t.Fatalf("cleared: ready=%v reasons=%v closed=%d", st.ready(), st.notReadyReasons(), closed.Load())
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/config"
@@ -17,7 +18,7 @@ import (
 type Logger struct {
 	mu    sync.Mutex
 	w     io.Writer
-	level int
+	level atomic.Int32 // a reload may change it while requests log (F30)
 	now   func() time.Time
 }
 
@@ -25,11 +26,18 @@ var levels = map[string]int{config.LevelDebug: 0, config.LevelInfo: 1, config.Le
 
 // NewLogger logs to w at level and above.
 func NewLogger(w io.Writer, level string) *Logger {
-	l, ok := levels[level]
+	l := &Logger{w: w, now: time.Now}
+	l.SetLevel(level)
+	return l
+}
+
+// SetLevel changes the level; an unknown one is info, as at startup.
+func (l *Logger) SetLevel(level string) {
+	n, ok := levels[level]
 	if !ok {
-		l = levels[config.LevelInfo]
+		n = levels[config.LevelInfo]
 	}
-	return &Logger{w: w, level: l, now: time.Now}
+	l.level.Store(int32(n))
 }
 
 // Field is one key and value of a log line.
@@ -43,7 +51,7 @@ func F(key string, value any) Field { return Field{key, value} }
 
 // Log writes one line, if level is at or above the logger's.
 func (l *Logger) Log(level, event string, fields ...Field) {
-	if levels[level] < l.level {
+	if int32(levels[level]) < l.level.Load() {
 		return
 	}
 	var b bytes.Buffer

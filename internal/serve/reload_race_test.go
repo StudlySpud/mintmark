@@ -1,0 +1,207 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/StudlySpud/mintmark/internal/clock"
+	"github.com/StudlySpud/mintmark/internal/sopsfile"
+	"github.com/StudlySpud/mintmark/internal/testkit"
+	"github.com/StudlySpud/mintmark/internal/tokens"
+)
+
+// TestReload_US3_AC6_NoMixedState: many mints run while reloads swap the trust and the
+// configuration again and again. Every request succeeds, and every response's files were all
+// minted under one trust: the same recipient set, which is one of the sets deployed. In process,
+// so the race detector (CI runs go test -race) sees the swaps and the requests together.
+func TestReload_US3_AC6_NoMixedState(t *testing.T) {
+	repo, op := testkit.NewRepo(t), testkit.NewOperatorKey(t)
+	_, host := testkit.NewAgeKey(t, true)
+	_, opAge := testkit.NewAgeKey(t, true)
+	_, extraA := testkit.NewAgeKey(t, true)
+	_, extraB := testkit.NewAgeKey(t, true)
+	sets := [][]string{{host, opAge}, {host, opAge, extraA}, {host, opAge, extraB}}
+	deploy := func(i int) {
+		repo.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: sets[i]})
+		repo.StampPolicy()
+		testkit.SignFile(t, repo, ".mintmark/policy.yaml", op.Signer(), testkit.NSPolicy)
+		testkit.SignFile(t, repo, ".sops.yaml", op.Signer(), testkit.NSSops)
+	}
+	repo.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: sets[0]})
+	repo.WritePolicy("output:\n  path_template: \"hosts/{host}/secrets/{service}/{name}.env.sops\"\nsops_config_file: /repo/.sops.yaml\n" +
+		"operator_recipients:\n  - " + opAge + "\nhosts:\n  app-host-01:\n    recipients: sops_config\n")
+	testkit.SignFile(t, repo, ".mintmark/policy.yaml", op.Signer(), testkit.NSPolicy)
+	testkit.SignFile(t, repo, ".sops.yaml", op.Signer(), testkit.NSSops)
+
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(data, operatorSignersFile), []byte(testkit.OperatorSigner(op.PublicKey)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgText := "name: mint-01\nrepository: " + testkit.TestRepository + "\nlisten: \"127.0.0.1:1\"\n"
+	cfgPath := filepath.Join(t.TempDir(), "mintmark.yaml")
+	writeCfg := func(level string) {
+		if err := os.WriteFile(cfgPath+".new", []byte(cfgText+"log:\n  level: "+level+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(cfgPath+".new", cfgPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCfg("info")
+	o := Options{Config: cfgPath, Policy: repo.Path(".mintmark/policy.yaml"), SopsConfig: repo.Path(".sops.yaml"), DataDir: data}
+	cfg, err := readConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs syncBuffer
+	log := NewLogger(&logs, cfg.LogLevel)
+	key, err := loadSigningKey(context.Background(), cfg, data, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{log: log, key: key, opts: o, clock: clock.Real{}, tokens: tokens.NewCache(data), usage: newUsageRecorder(data, log)}
+	s.cfg.Store(cfg)
+	s.rl.cfgSeen = contentHash(mustReadFile(t, cfgPath))
+	s.loadTrust()
+	if !s.ready() {
+		t.Fatalf("not ready:\n%s", logs.String())
+	}
+
+	id, tok, hash, err := tokens.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.RegisterValue(t, tok)
+	if err := tokens.Update(data, func(st *tokens.Store) error {
+		st.Tokens = append(st.Tokens, tokens.Token{ID: id, Name: "agent", SHA256: hash, Hosts: []string{"app-host-01"},
+			Created: tokens.Time(time.Now().Add(-time.Hour))})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const body = `{"host":"app-host-01","service":"myapp","secrets":[
+ {"name":"MYAPP_A","type":"hex","bytes":16,"rotation":"allowed"},
+ {"name":"MYAPP_B","type":"hex","bytes":16,"rotation":"allowed"}]}`
+	var stop atomic.Bool
+	var mints atomic.Int64
+	seen := make([]atomic.Int64, len(sets))
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !stop.Load() {
+				req := httptest.NewRequest("POST", "/v1/mint", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+tok)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				s.ServeHTTP(rec, req)
+				if rec.Code != http.StatusCreated {
+					t.Errorf("a mint during reloads failed: %d %s", rec.Code, rec.Body)
+					return
+				}
+				var out struct {
+					Files []struct{ Path, File string }
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Files) != 2 {
+					t.Errorf("201 body: %v %s", err, rec.Body)
+					return
+				}
+				var got [][]string
+				for _, fl := range out.Files {
+					p, err := sopsfile.Parse(fl.Path, []byte(fl.File))
+					if err != nil {
+						t.Errorf("minted file: %v", err)
+						return
+					}
+					got = append(got, p.RecipientSet)
+				}
+				if !slices.Equal(got[0], got[1]) {
+					t.Errorf("one mint mixed two trusts: %v and %v", got[0], got[1])
+					return
+				}
+				match := -1
+				for i, set := range sets {
+					if slices.Equal(got[0], sorted(set)) {
+						match = i
+					}
+				}
+				if match < 0 {
+					t.Errorf("recipients %v are no deployed set", got[0])
+					return
+				}
+				seen[match].Add(1)
+				mints.Add(1)
+			}
+		}()
+	}
+	levels := []string{"debug", "info"} // both show the info lines checked below
+	for i := 0; i < 6 && !t.Failed(); i++ {
+		deploy(1 + i%2)
+		writeCfg(levels[i%2])
+		before := mints.Load()
+		s.reloadPass()
+		if !strings.Contains(logs.String(), `"serial":`+jsonNum(i+2)) {
+			t.Fatalf("reload %d did not apply:\n%s", i, logs.String())
+		}
+		for mints.Load() < before+2 && !t.Failed() {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	stop.Store(true)
+	wg.Wait()
+	if seen[1].Load() == 0 || seen[2].Load() == 0 {
+		t.Errorf("mints under each reloaded trust: %d, %d; want some under both", seen[1].Load(), seen[2].Load())
+	}
+	if strings.Contains(logs.String(), "policy_rejected") || strings.Contains(logs.String(), "reload_failed") {
+		t.Errorf("unexpected log lines:\n%s", logs.String())
+	}
+	s.swapTrust(nil)
+}
+
+func sorted(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return s
+}
+
+func jsonNum(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+func mustReadFile(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// syncBuffer is a bytes.Buffer safe for the logger and the test to share.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

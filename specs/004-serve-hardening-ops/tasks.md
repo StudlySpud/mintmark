@@ -76,16 +76,16 @@ client address.
 
 ### Tests for User Story 3
 
-- [ ] T009 [P] [US3] Write `TestReload_US3_AC1_NewSignedPolicyApplied` (higher serial, new recipients used by the next mint, `config_reload` logged) and `TestReload_US3_AC2_RejectedPolicyKeepsLast` (unsigned, wrong signer, edited, lower serial, hash mismatch, F62 failure: each logs `policy_rejected`, mints continue with the old recipients) in `internal/serve/reload_test.go`
-- [ ] T010 [P] [US3] Write `TestReload_US3_AC3_ConfigApplied` (limits, `trusted_proxies`, `log.level`), `TestReload_US3_AC3_InvalidConfigKept`, and `TestReload_FR010_FixedFieldNeedsRestart` (each fixed field) in `internal/serve/reload_test.go`
-- [ ] T011 [P] [US3] Write `TestReload_US3_AC5_OperatorKeyMakesReady` (not ready, `operator-key add`, ready within one pass with no restart) and `TestReload_US3_AC7_SIGHUPImmediate` and `TestReload_FR012_UnchangedPassSilent` (no log line for a pass that finds nothing changed; a failing file content logged once) in `internal/serve/reload_test.go`
-- [ ] T012 [P] [US3] Write `TestReload_US3_AC6_NoMixedState`: many concurrent mints while trust and config swap repeatedly; every receipt and file matches exactly one trust state, and no request fails, in `internal/serve/reload_race_test.go` (run under `-race` in CI)
+- [X] T009 [P] [US3] Write `TestReload_US3_AC1_NewSignedPolicyApplied` (higher serial, new recipients used by the next mint, `config_reload` logged) and `TestReload_US3_AC2_RejectedPolicyKeepsLast` (unsigned, wrong signer, edited, lower serial, hash mismatch, F62 failure: each logs `policy_rejected`, mints continue with the old recipients) in `internal/serve/reload_test.go`
+- [X] T010 [P] [US3] Write `TestReload_US3_AC3_ConfigApplied` (limits, `trusted_proxies`, `log.level`), `TestReload_US3_AC3_InvalidConfigKept`, and `TestReload_FR010_FixedFieldNeedsRestart` (each fixed field) in `internal/serve/reload_test.go`
+- [X] T011 [P] [US3] Write `TestReload_US3_AC5_OperatorKeyMakesReady` (not ready, `operator-key add`, ready within one pass with no restart) and `TestReload_US3_AC7_SIGHUPImmediate` and `TestReload_FR012_UnchangedPassSilent` (no log line for a pass that finds nothing changed; a failing file content logged once) in `internal/serve/reload_test.go`
+- [X] T012 [P] [US3] Write `TestReload_US3_AC6_NoMixedState`: many concurrent mints while trust and config swap repeatedly; every receipt and file matches exactly one trust state, and no request fails, in `internal/serve/reload_race_test.go` (run under `-race` in CI)
 
 ### Implementation for User Story 3
 
-- [ ] T013 [US3] Implement the reload loop of research R4 (30 s ticker and `SIGHUP`, content hashes of config, policy, `.sops.yaml`, both signatures and `operator_signers`; trust through milestone 4's `loadTrustFiles` unchanged; config through the startup parser and `FixedFieldsDiffer`; remember failed hashes to log once) in `internal/serve/reload.go`
-- [ ] T014 [US3] Route `SIGHUP` to the loop instead of Go's default, keep `SIGTERM`/`SIGINT` as today, in `cmd/mintmark/serve.go` and `internal/serve/startup.go`; the not-ready log's `action` now says the minter retries every 30 s
-- [ ] T015 [US3] Write `config_reload` and `policy_rejected` with the fields of [audit-log.md](contracts/audit-log.md) to stdout (the audit file arrives in T021), in `internal/serve/reload.go`
+- [X] T013 [US3] Implement the reload loop of research R4 (30 s ticker and `SIGHUP`, content hashes of config, policy, `.sops.yaml`, both signatures and `operator_signers`; trust through milestone 4's `loadTrustFiles` unchanged; config through the startup parser and `FixedFieldsDiffer`; remember failed hashes to log once) in `internal/serve/reload.go`
+- [X] T014 [US3] Route `SIGHUP` to the loop instead of Go's default, keep `SIGTERM`/`SIGINT` as today, in `cmd/mintmark/serve.go` and `internal/serve/startup.go`; the not-ready log's `action` now says the minter retries every 30 s
+- [X] T015 [US3] Write `config_reload` and `policy_rejected` with the fields of [audit-log.md](contracts/audit-log.md) to stdout (the audit file arrives in T021), in `internal/serve/reload.go`
 
 **Checkpoint**: quickstart part 3 works with a plain-HTTP kit minter. Stop for review.
 

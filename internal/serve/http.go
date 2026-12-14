@@ -20,12 +20,11 @@ import (
 
 // Server is a started minter.
 type Server struct {
-	state    // the configuration and trust a reload may replace (state.go)
-	log      *Logger
-	key      *SigningKey
-	opts     Options
-	notReady []string
-	lock     *os.File // the data directory's lock, held while the minter runs
+	state // the configuration and trust a reload may replace (state.go)
+	log   *Logger
+	key   *SigningKey
+	opts  Options
+	lock  *os.File // the data directory's lock, held while the minter runs
 
 	tokens   *tokens.Cache
 	usage    *usageRecorder
@@ -35,6 +34,8 @@ type Server struct {
 	// clock drives the time-based parts milestone 5 adds (limits, summaries, warnings, the
 	// reload loop). Always clock.Real in the binary; in-process tests may set a fake.
 	clock clock.Clock
+
+	rl reloadMemory // what the reload loop last saw; startup and the loop only (reload.go)
 }
 
 // Fixed HTTP limits until milestone 5 makes them configurable (research R7).
@@ -78,13 +79,18 @@ func (s *Server) httpServer() *http.Server {
 }
 
 // serve answers HTTP on l until ctx ends, then lets in-flight requests finish.
-func (s *Server) serve(ctx context.Context, l net.Listener) int {
+func (s *Server) serve(ctx context.Context, l net.Listener, hup <-chan os.Signal) int {
 	srv := s.httpServer()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	uctx, stopUsage := context.WithCancel(ctx)
 	defer stopUsage()
 	go s.usage.run(uctx, usageFlushEvery)
+	// The reload loop stops before shutdown clears the trust, so the two never race.
+	rctx, stopReload := context.WithCancel(ctx)
+	reloadDone := make(chan struct{})
+	go func() { defer close(reloadDone); s.reloadLoop(rctx, hup) }()
+	defer func() { stopReload(); <-reloadDone }()
 	select {
 	case err := <-errc:
 		s.usage.flush()
@@ -96,6 +102,8 @@ func (s *Server) serve(ctx context.Context, l net.Listener) int {
 	defer cancel()
 	err := srv.Shutdown(sctx)
 	s.usage.flush()
+	stopReload()
+	<-reloadDone
 	s.swapTrust(nil) // closes it once the last request is done; Shutdown has waited for them
 	defer s.lock.Close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

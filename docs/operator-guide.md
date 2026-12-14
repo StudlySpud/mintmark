@@ -456,7 +456,8 @@ count again:
    in the base, CI treats it as first setup and accepts any `serial`.
 3. **On each minter**, remove `policy-state.json` from its data directory, the record of the
    greatest `serial` it has loaded, for example `docker exec <container> rm /data/policy-state.json`.
-   Then restart the minter, since it reads the record only when it starts. It logs
+   Then restart the minter, so it loads the policy again with no record (a reload loads only
+   changed files, and the record is not one of them). It logs
    `policy_serial_first` with the policy's `serial` and hash. Check both against the repository
    (`sha256sum .mintmark/policy.yaml`) before you rely on it.
 

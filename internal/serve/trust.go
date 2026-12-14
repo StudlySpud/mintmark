@@ -17,28 +17,41 @@ import (
 // operatorSignersFile holds the operator keys the minter trusts, in the data directory (F40).
 const operatorSignersFile = "operator_signers"
 
+// notReadyAction is the not-ready log's advice (contract mintmark-config.md): since milestone 5
+// the minter retries by itself.
+const notReadyAction = "fix each reason; the minter checks its files again every 30 seconds, and at once on SIGHUP"
+
 // loadTrust is startup step 7: the operator keys, the signed policy and .sops.yaml, and the
 // serial record. On success the server is ready and logs it; otherwise it logs every reason
-// and stays up, not ready (contract mintmark-config.md).
+// and stays up, not ready, until the reload loop loads a valid set (contract mintmark-config.md).
 func (s *Server) loadTrust() {
-	reasons := s.tryLoadTrust()
+	s.rl.trustSeen = s.trustInputs() // before loading: a change during the load is seen next pass
+	loaded, reasons := s.tryLoadTrust()
 	if len(reasons) > 0 {
-		s.notReady = reasons
-		s.log.Warn("not_ready", F("reasons", reasons), F("action", "fix each reason, then restart the minter"))
+		s.rl.trustFailed = failureKey(s.rl.trustSeen, reasons)
+		s.setNotReady(reasons)
+		s.log.Warn("not_ready", F("reasons", reasons), F("action", notReadyAction))
 		return
 	}
-	held := s.acquireTrust()
-	defer held.release()
-	t := held.loaded
+	s.rl.trustLoaded = true
+	s.logReady(loaded)
+	s.swapTrust(newTrustRef(loaded))
+}
+
+// logReady logs the trust just loaded, from that trust itself, never from a second acquire
+// (phase 2 review L1).
+func (s *Server) logReady(t *policy.Loaded) {
 	s.log.Info("ready", F("policy", t.PolicyAt.Path), F("serial", t.Policy.Serial), F("policy_sha256", t.PolicyAt.SHA256),
 		F("sops_config", t.SopsAt.Path), F("sops_config_sha256", t.SopsAt.SHA256),
 		F("policy_signer", t.PolicyAt.Signer), F("sops_config_signer", t.SopsAt.Signer), F("warnings", nonNil(t.Warnings)))
 }
 
-func (s *Server) tryLoadTrust() []string {
+// tryLoadTrust loads the trust as startup does, with the serial record, and returns it without
+// putting it in force, or every reason it cannot be loaded. The caller swaps it in.
+func (s *Server) tryLoadTrust() (*policy.Loaded, []string) {
 	loaded, reasons := loadTrustFiles(s.opts, s.config().Repository, s.key.Public)
 	if loaded == nil {
-		return reasons
+		return nil, reasons
 	}
 	out, reason, err := checkSerial(s.opts.DataDir, loaded.Policy.Serial, loaded.PolicyAt.SHA256)
 	switch {
@@ -50,10 +63,9 @@ func (s *Server) tryLoadTrust() []string {
 	}
 	if reason != "" {
 		_ = loaded.Close()
-		return []string{reason}
+		return nil, []string{reason}
 	}
-	s.swapTrust(newTrustRef(loaded))
-	return nil
+	return loaded, nil
 }
 
 // loadTrustFiles loads the operator keys, then the signed policy and .sops.yaml, as every

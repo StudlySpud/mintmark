@@ -12,8 +12,10 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -91,13 +93,19 @@ func (k *SigningKey) AllowedSigners(name string) string {
 // Run starts the minter and serves until ctx ends: startup steps 1 to 7 of the contract, then
 // HTTP. A fatal startup problem is written to stderr and returns ExitFatal; stopping returns
 // ExitOK once in-flight requests finish.
+//
+// SIGHUP makes the minter check its files at once (F30, reload.go) rather than end the process,
+// Go's default; it is taken before startup so a SIGHUP during startup only queues a check.
 func Run(ctx context.Context, o Options, stdout, stderr io.Writer) int {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
 	s, l, err := start(ctx, o, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "mintmark serve: %v\n", err)
 		return ExitFatal
 	}
-	return s.serve(ctx, l)
+	return s.serve(ctx, l, hup)
 }
 
 // start runs startup steps 1 to 8 and returns the server and its listener.
@@ -112,8 +120,12 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, fatalf("cannot check for %s: %v", auditFile, err)
 	}
-	// 3. Configuration.
-	cfg, err := readConfig(o.Config)
+	// 3. Configuration. Its hash is what the reload loop compares against (reload.go).
+	cfgData, err := readConfigData(o.Config)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg, err := parseConfig(o.Config, cfgData)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -139,7 +151,8 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	s := &Server{log: log, key: key, opts: o, lock: lock, clock: clock.Real{},
 		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
 	s.cfg.Store(cfg)
-	// 7. Trust. Not being ready is logged and leaves the process up.
+	s.rl.cfgSeen = contentHash(cfgData)
+	// 7. Trust. Not being ready is logged and leaves the process up; the reload loop tries again.
 	s.loadTrust()
 	// 8. The token store: unreadable is logged now, and checked again on every request.
 	_, err = s.tokens.Get()
@@ -149,6 +162,16 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 
 // readConfig reads and parses mintmark.yaml, refusing tls until milestone 5.
 func readConfig(path string) (*config.Config, error) {
+	data, err := readConfigData(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseConfig(path, data)
+}
+
+// readConfigData reads mintmark.yaml's bytes, at most one byte past the size limit, so the
+// reload loop can hash exactly what it then parses.
+func readConfigData(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fatalf("cannot read the configuration: %v", err)
@@ -158,6 +181,11 @@ func readConfig(path string) (*config.Config, error) {
 	if err != nil {
 		return nil, fatalf("cannot read the configuration %s: %v", path, err)
 	}
+	return data, nil
+}
+
+// parseConfig parses mintmark.yaml's bytes as startup and every reload do.
+func parseConfig(path string, data []byte) (*config.Config, error) {
 	if len(data) > config.MaxSize {
 		return nil, fatalf("%s: larger than 64 KiB", path)
 	}
