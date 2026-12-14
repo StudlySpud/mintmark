@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
+	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/sign"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
@@ -135,7 +136,7 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	if err != nil {
 		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
 	}
-	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock,
+	s := &Server{cfg: cfg, log: log, key: key, opts: o, lock: lock, clock: clock.Real{},
 		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
 	// 7. Trust. Not being ready is logged and leaves the process up.
 	s.loadTrust()

@@ -43,10 +43,10 @@ client address.
 
 ## Phase 1: Setup (shared infrastructure)
 
-- [ ] T001 Promote `golang.org/x/time` and `golang.org/x/net` from indirect to direct in `go.mod` at the versions already in the graph (research R2, R3); `go mod tidy`; confirm `govulncheck` is clean and Renovate's config covers them in `renovate.json`
-- [ ] T002 [P] Add `testkit.TLSPair(t, opts)` (a throwaway CA and a leaf for `127.0.0.1`/`localhost`, with options for expiry, mismatched key and key mode) in `internal/testkit/tls.go`, and teach `StartServe` an option to serve TLS and a `Minter.Client()` that trusts the test CA, in `internal/testkit/serve.go`
-- [ ] T003 [P] Extend `testkit.StartServe`: `Minter.Signal(sig)`, `Minter.WaitLog(event, timeout)` (block until a log event appears), `Minter.AuditLines()` and `Minter.AttemptLines()` (parse `audit.jsonl` and `attempts.jsonl*` strictly as JSON lines), and include both files in the cleanup leak scan, in `internal/testkit/serve.go`
-- [ ] T004 [P] Add an injectable clock (`now`, tickers) to the server's options for tests only, used by later tasks for limits, summaries and daily warnings, in `internal/serve/clock.go`; the production binary always uses the real clock (no flag or environment variable selects another)
+- [X] T001 Check `golang.org/x/time` v0.15.0 and `golang.org/x/net` v0.64.0 are already in the module graph and that Renovate's `config:recommended` covers Go modules in `renovate.json` (research R2, R3). Done: both present; `go mod tidy` would turn an unused direct requirement back into an indirect one, so each moves to direct in `go.mod` in the task that first imports it (T031, T032)
+- [X] T002 [P] Add `testkit.NewTestCA`, `TestCA.Issue` (writes or renews `server.crt`/`server.key`) and `IssueTLSPair` (a throwaway CA and a leaf for `127.0.0.1`/`::1`/`localhost`, with options for expiry, mismatched key, no key and key mode) in `internal/testkit/tls.go`, and teach `StartServe` `ServeOptions.CAFile` (https, trusting exactly that CA) and `Minter.Client()`, in `internal/testkit/serve.go`
+- [X] T003 [P] Extend `testkit.StartServe`: `Minter.Signal(sig)`, `Minter.LogLines`, `LogLinesOf(event)` and `WaitLog(event, after, timeout)` (block until a new log event appears), `Minter.AuditLines()` and `Minter.AttemptLines()` (parse `audit.jsonl` and `attempts.jsonl*` strictly as JSON lines), and include both files in the cleanup leak scan, in `internal/testkit/serve.go`
+- [X] T004 [P] Add an injectable clock (`Now`, tickers) for limits, summaries, daily warnings and the reload loop, in `internal/clock` (shared by `internal/serve` and `internal/audit`), with `clock.Real` set on the server at startup; the production binary always uses the real clock (no flag or environment variable selects another), and `TestFakeClockOnlyInTests` in `internal/archtest/clock_test.go` keeps `clock.Fake` out of product code
 
 **Checkpoint**: the kit can start a TLS minter, signal it, wait on log events and read the audit files; nothing in the minter has changed yet.
 
@@ -134,7 +134,7 @@ client address.
 
 - [ ] T030 [US8] Implement the client address of research R7 (data-model.md *Client address*) in `internal/serve/clientaddr.go`
 - [ ] T031 [US2] Implement the three rate limits with `golang.org/x/time/rate` (data-model.md *Rate limit state*), reading limits from the current config so a reload applies them, in `internal/serve/limits.go`
-- [ ] T032 [US2] Implement the request cap, the `netutil.LimitListener` connection cap and the timeout budget of research R3, and throttle `http_error`, in `internal/serve/http.go`
+- [ ] T032 [US2] Implement the request cap, the `netutil.LimitListener` connection cap and the timeout budget of research R3, and throttle `http_error`, in `internal/serve/http.go`; allow `golang.org/x/net/netutil` in `internal/serve` only in `internal/archtest/keys_test.go`'s confined imports, with the rest of `golang.org/x/net` still refused everywhere
 - [ ] T033 [US2] Put the request order of research R11 into `ServeHTTP`, recording the new address-gate `429`, cap `429` and forwarded-header `400` as attempts (the `401` path already is, T021) and token-limit `429` as `mint` audit events, in `internal/serve/http.go` and `internal/serve/auth.go`
 
 **Checkpoint**: quickstart parts 4 and 8 work. Stop for review.
@@ -155,7 +155,7 @@ client address.
 ### Implementation for User Story 4
 
 - [ ] T036 [US4] Implement `/healthz` and `/readyz` from in-memory state (data-model.md *Readiness report*), outside the request cap, in `internal/serve/health.go`
-- [ ] T037 [US4] Implement `mintmark healthcheck` (plain HTTP now; TLS in T044) in `cmd/mintmark/healthcheck.go`, with `--help`
+- [ ] T037 [US4] Implement `mintmark healthcheck` (plain HTTP now; TLS in T044): the client as `serve.Healthcheck` in `internal/serve/healthcheck.go` (`net/http` is confined there), flags and output in `cmd/mintmark/healthcheck.go`, with `--help`
 - [ ] T038 [US4] Add the `HEALTHCHECK` of research R8 to `Dockerfile`, extend `TestDockerfile_FinalStage_N8` in `internal/archtest/dockerfile_test.go`, add the `healthcheck` to `examples/local/compose.yaml`, and make the CI `image` job wait for `healthy` in `.github/workflows/ci.yml`
 
 **Checkpoint**: quickstart parts 2 and 7 work. Stop for review.
@@ -202,7 +202,7 @@ client address.
 
 - [ ] T050 [US6] Export the type table from `internal/mint` and use it for validation and `/v1/types`; implement `/v1/hosts` and `/v1/types` through the request order of research R11, in `internal/mint/types.go` and `internal/serve/discovery.go`
 - [ ] T051 [US6] Write the OpenAPI 3.1 document and serve it with `go:embed`, in `internal/serve/openapi.json` and `internal/serve/discovery.go`
-- [ ] T052 [US7] Implement `internal/status.Check` (research R10) and `mintmark minter-status` with `--help` naming the "Updating the minter after a re-key" runbook, in `internal/status/status.go` and `cmd/mintmark/status.go`
+- [ ] T052 [US7] Implement `serve.FetchReadiness` (the strict `/readyz` client) in `internal/serve/status_client.go`, `internal/status.Compare` and its report (research R10, no network code), and `mintmark minter-status` with `--help` naming the "Updating the minter after a re-key" runbook, in `internal/status/status.go` and `cmd/mintmark/status.go`
 - [ ] T053 [US7] Add `--server` and `--allow-http` to `mintmark rekey`, printing the check inside the closing reminder, in `internal/operator/rekey.go` and `cmd/mintmark/rekeymove.go`
 
 **Checkpoint**: quickstart parts 5 and 6 work. Stop for review.

@@ -69,7 +69,7 @@ func (k *kit) mint(request string) {
 	req, _ := http.NewRequest("POST", "http://127.0.0.1:8787/v1/mint", strings.NewReader(request))
 	req.Header.Set("Authorization", "Bearer "+k.token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	resp, err := newClient(k.t, "").Do(req)
 	if err != nil {
 		k.t.Fatal(err)
 	}

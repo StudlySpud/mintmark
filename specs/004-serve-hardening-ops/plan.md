@@ -109,14 +109,16 @@ cmd/mintmark/
 internal/
 ├── tlskey/       # NEW: the one package that loads the TLS pair (R1)
 ├── audit/        # NEW: locked appends, attempts rotation, per-minute summaries (R5)
-├── status/       # NEW: the readiness check shared by minter-status and rekey --server (R10)
-├── serve/        # + limits, client address, reload loop, health, discovery, OpenAPI, admin echo (R2-R9, R11)
+├── status/       # NEW: the comparison and report shared by minter-status and rekey --server, no network code (R10)
+├── clock/        # NEW: the real clock, and a fake one for tests only (archtest keeps it out of product code)
+├── serve/        # + limits, client address, reload loop, health, discovery, OpenAPI, admin echo (R2-R9, R11);
+│                 #   the healthcheck and readiness-fetch clients too, as net/http is confined here
 ├── config/       # + trusted_proxies width rule; fixed vs reloadable fields (R4, R7)
 ├── mint/         # + exported type table (R9)
 ├── tokens/       # + audit events from the commands (R6)
 ├── operator/     # + rekey's server check (R10)
 ├── testkit/      # + TLS, SIGHUP, audit-file readers, StartServe options
-└── archtest/     # + TLS-key loading only in internal/tlskey
+└── archtest/     # + TLS-key loading only in internal/tlskey; fake clock only in tests; x/net/netutil only in internal/serve
 Dockerfile                 # + HEALTHCHECK
 examples/local/            # setup.sh --tls, minter.sh renew|reload, compose healthcheck (R12)
 docs/operator-guide.md     # TLS vs proxy, prefix strip, certificate and reload runbooks, monitoring

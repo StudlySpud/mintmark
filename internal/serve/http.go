@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/tokens"
@@ -32,6 +33,10 @@ type Server struct {
 	usage    *usageRecorder
 	storeMu  sync.Mutex
 	storeErr string // the token store's last logged failure, "" when readable
+
+	// clock drives the time-based parts milestone 5 adds (limits, summaries, warnings, the
+	// reload loop). Always clock.Real in the binary; in-process tests may set a fake.
+	clock clock.Clock
 }
 
 // Fixed HTTP limits until milestone 5 makes them configurable (research R7).

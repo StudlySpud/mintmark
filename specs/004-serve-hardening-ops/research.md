@@ -77,7 +77,9 @@ for a single minter).
 | Open connections | 256 | over it, `Accept` waits; no new goroutine per extra connection |
 
 The connection cap uses `golang.org/x/net/netutil.LimitListener` (Go team, already in the module
-graph, indirect v0.64.0). It sits under TLS, so a slow handshake also holds a slot, and it bounds
+graph, indirect v0.64.0). `internal/archtest`'s confined-imports rule keeps all of `golang.org/x/net`
+out of product code, so no other server stack arrives; it gains one narrow entry allowing
+`golang.org/x/net/netutil` in `internal/serve` only (found building Phase 1). It sits under TLS, so a slow handshake also holds a slot, and it bounds
 the connections that Go's own `400`/`431`/`501`/`505` answers come from (issue #25).
 
 `/healthz` and `/readyz` do not take a request slot: they are constant-time reads of in-memory
@@ -186,7 +188,9 @@ same reader.
 - `GET /readyz`: JSON, shape in [contracts/health-and-status.md](contracts/health-and-status.md).
   Built from the in-memory state (config pointer, trust pointer, signing key, the token store's
   last status, TLS summary, the audit file's last stat), so it costs one JSON encode.
-- `mintmark healthcheck [--config <file>] [--timeout 5s]`: parses the config, connects to
+- `mintmark healthcheck [--config <file>] [--timeout 5s]`: its client lives in `internal/serve`
+  (`serve.Healthcheck`), because `internal/archtest` confines `net` and `net/http` to that
+  package; `cmd/mintmark` only parses flags and prints. It parses the config, connects to
   the listen port on `127.0.0.1` (or `::1` when listen names an IPv6 address), and requests
   `/readyz`. With TLS it reads `cert_file` (public), and accepts the server only if its leaf
   certificate's bytes equal that file's leaf: it trusts exactly the configured certificate, so a
@@ -215,8 +219,10 @@ same reader.
 
 ## R10. `mintmark minter-status` and `rekey --server`
 
-**Decision** (F82, FR-022 to FR-024): a new package `internal/status` with
-`Check(ctx, server, local)`: `GET <server>/readyz` with a 10 s timeout, the response parsed
+**Decision** (F82, FR-022 to FR-024): `net/http` is confined to `internal/serve` by
+`internal/archtest`, so the fetch is `serve.FetchReadiness(ctx, url, allowHTTP)` there, and a new
+package `internal/status` holds only the comparison and the report, with no network code:
+`GET <server>/readyz` with a 10 s timeout, the response parsed
 strictly (unknown fields refused, N3 and constitution III: the client treats the server's answer
 as untrusted), then compares `policy.sha256` and `sops_config.sha256` with the local files' SHA-256
 (found as the operator commands find them: `--policy`, `MINTMARK_POLICY`, `.mintmark/policy.yaml`;
