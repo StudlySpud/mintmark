@@ -1,6 +1,7 @@
 package tlskey_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,8 +87,45 @@ func TestTLSKey_FR003_Expired(t *testing.T) {
 		t.Errorf("%q", msg)
 	}
 	// The same pair loads at a time before its expiry: the check uses the time given.
-	if _, err := tlskey.Load(p.CertFile, p.KeyFile, p.NotAfter.Add(-time.Hour)); err != nil {
+	if _, err := tlskey.Load(p.CertFile, p.KeyFile, p.NotAfter.Add(-30*time.Second)); err != nil {
 		t.Errorf("before expiry: %v", err)
+	}
+}
+
+// TestTLSKey_FR003_NotYetValid: a certificate whose validity starts later is refused, naming
+// when it starts (phase 7 review L1).
+func TestTLSKey_FR003_NotYetValid(t *testing.T) {
+	_, p := testkit.IssueTLSPair(t, testkit.TLSOptions{NotBefore: time.Now().Add(48 * time.Hour)})
+	if msg := refused(t, p); !strings.Contains(msg, "is not valid until") || !strings.Contains(msg, p.CertFile) {
+		t.Errorf("%q", msg)
+	}
+	if _, err := tlskey.Load(p.CertFile, p.KeyFile, time.Now().Add(72*time.Hour)); err != nil {
+		t.Errorf("once valid: %v", err)
+	}
+}
+
+// TestTLSKey_FR002_ChangedWhileLoading: a key file replaced or made group-readable between the
+// mode check and the load is not served: the load is discarded with ErrChanged (phase 7 review
+// L2), and the same files load once they are left alone.
+func TestTLSKey_FR002_ChangedWhileLoading(t *testing.T) {
+	ca := testkit.NewTestCA(t)
+	dir := t.TempDir()
+	p := ca.Issue(t, dir, testkit.TLSOptions{})
+	for name, change := range map[string]func(){
+		"chmod":    func() { os.Chmod(p.KeyFile, 0o644) },
+		"replaced": func() { ca.Issue(t, dir, testkit.TLSOptions{Atomic: true}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer tlskey.SetAfterLoad(change)()
+			_, err := tlskey.Load(p.CertFile, p.KeyFile, time.Now())
+			if !errors.Is(err, tlskey.ErrChanged) {
+				t.Fatalf("got %v, want ErrChanged", err)
+			}
+			os.Chmod(p.KeyFile, 0o600)
+		})
+	}
+	if _, err := tlskey.Load(p.CertFile, p.KeyFile, time.Now()); err != nil {
+		t.Errorf("left alone: %v", err)
 	}
 }
 

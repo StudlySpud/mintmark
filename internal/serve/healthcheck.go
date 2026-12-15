@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -20,16 +23,18 @@ const HealthcheckTimeout = 5 * time.Second
 
 // Healthcheck is mintmark healthcheck's client (research R8): it reads the configuration, asks
 // /readyz on the minter's own listen port through the loopback interface, and reports whether
-// the minter is ready, in one line. Warnings do not change the answer. It lives here because
+// the minter is ready, in one line: "ready", "not ready: …" when /readyz answers other than 200,
+// or "unreachable: …" when no answer was had (contract mintmark-config-changes.md). Warnings do
+// not change the answer. It lives here because
 // net/http is confined to this package (internal/archtest).
 func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) (ready bool, line string) {
 	cfg, err := readConfig(configPath)
 	if err != nil {
-		return false, fmt.Sprintf("not ready: %v", err)
+		return false, fmt.Sprintf("unreachable: %v", err)
 	}
 	addr, err := loopbackAddr(cfg.Listen)
 	if err != nil {
-		return false, fmt.Sprintf("not ready: %v", err)
+		return false, fmt.Sprintf("unreachable: %v", err)
 	}
 	// No proxy from the environment, no keep-alive: one request to the local minter.
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}
@@ -37,7 +42,7 @@ func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) 
 	if cfg.TLS != nil {
 		leaf, err := servingLeaf(cfg.TLS.CertFile)
 		if err != nil {
-			return false, fmt.Sprintf("not ready: %v", err)
+			return false, fmt.Sprintf("unreachable: %v", err)
 		}
 		tr.TLSClientConfig = pinnedTo(leaf)
 		scheme = "https://"
@@ -46,23 +51,51 @@ func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) 
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+addr+"/readyz", nil)
 	if err != nil {
-		return false, "not ready: cannot make the request"
+		return false, "unreachable: cannot make the request"
 	}
 	client := &http.Client{Transport: tr}
 	resp, err := client.Do(req)
+	if exp := (expiredError{}); errors.As(err, &exp) {
+		return false, "unreachable: " + exp.Error()
+	}
 	if errors.Is(err, errOtherCert) {
-		return false, fmt.Sprintf("not ready: %v (a renewal not yet picked up clears within 30 s)", errOtherCert)
+		return false, fmt.Sprintf("unreachable: %v (a renewal not yet picked up clears within 30 s)", errOtherCert)
 	}
 	if err != nil {
-		return false, fmt.Sprintf("not ready: %s did not answer within %s or refused the connection", addr, timeout)
+		return false, fmt.Sprintf("unreachable: %s did not answer within %s or refused the connection", addr, timeout)
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if failing := failingChecks(body); len(failing) > 0 {
+			return false, "not ready: " + strings.Join(failing, ", ") + " (the minter's log says why)"
+		}
 		return false, fmt.Sprintf("not ready: /readyz answered %d; the minter's log says why", resp.StatusCode)
 	}
 	return true, "ready"
 }
+
+// failingChecks names, sorted, the checks a /readyz body reports as failing; none when the body
+// is not one. Only the fixed check names are printed, never other text from the body.
+func failingChecks(body []byte) []string {
+	var r struct {
+		Checks map[string]string `json:"checks"`
+	}
+	if json.Unmarshal(body, &r) != nil {
+		return nil
+	}
+	var out []string
+	for k, v := range r.Checks {
+		if v == checkFailing && validCheck[k] {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+var validCheck = map[string]bool{"config": true, "operator_keys": true, "policy": true, "recipients": true,
+	"signing_key": true, "token_store": true}
 
 // servingLeaf reads the configured certificate file (public; the key is never read) and returns
 // its first certificate's DER, the leaf the minter serves.
@@ -84,9 +117,16 @@ func servingLeaf(certFile string) ([]byte, error) {
 
 var errOtherCert = errors.New("the minter serves a certificate other than the configured cert_file")
 
+// expiredError: the minter serves the configured certificate, but it has expired.
+type expiredError struct{ at time.Time }
+
+func (e expiredError) Error() string {
+	return "the minter's certificate expired at " + e.at.UTC().Format(time.RFC3339) + ", so clients refuse it: renew it"
+}
+
 // pinnedTo trusts exactly one certificate, whatever names it carries and whoever issued it: the
 // one the configuration says the minter serves, so a certificate for mint.example.com passes on
-// loopback, and nothing else does (research R8). Right after a renewal, until the minter's next
+// loopback, and nothing else does (research R8); and not once it has expired. Right after a renewal, until the minter's next
 // check picks the new files up (at most 30 s), the two differ and the check fails; the image's
 // HEALTHCHECK retries before Docker marks the container unhealthy.
 func pinnedTo(leaf []byte) *tls.Config {
@@ -95,6 +135,11 @@ func pinnedTo(leaf []byte) *tls.Config {
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 || !bytes.Equal(cs.PeerCertificates[0].Raw, leaf) {
 				return errOtherCert
+			}
+			// The bytes are trusted, but not past their date: every real client refuses an
+			// expired certificate, so the minter is no use to them (phase 7 review M1).
+			if c := cs.PeerCertificates[0]; time.Now().After(c.NotAfter) {
+				return expiredError{c.NotAfter}
 			}
 			return nil
 		},

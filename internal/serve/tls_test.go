@@ -222,6 +222,7 @@ func TestTLS_US1_AC4_BrokenReplacementKeepsOld(t *testing.T) {
 		{"mismatched", testkit.TLSOptions{MismatchedKey: true}, false, "does not match the certificate"},
 		{"group-readable", testkit.TLSOptions{KeyMode: 0o644}, false, "(mode 0644)"},
 		{"expired", testkit.TLSOptions{NotAfter: time.Now().Add(-time.Minute)}, false, "expired at"},
+		{"not yet valid", testkit.TLSOptions{NotBefore: time.Now().Add(48 * time.Hour)}, false, "is not valid until"},
 		{"unparsable", testkit.TLSOptions{}, true, "is not a PEM private key"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

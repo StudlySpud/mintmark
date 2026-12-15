@@ -31,6 +31,7 @@ type TestCA struct {
 // 127.0.0.1, ::1 and localhost, valid from an hour ago for 90 days, key file mode 0600.
 type TLSOptions struct {
 	NotAfter      time.Time   // zero: 90 days from now
+	NotBefore     time.Time   // zero: an hour ago (or an hour before NotAfter, if that is earlier)
 	DNSNames      []string    // zero: localhost
 	KeyMode       os.FileMode // zero: 0600
 	MismatchedKey bool        // write a key that does not match the certificate
@@ -97,9 +98,12 @@ func (ca *TestCA) Issue(t testing.TB, dir string, o TLSOptions) TLSPair {
 	if names == nil {
 		names = []string{"localhost"}
 	}
-	notBefore := time.Now().Add(-time.Hour)
-	if !notAfter.After(notBefore) {
-		notBefore = notAfter.Add(-time.Hour)
+	notBefore := o.NotBefore
+	if notBefore.IsZero() {
+		notBefore = time.Now().Add(-time.Hour)
+		if !notAfter.After(notBefore) {
+			notBefore = notAfter.Add(-time.Hour)
+		}
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial(t),

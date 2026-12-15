@@ -1,6 +1,9 @@
 package serve_test
 
 import (
+	"crypto/tls"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,15 +40,18 @@ func TestHealthcheck_US4_AC3(t *testing.T) {
 			t.Errorf("%v: exit %d, want 2", args, r.Code)
 		}
 	}
+	if r := hc("--config", filepath.Join(t.TempDir(), "absent.yaml")); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "unreachable: ") {
+		t.Fatalf("no configuration: %d %s", r.Code, r.Stderr)
+	}
 	m.Stop()
-	if r := hc("--config", m.ConfigPath(), "--timeout", "2s"); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "not ready") {
+	if r := hc("--config", m.ConfigPath(), "--timeout", "2s"); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "unreachable: ") {
 		t.Fatalf("nothing answering: %d %s", r.Code, r.Stderr)
 	}
 
 	g := newFixture(t)
 	os.Remove(filepath.Join(g.data, "operator_signers"))
 	n := g.start()
-	if r := testkit.Run(t, g.data, "healthcheck", "--config", n.ConfigPath()); r.Code != 1 || !strings.Contains(string(r.Stderr), "503") {
+	if r := testkit.Run(t, g.data, "healthcheck", "--config", n.ConfigPath()); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "not ready: operator_keys, policy, recipients (") {
 		t.Fatalf("not ready: %d %s", r.Code, r.Stderr)
 	}
 }
@@ -82,7 +88,35 @@ func TestHealthcheck_US1_TLSPinnedLeaf(t *testing.T) {
 	if err := os.WriteFile(p, []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := hc(p); r.Code != 1 || !strings.Contains(string(r.Stderr), "a certificate other than the configured cert_file") {
+	if r := hc(p); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "unreachable: the minter serves a certificate other than the configured cert_file") {
 		t.Fatalf("another certificate: %d %s", r.Code, r.Stderr)
+	}
+}
+
+// TestHealthcheck_M1_ExpiredCertificateFails: once the serving certificate has expired, the
+// healthcheck fails, saying so, though /readyz still answers 200 with its warning (phase 7
+// review M1, operator, 2026-12-15).
+func TestHealthcheck_M1_ExpiredCertificateFails(t *testing.T) {
+	notAfter := time.Now().Add(6 * time.Second)
+	s := newTLSSetup(t, testkit.TLSOptions{NotAfter: notAfter})
+	m := s.start()
+	if r := testkit.Run(t, s.f.data, "healthcheck", "--config", m.ConfigPath()); r.Code != 0 {
+		t.Fatalf("before expiry: %d %s", r.Code, r.Stderr)
+	}
+	time.Sleep(time.Until(notAfter.Truncate(time.Second).Add(1500 * time.Millisecond)))
+	r := testkit.Run(t, s.f.data, "healthcheck", "--config", m.ConfigPath())
+	if r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "unreachable: the minter's certificate expired at ") {
+		t.Fatalf("after expiry: %d %s", r.Code, r.Stderr)
+	}
+	// /readyz, asked by a client that skips the date check, keeps its meaning.
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	resp, err := c.Get(m.URL + "/readyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `"warnings":["tls_certificate_expiring"]`) {
+		t.Fatalf("/readyz after expiry: %d %s", resp.StatusCode, b)
 	}
 }

@@ -42,4 +42,5 @@ mintmark healthcheck [--config <file>] [--timeout <duration>]
 
 Defaults: `--config` as `serve`; `--timeout` 5s (at most 60s). Exit 0 ready, 1 not ready or
 unreachable, 2 usage. Prints one line: `ready`, `not ready: <failing checks>`, or
-`unreachable: <cause>`. Research R8.
+`unreachable: <cause>`. With `tls`, it trusts exactly `cert_file`'s certificate and is
+`unreachable` once that certificate has expired (phase 7 review M1). Research R8.

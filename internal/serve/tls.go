@@ -2,6 +2,7 @@ package serve
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"time"
 
@@ -29,6 +30,10 @@ func loadTLS(cfg *config.Config, now time.Time) (*tlskey.Pair, error) {
 		return nil, nil
 	}
 	p, err := tlskey.Load(cfg.TLS.CertFile, cfg.TLS.KeyFile, now)
+	for i := 0; i < 3 && errors.Is(err, tlskey.ErrChanged); i++ {
+		time.Sleep(100 * time.Millisecond) // a renewal landing now: look again once it has
+		p, err = tlskey.Load(cfg.TLS.CertFile, cfg.TLS.KeyFile, now)
+	}
 	if err != nil {
 		return nil, fatalf("tls: %v", err)
 	}
@@ -91,6 +96,9 @@ func (s *Server) reloadTLS() {
 		return // refused and logged already; quiet until the files change again
 	}
 	p, err := tlskey.Load(t.CertFile, t.KeyFile, s.clock.Now())
+	if errors.Is(err, tlskey.ErrChanged) {
+		return // a renewal landed mid-load: not a refusal, the next check loads it
+	}
 	if err != nil {
 		s.rl.tlsFailed = seen
 		s.log.Audit(config.LevelWarn, "tls_reload_refused", F("reason", err.Error()), F("serving_sha256", cur.Summary.SHA256),

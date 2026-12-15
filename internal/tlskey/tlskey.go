@@ -35,6 +35,7 @@ type fileStamp struct {
 	dev, ino uint64
 	size     int64
 	mtime    int64 // nanoseconds
+	mode     os.FileMode
 }
 
 // Pair is a loaded certificate and key, with their files' stamp from just before the load.
@@ -67,32 +68,34 @@ func stampFile(p string) (fileStamp, error) {
 	if err != nil {
 		return fileStamp{}, cause(p, err)
 	}
+	return stampOf(p, fi)
+}
+
+func stampOf(p string, fi os.FileInfo) (fileStamp, error) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fileStamp{}, fmt.Errorf("%s: cannot read its file details", p)
 	}
-	return fileStamp{dev: uint64(st.Dev), ino: st.Ino, size: fi.Size(), mtime: fi.ModTime().UnixNano()}, nil
+	return fileStamp{dev: uint64(st.Dev), ino: st.Ino, size: fi.Size(), mtime: fi.ModTime().UnixNano(), mode: fi.Mode()}, nil
 }
 
 // Load loads the pair at certFile and keyFile, refusing (FR-002, FR-003):
 //   - a key file that is not a regular file or whose mode has any group or other bit, checked
 //     with stat before the file is opened, so a key others can read is never read;
 //   - files that cannot be read, do not parse, or whose key does not match the certificate;
-//   - a certificate whose expiry has passed at now.
+//   - a certificate that is not valid at now: not yet valid, or expired.
+//
+// The key file is stat'ed again after the load: if it is no longer the file whose mode was
+// checked (replaced or chmod'ed mid-load, as by a renewal landing then), the load is discarded
+// with ErrChanged, so a key the check did not pass is never served (FR-002).
 //
 // Errors name the file and the cause, never anything read from the key.
 func Load(certFile, keyFile string, now time.Time) (*Pair, error) {
-	fi, err := os.Stat(keyFile)
+	keyStamp, err := checkKeyFile(keyFile)
 	if err != nil {
-		return nil, cause(keyFile, err)
+		return nil, err
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("the TLS key %s is not a regular file", keyFile)
-	}
-	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("the TLS key %s can be read or changed by group or others (mode %04o): chmod 600 %s", keyFile, perm, keyFile)
-	}
-	stamp, err := StampOf(certFile, keyFile)
+	certStamp, err := stampFile(certFile)
 	if err != nil {
 		return nil, err
 	}
@@ -100,19 +103,51 @@ func Load(certFile, keyFile string, now time.Time) (*Pair, error) {
 	if err != nil {
 		return nil, loadCause(certFile, keyFile, err)
 	}
+	afterLoad()
+	if again, err := checkKeyFile(keyFile); err != nil || again != keyStamp {
+		return nil, fmt.Errorf("the TLS key %s: %w", keyFile, ErrChanged)
+	}
 	leaf := cert.Leaf // Go fills it in
 	if leaf == nil {
 		return nil, fmt.Errorf("the TLS certificate %s has no certificate in it", certFile)
 	}
+	if now.Before(leaf.NotBefore) {
+		return nil, fmt.Errorf("the TLS certificate %s is not valid until %s", certFile, leaf.NotBefore.UTC().Format(time.RFC3339))
+	}
 	if now.After(leaf.NotAfter) {
 		return nil, fmt.Errorf("the TLS certificate %s expired at %s", certFile, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
+	stamp := Stamp{cert: certStamp, key: keyStamp}
 	sum := sha256.Sum256(cert.Certificate[0])
 	return &Pair{CertFile: certFile, KeyFile: keyFile, Stamp: stamp, cert: &cert, Summary: Summary{
 		Subject:  leaf.Subject.String(),
 		SHA256:   hex.EncodeToString(sum[:]),
 		NotAfter: leaf.NotAfter.UTC(),
 	}}, nil
+}
+
+// ErrChanged: the key file changed while it was being loaded. Not a refusal of the files: the
+// next check tries them again.
+var ErrChanged = errors.New("changed while it was being loaded; the next check tries again")
+
+// afterLoad runs between the load and the second look at the key file. Tests set it to change
+// the file there; it does nothing otherwise.
+var afterLoad = func() {}
+
+// checkKeyFile stats the key file without opening it and refuses it unless it is a regular file
+// with no group or other bits. The stamp includes the mode, so a chmod changes it.
+func checkKeyFile(keyFile string) (fileStamp, error) {
+	fi, err := os.Stat(keyFile)
+	if err != nil {
+		return fileStamp{}, cause(keyFile, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fileStamp{}, fmt.Errorf("the TLS key %s is not a regular file", keyFile)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return fileStamp{}, fmt.Errorf("the TLS key %s can be read or changed by group or others (mode %04o): chmod 600 %s", keyFile, perm, keyFile)
+	}
+	return stampOf(keyFile, fi)
 }
 
 // cause describes a file that cannot be read by the kind of failure only.

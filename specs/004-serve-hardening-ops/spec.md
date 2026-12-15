@@ -62,6 +62,7 @@ requirement below says otherwise.
 - Q: When the minter is already tracking failed logins from 10,000 addresses, can failures from further addresses block clients that never failed? → A: No. An address is blocked only by its own failures; addresses past the tracking limit are not limited per address (the global and per-token limits still apply), since guessing a 32-byte token secret is hopeless at any rate (FR-005; phase 5 review M1, operator, 2026-12-15).
 - Q: Does a valid token that keeps retrying past its rate limit add one `audit.jsonl` line per refusal? → A: No. In each minute its first `per_token_per_minute` rate-limit refusals are `mint` events, and the rest are counted into one `mint_rate_limited_summary` audit event per token per minute, so the file grows only as fast as the limits allow (FR-016, N18; phase 5 review M3, operator, 2026-12-15).
 - Q: When the minter cannot write `/data/audit.jsonl` (disk full, permissions), does it stop minting? → A: No. It keeps minting, the events still reach stdout, and `/readyz` carries the warning `audit_write_failing` from the failed write until a write succeeds, so the operator's warnings monitor alerts (FR-018; phase 4 review M1, operator, 2026-12-15).
+- Q: With native TLS, should a serving certificate that has expired still count as healthy? → A: No for `mintmark healthcheck`: it fails once the configured certificate has expired, since every real client then refuses the minter, so Docker and Komodo show it unhealthy. `/readyz` keeps its meaning (ready means it can mint) and its `tls_certificate_expiring` warning. No effect when a reverse proxy serves TLS (FR-014; phase 7 review M1, operator, 2026-12-15).
 - Q: When the operator removes or expires the key that signed the policy in force, does a running minter keep that policy? → A: No. It drops it and is not ready until a policy signed by a trusted key loads; other bad reloads still keep the last good policy (FR-009, F41; phase 3 review H1).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -416,9 +417,10 @@ each too-broad range.
   named exception). `internal/archtest` MUST be extended so no other package loads a TLS or other
   private key.
 - **FR-002**: The key file MUST be refused when readable by group or others, at startup (fatal) and
-  at reload (keep the previous pair), checked before opening it (6.3).
+  at reload (keep the previous pair), checked before opening it (6.3), and looked at again after
+  the load: a key file replaced or changed in between is not served, and the next check tries again.
 - **FR-003**: A renewed pair MUST be picked up without a restart; a pair that fails to load, does
-  not match, or has expired MUST be refused, keeping the previous pair, and logged with the cause.
+  not match, or is not valid now (not yet valid, or expired) MUST be refused, keeping the previous pair, and logged with the cause.
   The serving certificate's subject, SHA-256 fingerprint and expiry MUST be logged at start and on
   each change, and its expiry shown on `/readyz`.
 - **FR-004**: TLS settings MUST be Go's standard library defaults (TLS 1.2 and later, its default
@@ -483,7 +485,7 @@ each too-broad range.
   count against no rate limit.
 - **FR-014**: `mintmark healthcheck` MUST read the minter's configuration, call `/readyz` on its
   listen address, through the loopback interface when it listens on all interfaces (over TLS trusting exactly the configured
-  certificate, when `tls` is set), and exit `0` or `1` within 5 seconds (N15). The image MUST
+  certificate, when `tls` is set, and failing once that certificate has expired, though `/readyz` is unchanged), and exit `0` or `1` within 5 seconds (N15). The image MUST
   declare it as its `HEALTHCHECK`, and the reference compose entry's `healthcheck` stops being
   marked as future (7.4).
 

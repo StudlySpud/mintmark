@@ -203,7 +203,8 @@ same reader.
   else, for a wildcard or a hostname, the listen port on `127.0.0.1` (`::1` for `::`), and requests
   `/readyz` (phase 6 review L1). With TLS it reads `cert_file` (public), and accepts the server only if its leaf
   certificate's bytes equal that file's leaf: it trusts exactly the configured certificate, so a
-  certificate for `mint.example.com` passes on loopback, and the client reads no key. Exit `0` on
+  certificate for `mint.example.com` passes on loopback, and the client reads no key; once that certificate has expired the check
+  fails, as every real client would (phase 7 review M1). Exit `0` on
   `200`, `1` on anything else (including a connection failure), `2` on usage. Warnings do not
   change the exit code. It prints one line.
 - The `Dockerfile` gains `HEALTHCHECK --interval=60s --timeout=5s --retries=3 --start-period=30s
