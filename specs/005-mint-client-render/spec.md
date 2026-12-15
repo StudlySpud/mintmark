@@ -335,9 +335,11 @@ address and prints the warning; without it, each refuses.
   path at an existing directory: refused, nothing written.
 - A response receipt whose `name`, `service`, `minted_for` or `rotation` differs from the
   request: refused as a failed response check.
-- The client is interrupted halfway through writing: files are written so that a run either
-  leaves every file and the updated index, or none of them (temporary files renamed last; any
-  leftover temporary file is ignored by `verify` and removed by the next run).
+- The client is interrupted halfway through writing: nothing is renamed into place until every
+  file is written and checked, so an interruption before then leaves only temporary files, which
+  the next run removes. An interruption during the final renames (a moment) can leave a partial
+  set, which `verify` refuses (a secret file without its receipt, or an index that does not match)
+  so it cannot be committed unnoticed; minting again with `--replace` repairs it.
 - `--dry-run` on the client: the minter validates and nothing is written.
 - `render --out` points outside `--dir`, at a directory, or at a symlink: allowed only for a
   regular file path; a symlink at the destination is refused rather than followed.
@@ -379,8 +381,9 @@ address and prints the warning; without it, each refuses.
   signature valid when an `allowed_signers` file is given with `--allowed-signers` or found at
   the repository's conventional path (`.mintmark/allowed_signers`). When neither is available, it
   MUST say that the signature was not checked.
-- **FR-004**: Any failure in any file MUST write nothing (F51). Writing MUST be all or nothing for
-  the secret files, receipts and the updated secrets index together.
+- **FR-004**: Any failure in any file MUST write nothing (F51): every file is written and checked
+  before any is put in place, and the index is updated last (see Edge Cases for an interruption
+  during the final step).
 - **FR-005**: The client MUST refuse to overwrite an existing secret file without `--replace`,
   and with it MUST name exactly the secrets replaced (F52). It MUST NOT run Git (F53).
 - **FR-006**: Exit codes MUST distinguish success, invalid input, refused by the server, failed

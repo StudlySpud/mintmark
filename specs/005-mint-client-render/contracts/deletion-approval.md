@@ -1,0 +1,51 @@
+# Contract: deletion approval `mintmark-delete/v1` (F47, F73, F83; issues #27, #12)
+
+Becomes `docs/reference/deletion-approval-format.md`. Frozen once issued (F61).
+
+## Where it lives
+
+`.mintmark/deleted/<minted_for>/<NAME>.delete`, from the repository root. One per deleted
+`rotation: forbidden` secret. All deletion approvals are in this one folder.
+
+## Layout and manifest
+
+As an approval (`approval-format.md`): manifest, one empty line, armored signature, nothing after;
+UTF-8, LF, at most 8 KiB.
+
+| # | Key | Value |
+|---|---|---|
+| 0 | (line 1) | exactly `mintmark-delete/v1` |
+| 1 | `minted_for` | the deleted secret's receipt's `minted_for`; equals the folder name |
+| 2 | `name` | the receipt's `name`; equals the file name before `.delete` |
+| 3 | `service` | the receipt's `service` (for the reader) |
+| 4 | `deleted_sha256` | the deleted file's content hash at the base |
+| 5 | `reason` | approval `reason` rule |
+| 6 | `accepted_by` | approval rule (F85) |
+| 7 | `accepted_at` | approval rule |
+
+Signature namespace `mintmark-delete/v1`, by an operator key (in CI, the base's; on a host, the
+pinned), as for approvals.
+
+## Made by
+
+`mintmark accept <path of the deleted file>` (the file is gone from the working tree and present
+at `--base`). Its plan shows the secret, its host, service and rotation, and, for a forbidden
+secret, "the data MYAPP_DATA_KEY protects becomes unreadable once it is deleted". A deleted
+`rotation: allowed` secret needs none, and `accept` says so and writes nothing.
+
+## What `verify` does with it
+
+- Every `.delete` anywhere must be at its derived path, parse and carry a valid signature
+  (check 1, as for approvals).
+- With `--base`: a forbidden secret present at the base and gone from the change (not replaced,
+  F46) passes only with a `.delete` whose `minted_for`, `name` and `deleted_sha256` match it.
+  Summary: approved deletions listed first, with `reason` and `accepted_by`.
+- A `.delete` that matches no deletion in the change is inert, not an error, so they may stay.
+
+## What `render` does with it
+
+Retires a ledger entry it matches (research R10). Removing the file later undoes nothing.
+
+## Re-signing
+
+`mintmark sign` re-signs it as it re-signs approvals (`--all-approvals` includes them).

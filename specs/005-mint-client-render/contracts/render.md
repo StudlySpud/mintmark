@@ -1,0 +1,86 @@
+# Contract: `mintmark render` (F71, F73)
+
+Becomes `docs/reference/render.md` when the milestone merges.
+
+## Synopsis
+
+```text
+mintmark render --dir <folder> --out <file>
+                [--service <service> [--include <dotenv secret file> ...]]
+                [--repo <dir>] [--allowed-signers <file>] [--operator-signers <file>]
+                [--ledger <file>] [--lock-timeout <duration>] [--init-ledger] [--json]
+```
+
+- `--repo` (default: the top of the Git checkout holding the current directory); `--dir` and
+  `--include` are relative to the current directory and must lie inside the checkout.
+- Pinned keys: `--allowed-signers` (default `/etc/mintmark/allowed_signers`) and
+  `--operator-signers` (default `/etc/mintmark/operator_signers`). Either missing or
+  unparseable: exit 2. A file inside the repository is refused (exit 2): trust is never read from
+  the repository on a host.
+- `--ledger` (default `/var/lib/mintmark/ledger.json`); lock `<ledger>.lock`.
+- `--lock-timeout` (default `60s`, at most `10m`).
+- `--out`: a regular file path whose folder exists; a symlink at the path is refused.
+- Needs `git` and `sops` on `PATH`; the host's age key is `sops`'s business.
+
+## Steps (stop at the first failure)
+
+1. Take the lock (research R8). Timeout: exit 2, naming the lock file and its holder's PID if the
+   lock file records one.
+2. Read the ledger. Missing without `--init-ledger`: exit 2 ("no ledger at <path>: on a new or
+   rebuilt host run once with --init-ledger; otherwise restore it from backup"). Unparseable:
+   exit 2. `--init-ledger` with a ledger present: the flag is ignored with a note.
+3. Verify (research R7): every secret file under `--dir`, checks 1 to 6 and 8 to 11, plus every
+   approval beside a file in scope and every deletion approval in the repository. Failure: exit 1.
+4. Scope: without `--service`, every dotenv secret file under `--dir`; with it, the minted
+   files under `--dir` whose receipt (or minted-file seal) names that service, plus each
+   `--include` (which must be a sealed dotenv secret file).
+5. Ledger rules (research R9, R10) for the secrets in scope. Refusal: exit 1, naming the secret,
+   the rule, both content hashes, and the ways through (an approval: `mintmark accept <file>` on
+   the operator's workstation; break glass: `mintmark ledger accept <name>` on this host).
+6. Decrypt each file in scope (research R12). `sops` failure: exit 2 with the file and
+   `sops`'s filtered message.
+7. Refuse a name defined in two files (exit 1, both files named).
+8. Write `--out` atomically, mode 0600; then write the ledger; release the lock; exit 0.
+
+Nothing is written before step 8; any failure leaves the previous `.env` and ledger as they
+were.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | Rendered |
+| 1 | Refused: something in the repository failed a check, the ledger, or the duplicate rule |
+| 2 | Could not run: arguments, tools, pinned files, ledger missing or unreadable, lock timeout, `sops` could not decrypt |
+
+## Output
+
+Text: one line per file rendered (path, names, "new", "unchanged", "rotated (approved)",
+"accepted by hand", "retired" for entries retired in this run), then
+`wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
+"files":[...],"retired":[...],"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`.
+Never a value.
+
+## `mintmark ledger accept` (F73 break glass)
+
+```text
+mintmark ledger accept --dir <folder> [--repo <dir>] [--ledger <file>]
+                       [--allowed-signers <file>] [--operator-signers <file>]
+                       [--yes | --dry-run] <NAME | path of a sealed file>
+```
+
+Takes the lock, runs `render`'s steps 2 to 5 for that one secret, and refuses unless step 5
+refused it (nothing to accept). Shows the identity, the ledger's and the new content hash and
+times, and the receipt's or seal's details; asks `Proceed? [y/N]` on a terminal (`--yes` skips;
+neither and no terminal refuses). Records `{identity, to_sha256, accepted_at}` in the ledger's
+`accepted_by_hand` list; the next `render` that sees that exact content passes it, records it
+as "accepted by hand at <time>", and removes the pending item. Exit status as `render`.
+
+## `mintmark ledger show`
+
+```text
+mintmark ledger show [--ledger <file>] [--json]
+```
+
+Prints the ledger (identities, hashes, rotation, times, status), no lock needed beyond a shared
+read. For the operator, at the host.

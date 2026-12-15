@@ -1,0 +1,21 @@
+# Contract: `mintmark trust add` (F58)
+
+Becomes a section of `docs/reference/operator-commands.md`.
+
+```text
+mintmark trust add --server <url> --out <file> [--fingerprint <SHA256:...>]
+                   [--ca-file <file>] [--allow-http] [--dry-run]
+```
+
+1. Server URL rules as the mint client (plain HTTP: research R3). `GET /v1/signing-key`, no
+   token, no proxy redirect followed; parse strictly (`name`, `public_key`, `fingerprint`,
+   `allowed_signers`; the fingerprint must be the key's, and the line must be exactly
+   `<name> namespaces="mintmark/v1" <public_key>`). Anything else: exit 2.
+2. Print `name`, key type and fingerprint, and "check these match `mintmark signing-key show` run
+   on the minter's own host".
+3. `--fingerprint` given: must equal exactly (else exit 1, both shown). Not given: on a terminal,
+   `Add this key? [y/N]`; otherwise refuse (exit 2, naming `--fingerprint`).
+4. Refuse (exit 1) when the key is already in `--out`, or the name is used by another key there.
+5. Append the line atomically (new file 0644; its folder must exist). `--dry-run` stops before.
+
+Exit status as the operator commands: 0 added, 1 refused, 2 could not run.

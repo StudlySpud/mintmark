@@ -1,0 +1,54 @@
+# Contract: the host ledger file `ledger.json` (F73)
+
+Becomes `docs/reference/ledger-format.md`. Replaceable state, like the minter's `/data`.
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "kind": "minted",
+      "name": "MYAPP_DATA_KEY",
+      "minted_for": "app-host-01",
+      "service": "myapp",
+      "path": "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops",
+      "content_sha256": "9f2c...e41a",
+      "rotation": "forbidden",
+      "signed_at": "2026-12-06T09:10:11Z",
+      "status": "present",
+      "changed_at": "2026-12-15T10:00:00Z",
+      "how": "deployed"
+    },
+    {
+      "kind": "sealed",
+      "path": "hosts/app-host-02/.env.sops",
+      "content_sha256": "41d0...7be2",
+      "signed_at": "2026-12-06T09:10:11Z",
+      "status": "present",
+      "changed_at": "2026-12-15T10:00:00Z",
+      "how": "deployed"
+    }
+  ],
+  "accepted_by_hand": [
+    {"identity": "MYAPP_DATA_KEY", "to_sha256": "77ab...0c19", "accepted_at": "2026-12-15T10:05:00Z"}
+  ]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `version` | exactly `1` |
+| `kind` | `minted` (a receipt or a minted-file seal) or `sealed` (a hand-written file's seal) |
+| identity | `name` for `minted` (unique among `minted` entries); `path` for `sealed` (unique among `sealed`) |
+| `minted_for`, `service`, `rotation` | `minted` only, as the receipt's rules |
+| `path` | repository path where it was last deployed |
+| `content_sha256` | 64 lowercase hex |
+| `signed_at` | the receipt's `minted_at` (kept by a minted-file seal) or the seal's `sealed_at` |
+| `status` | `present`, `absent` (no longer in the repository, still constraining) or `retired` (a deletion approval was deployed: no longer constrains) |
+| `changed_at` | when this entry last changed, UTC |
+| `how` | how the current content was accepted: `deployed` (new or unchanged), `approval` (a signed approval), `by_hand` (`ledger accept`) |
+
+Strict: unknown fields, duplicates, missing fields or values outside their rule fail the file
+(`render` exit 2). Written atomically with mode 0600; never holds a value. Entries are sorted by
+kind, then identity. A `minted` entry that becomes `retired` and later sees a new secret of the
+same name is replaced by the new one.

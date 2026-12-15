@@ -1,0 +1,93 @@
+# Contract: `mintmark mint` (F49 to F55, F63, F82)
+
+Becomes `docs/reference/mint-client.md` when the milestone merges.
+
+## Synopsis
+
+```text
+mintmark mint [--server <url>] [--token-file <file>] [--repo <dir>] [--allowed-signers <file>]
+              [--ca-file <file>] [--allow-http] [--replace] [--dry-run] [--json]
+              --host <host> --service <service>
+              --secret NAME:TYPE[:SIZE] ... [--comment NAME=text ...]
+              --rotation allowed|forbidden | --rotation NAME=allowed|forbidden ...
+mintmark mint [--server ...] [--json] --list-hosts | --list-types
+```
+
+- `--server`, else `MINTMARK_URL`; neither is a usage error naming both.
+- Token: `MINTMARK_TOKEN`, else `--token-file`; both set is a usage error; neither sends no
+  `Authorization` header (F50). A token file must hold one line, the token; anything else is a
+  usage error that never prints the file's content.
+- `--ca-file`, else `MINTMARK_CA_FILE`: PEM certificates added to the system's (research R2).
+- Plain HTTP: research R3. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
+- `--secret` and `--comment` follow section 5.2's rules exactly; `TYPE` and `SIZE` as
+  `GET /v1/types` lists them (`hex:32`, `base64:32`, `alphanumeric:32`, ...); SIZE omitted takes the
+  type's default. `--rotation allowed|forbidden` sets every secret; `--rotation NAME=...` one; a
+  secret left without one, or set twice to different values, is a usage error naming it (F44).
+- `--repo`: the checkout the files are written into (default: current directory); must be the
+  top of a Git checkout. The client never runs a Git command that writes (F53).
+
+## Steps
+
+1. Parse and check locally (section 5.2 rules, duplicates, F64 prefix is the minter's to judge
+   and is not repeated). Any failure: exit 2, nothing sent.
+2. Unless `--replace`: refuse (exit 2) when a target path already holds a file. The target path
+   is known only after the response, so this check runs at step 5 as well; with `--dry-run` it
+   runs on the dry-run's paths.
+3. `POST /v1/mint` (one request; no retry). Network failure, TLS failure, a redirect, or a
+   response that is not the API's JSON: exit 4.
+4. A `4xx`/`5xx` with the API's error body: print its `error` and `detail` (filtered to
+   printable characters) and the hint for that code; exit 1. A `401` with no token sent adds:
+   "no token was sent: set MINTMARK_TOKEN or --token-file, or have your platform add the
+   Authorization header".
+5. Check the response (research R4). Any failure: exit 3, nothing written, the check named.
+6. Write (research R5), update the index (research R6).
+7. Print the summary; exit 0.
+
+`--dry-run` sends `dry_run: true`, prints the paths that would be written, writes nothing.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | Minted and written (or the dry run passed, or the list printed) |
+| 1 | Refused by the server |
+| 2 | Invalid input or usage: nothing was sent |
+| 3 | The response failed a check: nothing was written |
+| 4 | Could not reach the server, or it did not answer as a minter |
+
+## Output
+
+Text (stdout):
+
+```text
+minted 3 secrets for app-host-02/myapp (request 3f1c...):
+  hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops        rotation: forbidden
+  hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops      rotation: allowed  (replaced)
+  ...
+index updated: hosts/app-host-02/secrets/mintmark.index
+receipt signatures: checked against .mintmark/allowed_signers
+next: run `mintmark verify`, then commit these files exactly as written
+```
+
+Errors (stderr): `mintmark mint: <what was wrong>` then `  hint: <what to do>`.
+
+`--json` (stdout, one document, also on failure):
+
+```json
+{"result":"minted","request_id":"...","host":"app-host-02","service":"myapp","dry_run":false,
+ "files":[{"name":"MYAPP_DATA_KEY","rotation":"forbidden","path":"...","receipt_path":"...","replaced":false}],
+ "index":"hosts/app-host-02/secrets/mintmark.index","signatures_checked":true,
+ "error":null}
+```
+
+`result` is one of `minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`;
+`error` is `null` or `{"code":"...","detail":"...","hint":"..."}`.
+
+`--list-hosts`: each host, its path template, then the loaded policy's and `.sops.yaml`'s SHA-256
+and signer (F82). `--list-types`: each type with its size bounds and default. Both with `--json`.
+
+## Never
+
+- A value in any output, error or file other than the secret files themselves (the client never
+  receives one).
+- A token in any output, error, or the process's arguments.

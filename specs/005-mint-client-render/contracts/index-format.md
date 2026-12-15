@@ -1,0 +1,30 @@
+# Contract: the secrets index `mintmark.index` (F81, check 11)
+
+Becomes `docs/reference/index-format.md`.
+
+```text
+myapp/MYAPP_DATA_KEY.env.sops 9f2c4b1a7e6d5c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1de41a
+myapp/MYAPP_JWT_SECRET.env.sops 41d0...
+```
+
+- One line per secret file (any SOPS file: minted, sealed or hand-written, any format) under the
+  index's folder, at any depth: the path relative to that folder with `/` separators, one space,
+  the content hash (F65 for a dotenv file; SHA-256 of the whole file otherwise), LF.
+- Sorted bytewise by path. No header, comments, blank lines or trailing spaces. An empty folder
+  gives an empty file. UTF-8, at most 1 MiB.
+- A file's index is the one in its nearest ancestor folder (research R6). An index inside the
+  folder of another index fails check 11.
+- Not signed; derived. `mintmark index [<folder> ...]` rewrites it from the files; with no
+  argument, every index in the repository is rewritten.
+
+## Check 11 (verify, render)
+
+Fails, naming each problem and the fix `mintmark index <folder>`, when an index: lists a path
+that is not a secret file under its folder; misses one; gives a stale hash; is unsorted or
+malformed; or is nested inside another index's folder. A folder with secret files and no index
+is not a failure.
+
+## Commands that keep it current
+
+`mint` (creating it where none exists, R6), `move` (both hosts), `edit`, `rekey` (hashes do
+not change, so the file is rewritten identically), `seal --minted` (no change: same content).
