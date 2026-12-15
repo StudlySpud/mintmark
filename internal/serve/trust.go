@@ -29,7 +29,7 @@ func (s *Server) loadTrust() {
 	loaded, reasons := s.tryLoadTrust()
 	if len(reasons) > 0 {
 		s.rl.trustFailed = failureKey(s.rl.trustSeen, reasons)
-		s.setNotReady(reasons)
+		s.notReady(reasons)
 		s.log.Warn("not_ready", F("reasons", reasons), F("action", notReadyAction))
 		return
 	}

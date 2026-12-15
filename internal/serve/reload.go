@@ -114,7 +114,7 @@ func (s *Server) checkVouched() {
 	if len(why) == 0 {
 		return
 	}
-	s.setNotReady(why)
+	s.notReady(why)
 	s.rl.inForce, s.rl.trustLoaded, s.rl.trustFailed = keptTrust{}, false, ""
 	s.log.Warn("not_ready", F("reasons", why), F("action", notReadyAction))
 }
@@ -187,7 +187,7 @@ func (s *Server) reloadTrust() {
 			wasReady = s.ready()
 		}
 		if !wasReady {
-			s.setNotReady(reasons)
+			s.notReady(reasons)
 		}
 		key := failureKey(in, reasons)
 		if key == s.rl.trustFailed {
@@ -222,6 +222,7 @@ func (s *Server) reloadTrust() {
 // putInForce swaps loaded in as the trust and remembers what it is for later log lines.
 func (s *Server) putInForce(loaded *policy.Loaded) {
 	s.rl.inForce = keptTrust{loaded.Policy.Serial, loaded.PolicyAt.SHA256, loaded.SopsAt.SHA256}
+	s.opKeysFailing.Store(false)
 	s.swapTrust(newTrustRef(loaded))
 }
 

@@ -32,6 +32,7 @@ type inProcess struct {
 	sets     [][]string
 	deploy   func(i int) // re-key app-host-01 to sets[i], stamp and sign
 	writeCfg func(level string)
+	signers  []byte // the operator_signers file it started with
 }
 
 func newInProcess(t *testing.T) *inProcess {
@@ -54,7 +55,8 @@ func newInProcess(t *testing.T) *inProcess {
 	testkit.SignFile(t, repo, ".sops.yaml", op.Signer(), testkit.NSSops)
 
 	data := t.TempDir()
-	if err := os.WriteFile(filepath.Join(data, operatorSignersFile), []byte(testkit.OperatorSigner(op.PublicKey)+"\n"), 0o600); err != nil {
+	signers := []byte(testkit.OperatorSigner(op.PublicKey) + "\n")
+	if err := os.WriteFile(filepath.Join(data, operatorSignersFile), signers, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Limits far above what any test sends, so only a test that sets its own meets one (F2).
@@ -103,7 +105,7 @@ func newInProcess(t *testing.T) *inProcess {
 		t.Fatal(err)
 	}
 
-	return &inProcess{s: s, logs: logs, tok: tok, sets: sets, deploy: deploy, writeCfg: writeCfg}
+	return &inProcess{s: s, logs: logs, tok: tok, sets: sets, deploy: deploy, writeCfg: writeCfg, signers: signers}
 }
 
 // TestReload_US3_AC6_NoMixedState: many mints run while reloads swap the trust and the

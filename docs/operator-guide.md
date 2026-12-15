@@ -213,10 +213,9 @@ that, CI checks everything against the keys the base branch holds.
    Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
 
 7. **Start the minter and trust your key on it.** Deploy the container as in section 7.4 of the
-   product spec, with an empty `/data`, but leave out its `healthcheck:` until milestone 5: the
-   `mintmark healthcheck` command it runs does not exist yet, so the container would show as
-   unhealthy for good. The test kit's `compose.yaml` is a working example without it. It
-   starts, generates its signing key, and stays **not ready** until it trusts an operator key:
+   product spec, with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
+   Docker and Komodo show the container unhealthy until the minter is ready (warnings do not
+   count). The test kit's `compose.yaml` is a working example. It starts, generates its signing key, and stays **not ready** until it trusts an operator key:
 
    ```bash
    docker exec mintmark mintmark operator-key add --name alice "<public key line>"

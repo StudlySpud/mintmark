@@ -281,6 +281,10 @@ func (m *Minter) listening() bool {
 // Pid is the server's process id.
 func (m *Minter) Pid() int { return m.cmd.Process.Pid }
 
+// ConfigPath is the mintmark.yaml the server runs with, for commands that read it too
+// (mintmark healthcheck).
+func (m *Minter) ConfigPath() string { return m.config }
+
 // Output is everything the server has written to stdout and stderr so far.
 func (m *Minter) Output() []byte {
 	m.mu.Lock()

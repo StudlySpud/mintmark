@@ -31,6 +31,7 @@ type tokenView struct {
 // read, and then nothing is diffed this pass.
 func (s *Server) readAdmin() (adminSnapshot, bool) {
 	store, err := s.tokens.Get()
+	s.noteStore(err) // so /readyz's token_store check is at most one pass stale with no requests
 	if err != nil {
 		return adminSnapshot{}, false
 	}
@@ -157,7 +158,11 @@ const auditLargeAt = 100_000_000
 // logged and recorded once a day; nothing is deleted.
 func (s *Server) checkAuditSize() {
 	fi, err := statFile(s.opts.DataDir, audit.AuditFile)
-	if err != nil || fi < auditLargeAt {
+	if err != nil {
+		fi = 0
+	}
+	s.auditBytes.Store(fi) // for /readyz
+	if fi < auditLargeAt {
 		s.rl.auditLarge = 0
 		return
 	}

@@ -24,6 +24,11 @@ services:
     memswap_limit: 256m
     tmpfs:
       - /tmp:size=16m,mode=1777,noexec,nosuid,nodev   # the private copy of .sops.yaml
+    healthcheck:                             # section 7.4 (N15); no shell or curl in the image
+      test: ["CMD", "/mintmark", "healthcheck"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
     ports:
       - "127.0.0.1:8788:8080"
     volumes:

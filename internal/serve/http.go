@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/netutil"
@@ -48,6 +49,9 @@ type Server struct {
 
 	limited      *audit.Summariser // a token's rate-limit refusals per minute, keyed by token id (mint.go)
 	limitedNames sync.Map          // token id -> name, for those summaries
+
+	auditBytes    atomic.Int64 // audit.jsonl's size at the reload loop's last look (health.go)
+	opKeysFailing atomic.Bool  // with no trust in force: the operator keys are the trouble
 }
 
 // newServer is a Server with its limits and request cap made; the caller fills in the rest.
@@ -194,6 +198,8 @@ var tokenRoutes = map[string]bool{"/v1/mint": true}
 
 // routes maps each routed path to its one method.
 var routes = map[string]string{
+	"/healthz":        http.MethodGet,
+	"/readyz":         http.MethodGet,
 	"/v1/mint":        http.MethodPost,
 	"/v1/signing-key": http.MethodGet,
 }
@@ -213,6 +219,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != method {
 		w.Header().Set("Allow", method)
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	// The health endpoints take no request slot: a monitor sees readiness while mints fill the
+	// cap (research R3). The connection cap and timeouts still bound them.
+	switch r.URL.Path {
+	case "/healthz":
+		s.healthz(w)
+		return
+	case "/readyz":
+		s.readyz(w)
 		return
 	}
 	select {

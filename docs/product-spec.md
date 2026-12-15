@@ -1948,7 +1948,7 @@ services:
       - ../../.sops.yaml:/repo/.sops.yaml:ro
       - ../../.sops.yaml.sig:/repo/.sops.yaml.sig:ro
       - ./data/mintmark:/data
-    healthcheck:                                # from milestone 5 (N15); leave it out before
+    healthcheck:                                # mintmark healthcheck (N15)
       test: ["CMD", "/mintmark", "healthcheck"]
       interval: 60s
       timeout: 5s
