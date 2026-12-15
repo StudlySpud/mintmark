@@ -38,6 +38,12 @@ requirement below says otherwise.
   may be pruned once every host that held the secret has deployed the deletion: a host that
   never held the secret (a new or rebuilt host) never needs one, and a host that missed it fails
   safe, refusing a reuse until the operator approves it or accepts it at the host.
+- Q: When the minter's signing key may have been copied, how does the operator vouch for a
+  `rotation: forbidden` file it minted (#28)? → A: With a seal that keeps the secret's details: it
+  carries the old receipt's `minted_for`, `name` and `rotation: forbidden` (and names the receipt
+  it replaces), signed with the operator key. CI, the host ledger and the change summary keep
+  treating the file as the same forbidden secret. Not an ordinary seal, which would drop the
+  "never rotate" label.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -277,9 +283,9 @@ confirm `verify` and `render` fail, have the operator vouch for the file, and co
    "vouched for by the operator", neither a rotation nor a deletion.
 3. **Given** the vouched file, **When** a host deploys it, **Then** the ledger recognises it as
    the same secret, with its forbidden protection intact.
-4. The form the operator's vouching takes follows [NEEDS CLARIFICATION: whether the operator's
-   vouching keeps the secret's host, name and `rotation: forbidden` signed in the file, or turns
-   it into an ordinary sealed file (#28)].
+4. **Given** the vouched file, **When** anyone later gives it new content, **Then** CI and the
+   host refuse it exactly as for a minted forbidden secret: only a signed approval (F83) or break
+   glass lets it through, and a new seal alone does not.
 
 ---
 
@@ -480,7 +486,10 @@ address and prints the warning; without it, each refuses.
 
 - **FR-031**: The operator MUST be able to vouch for a minted file with the operator key, in place
   of its receipt, after checking its content hash against the receipt and a record from before
-  the suspected copy. The vouched file MUST keep its forbidden protection in CI (F46) and on
+  the suspected copy. The vouching is a seal that carries the replaced receipt's `minted_for`,
+  `name` and `rotation` and identifies the receipt it replaces; its format (a new seal version or
+  its own namespace) the plan settles (F61). For a dotenv file its content hash is computed as for
+  a receipt, so a later re-key keeps it. The vouched file MUST keep its forbidden protection in CI (F46) and on
   hosts (F73), and `verify --base` MUST report the switch as neither a rotation nor a deletion,
   provided the content is unchanged and the operator's signature is by a key from the base.
 - **FR-032**: The operator guide's "Replacing the minter's signing key" runbook MUST walk this
@@ -523,8 +532,9 @@ address and prints the warning; without it, each refuses.
 - **Secrets index**: per host secrets folder, the list of secret files and their content hashes.
 - **Deletion approval**: the operator's signed record that a named secret, with given content, is
   deleted on purpose, with a reason; also retires the name on every host that deploys it.
-- **Operator vouching for a minted file**: the operator's signature standing in for a receipt
-  whose key is no longer trusted, for unchanged content.
+- **Operator vouching for a minted file**: a seal by the operator standing in for a receipt whose
+  key is no longer trusted, for unchanged content, keeping the secret's `minted_for`, `name` and
+  `rotation`.
 - **Pinned key files**: `/etc/mintmark/allowed_signers` and `/etc/mintmark/operator_signers` on
   each host, placed by the operator, never deployed from the repository.
 

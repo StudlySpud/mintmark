@@ -768,10 +768,12 @@ outside Mintmark.
   longer accepted for new signatures. That protects only against a key that is lost or retired:
   the time it is compared with is the receipt's own signed `minted_at`, which anyone holding a
   **copy** of the key can backdate. A key that may have been copied is removed, and every file
-  it minted with `rotation: allowed` is minted again. A `rotation: forbidden` file it minted has
-  no recovery path yet: once its receipt's key is removed, it fails verification until a later
-  milestone gives the operator a way to vouch for it. The operator guide documents this
-  rotation.
+  it minted with `rotation: allowed` is minted again. A `rotation: forbidden` file it minted
+  cannot be minted again without losing its data, so the operator, having checked its content
+  hash against a record from before the suspected copy (Git history or a host's ledger), vouches
+  for it with a **minted-file seal**: a seal that takes the receipt's place and carries its
+  `minted_for`, `name` and `rotation`, so CI and every host's ledger keep treating it as the same
+  forbidden secret (F72, F46, F73). The operator guide documents this rotation.
 - **F58 (must). Pinning the key on a deploy host.** `mintmark trust add` fetches the public key
   from a minter, shows its name and fingerprint, and writes it to the host's pinned file, with
   the name as its principal (F84), only after the operator confirms both match what
@@ -1028,15 +1030,18 @@ that gets past CI still cannot destroy data.
   `rotation: allowed`: a forbidden secret stays forbidden after a rotation, because what it
   protects still depends on it. `verify` and `mintmark accept` apply the same matching rule.
 - **F47 (must).** **Deleting** a forbidden secret is allowed, because removing a service is
-  legitimate, but the verifier's summary lists it first and prominently. Deleting it and adding
+  legitimate, but only with the operator's signed **deletion approval** (F83), in the change that
+  deletes it, and the verifier's summary lists it first and prominently, with the approval's
+  reason. The deletion approval is also the secret's **retirement**: each host that deploys it
+  marks the secret retired in its ledger, so a later secret of the same name there is new (F73). Deleting it and adding
   one with the same name in the same change is a replacement (F46), not a deletion. A deliberate **rotation**
   of a forbidden secret (after a suspected leak, say, accepting the data loss or migrating the
   data first) needs the operator's signed approval (F83): the requester mints the new value with
   `--replace`, the operator runs `mintmark accept`, and both go in one pull request that CI
   and every host accept. Deleting in one change and minting again in a later one does not get
-  round it: CI compares with the base ref, which no longer holds the deleted secret, so CI alone
-  would let the second change through, but every host's ledger still holds the old content
-  under the same `minted_for` and `name`, and refuses the new value without an approval (F73).
+  round it: the deletion needs the operator's approval, and every host's ledger still holds the
+  old content under the same name, and refuses a new value without an approval unless it has
+  seen the deletion approval (F73).
 - **F48 (must).** Without `--base`, the verifier cannot see history; it says that the rotation
   check was skipped, rather than passing silently.
 
@@ -1238,7 +1243,12 @@ deploy host would decrypt it. A seal closes that gap the way a receipt does for 
   `mintmark seal` reads the file's names and content hash and decrypts nothing. The verifier
   checks seals as F14 describes, against the operator's key pinned on the host (F58) or read
   from the base ref in CI. A seal says *the operator approved this ciphertext*; it says nothing
-  about how the values were made, so it never stands in for a receipt.
+  about how the values were made, so it never stands in for a receipt, with one exception: a
+  **minted-file seal** (F34) replaces the receipt of a minted file whose minter key may have been
+  copied. It carries the replaced receipt's `minted_for`, `name` and `rotation` and identifies
+  that receipt, and the file keeps its identity and its rotation protection (F46, F73). `verify
+  --base` reports the switch, for unchanged content and a seal by an operator key from the base,
+  as vouched for by the operator: neither a rotation nor a deletion.
 - **F76 (must). Adopting Mintmark on an existing repository** means sealing its existing
   hand-written secret files once, every SOPS file of any format: `mintmark seal --all` finds and
   seals every secret file with no receipt or seal. The README's setup walkthrough
@@ -1306,16 +1316,23 @@ shell script would make the boundary only as good as the weakest script. So the 
   protection (F46), but CI can be bypassed (section 4.3). Each host therefore keeps a small
   ledger, `/var/lib/mintmark/ledger.json`, of what it last deployed: for each secret, its
   `minted_for` and `name` (or, for a sealed file, its path), its content hash, its `rotation`,
-  and its `minted_at` or `sealed_at`. No values. Before decrypting, `render` refuses:
+  and its `minted_at` or `sealed_at`. No values. A minted secret is known by its variable `name`
+  on the host, unique there (F14, check 9), so a secret moved to the host and later re-minted
+  under a new `minted_for` is still the same entry (issue #26). Before decrypting, `render` refuses:
   - a `rotation: forbidden` secret whose content differs from the ledger's, including one that
     was deleted and has come back with a new value;
+  - a forbidden secret whose new receipt says `rotation: allowed`, even with an approval (F46);
   - any secret whose receipt or seal is **older** than the one the host last deployed for it,
     which is a rollback to an earlier value (one that may since have been rotated because it
     leaked).
 
   Either passes only with the operator's signed approval for exactly that change (F83), which
   travels in the pull request, so a destroyed encryption key or a rolled-back secret needs the
-  operator's key, never only a merged change. A deleted secret stays in the ledger as a record.
+  operator's key, never only a merged change. A deleted secret stays in the ledger as a record,
+  marked retired once the host deploys its deletion approval (F47, F83); a retired name can be
+  used again freely. Deletion approvals live together in one folder of the repository and may be
+  pruned once every host that held the secret has deployed them: a new or rebuilt host never
+  needs one, and a host that missed one refuses a reuse until it is approved.
   A rebuilt host starts with an empty ledger and accepts what the repository holds, which is
   what rebuilding means.
 
@@ -1397,6 +1414,12 @@ shell script would make the boundary only as good as the weakest script. So the 
 
   For a sealed file, whose rollback the ledger also refuses, the approval names the file's
   `path` in place of `minted_for` and `name`.
+
+  A **deletion approval** (`mintmark accept` on a deleted forbidden secret) names the secret's
+  `minted_for`, `name` and the deleted content's hash, with a reason; it lives in the
+  repository's one folder of deletion approvals, not beside a file, and is required by CI only in
+  the change that deletes the secret (F47). Its plan says that the data the secret protects
+  becomes unreadable.
 
   CI (with `--base`) and `render` accept the change when the approval is signed by an operator
   key (from the base ref in CI; pinned on the host) and its `from_sha256` and `to_sha256` match
@@ -2199,7 +2222,7 @@ flowchart LR
 | Server-side request forgery | The minter makes no outbound requests (N7) |
 | **Compromise of the minter's host** | **Accepted risk.** An attacker controlling it sees values minted from then on and can sign arbitrary receipts. Not mitigated in v1. Previously minted secrets are not exposed, because the minter keeps no values and holds no decryption key. Run it on a host already trusted with comparable secrets |
 | Theft of the minter's TLS key, with native TLS (N22) | An attacker who can also intercept traffic sees tokens and ciphertext, never a value; a token mints only files the thief cannot decrypt; a forged response fails receipt verification against the pinned signing key (F58). Replace the certificate and key, and revoke tokens if interception is suspected (F24) |
-| Compromise of the signing key alone | An attacker with a copy can sign a receipt for a file holding a value they chose, dated any time, so a `valid-before` date does **not** protect against it. Rotate the key (F34) and remove the old one from every host's pinned file and from `allowed_signers`; then mint every `rotation: allowed` file it signed again. Known gap: a `rotation: forbidden` file it signed has no recovery path yet (F34); milestone 6 is to let the operator seal it instead (issue #28) |
+| Compromise of the signing key alone | An attacker with a copy can sign a receipt for a file holding a value they chose, dated any time, so a `valid-before` date does **not** protect against it. Rotate the key (F34) and remove the old one from every host's pinned file and from `allowed_signers`; then mint every `rotation: allowed` file it signed again. A `rotation: forbidden` file it signed cannot be minted again: the operator checks its content against a record from before the copy and seals it with a minted-file seal that keeps its identity and protection (F34, F72) |
 | A future quantum computer opens files copied from the repository today, by working out a private key from a public key in `.sops.yaml` | Post-quantum recipients by default; a classic recipient is refused unless the operator signs a policy allowing it, because SOPS lets the weakest recipient open the file (F66) |
 | A re-key used to slip in a changed value, or a recipient the operator did not choose | The receipt still binds every line but the recipients, so any value or setting change fails (F65); the new recipients must match an operator-signed `.sops.yaml` (F59, F67); the minter never re-keys and holds no key that could (N1) |
 | A recipient line broken on purpose, so the file verifies but will not decrypt | Denial of service only, never disclosure (F65). With `--base`, recipient lines may change only with the recipient set (F67); the host fails closed and keeps the old `.env` (F71) |
@@ -2732,6 +2755,12 @@ own changes are in `CHANGELOG.md`.
   network, since everything in a listed range may choose the client address (N5). A reload that
   points `tls` at new files loads them before applying anything, and is refused as a whole if
   they do not load (F30). Found in milestone 5's final review.
+  Deleting a `rotation: forbidden` secret needs the operator's signed deletion approval, which
+  also retires the name on each host's ledger, so it can be reused (F47, F73, F83, issues #27 and
+  #12). The host ledger knows a minted secret by its variable name on the host, so a move then a
+  re-mint does not escape it (F73, issue #26). A forbidden file whose minter key may have been
+  copied is vouched for with a minted-file seal that keeps its identity and protection (F34, F72,
+  issue #28). Decided while specifying milestone 6.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
