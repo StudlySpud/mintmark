@@ -53,11 +53,12 @@ requirement below says otherwise.
   `/readyz`; nothing is deleted.
 - Q (follow-up): How does a size or expiry warning reach the operator's monitors (Komodo, Gatus)?
   → A: `/readyz` carries a stable `warnings` list of fixed codes (`audit_file_large`,
-  `tls_certificate_expiring`), empty when all is well, and stays `200` and ready while it is
+  `audit_write_failing`, `tls_certificate_expiring`), empty when all is well, and stays `200` and ready while it is
   non-empty. A warning never fails `mintmark healthcheck`, so Docker and Komodo keep showing the
   container healthy and never restart it for one. The operator guide shows a second Gatus check on
   `/readyz` with the condition `len([BODY].warnings) == 0`, which alerts on any warning, beside the
   usual `[STATUS] == 200` check for readiness.
+- Q: When the minter cannot write `/data/audit.jsonl` (disk full, permissions), does it stop minting? → A: No. It keeps minting, the events still reach stdout, and `/readyz` carries the warning `audit_write_failing` from the failed write until a write succeeds, so the operator's warnings monitor alerts (FR-018; phase 4 review M1, operator, 2026-12-15).
 - Q: When the operator removes or expires the key that signed the policy in force, does a running minter keep that policy? → A: No. It drops it and is not ready until a policy signed by a trusted key loads; other bad reloads still keep the last good policy (FR-009, F41; phase 3 review H1).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -206,7 +207,7 @@ healthcheck` in the container in each state, with plain HTTP and with native TLS
 2. **Given** a ready minter, **When** `GET /readyz` is requested, **Then** it returns `200` with
    each check of N14 as `ok`, and the SHA-256 and signer of the loaded policy and `.sops.yaml`, and
    the policy's `serial` (F82), and a `warnings` list, empty unless a warning code applies
-   (`audit_file_large`, `tls_certificate_expiring`); **given** any failing check, `503` with that
+   (`audit_file_large`, `audit_write_failing`, `tls_certificate_expiring`); **given** any failing check, `503` with that
    check `failing` and the detail only in the log (N14). A warning alone never makes it `503`.
 3. **Given** the container, **When** `mintmark healthcheck` runs, **Then** it calls `/readyz` on the
    minter's own listen address, over TLS when `tls` is configured (trusting exactly the configured
@@ -253,7 +254,8 @@ and that no generated value appears in either at any log level.
 4. **Given** the minter restarts or its container is recreated, **Then** earlier audit events are
    still in `/data/audit.jsonl`, one JSON object per line (N20).
 5. **Given** the audit file cannot be written (disk full, permissions), **Then** the event still
-   goes to stdout, the failure is logged once, and minting continues.
+   goes to stdout, the failure is logged once, minting continues, and `/readyz` shows the warning
+   `audit_write_failing` (status still `200`) until a write to the file succeeds again.
 6. **Given** a request on a token route refused before a valid token is accepted (`401`, or `429`
    from the per-address or concurrency limit), **Then** it is recorded as a refused attempt in
    `/data/attempts.jsonl` and on stdout, never in `/data/audit.jsonl` (N18, N20).
@@ -469,6 +471,7 @@ each too-broad range.
   reporting the loaded policy's `serial`, and the SHA-256 and signer of the policy and
   `.sops.yaml`, the TLS certificate's expiry when TLS is on (F82), the size of
   `/data/audit.jsonl`, and a `warnings` list of fixed codes (`audit_file_large` past 100 MB,
+  `audit_write_failing` while the minter's last write to `/data/audit.jsonl` failed,
   `tls_certificate_expiring` within 14 days of expiry), empty otherwise. A warning MUST NOT make
   `/readyz` fail or `mintmark healthcheck` exit non-zero. Both endpoints MUST need no token and
   count against no rate limit.
@@ -497,7 +500,9 @@ each too-broad range.
   same lock discipline as the token store so the minter and an admin command can write at once
   (N20). `/data/audit.jsonl` MUST never be rotated or trimmed by Mintmark. `/data/attempts.jsonl`
   MUST be rotated when it reaches 10 MB (`attempts.jsonl.1` to `.5`, the oldest deleted). Failure
-  to write either file MUST NOT stop minting; it is logged once.
+  to write either file MUST NOT stop minting; it is logged once. While the minter's last write to
+  `/data/audit.jsonl` failed, `/readyz` MUST carry the warning `audit_write_failing`; the next
+  successful write clears it (FR-013).
 
 **Discovery (4.7)**
 

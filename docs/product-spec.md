@@ -1882,7 +1882,9 @@ Two kinds of problem, handled differently:
   push real records out, and normal use adds well under 1 MB a year. Refused attempts go to
   `/data/attempts.jsonl` instead, which is capped: at 10 MB it is renamed `attempts.jsonl.1`
   and so on, and only the newest 5 are kept. Both files are shared with the admin commands and
-  written under a lock.
+  written under a lock. A failed write never stops minting: the events still reach stdout, and
+  while the minter's last write to `/data/audit.jsonl` failed, `/readyz` carries the warning
+  `audit_write_failing`, so a monitor alerts without the minter going unready.
 
 ### 7.4 Deployment
 
@@ -2716,6 +2718,8 @@ own changes are in `CHANGELOG.md`.
   milestone 4 quickstart and in its final review. A running minter keeps its last valid policy on a bad reload only while
   the operator keys still trust that policy's signers; removing or expiring the signing key drops
   it, so the running minter matches a restarted one (F41). Found in milestone 5's phase 3 review.
+  A minter that cannot write `/data/audit.jsonl` keeps minting and shows `audit_write_failing`
+  in `/readyz`'s warnings until a write succeeds (N20). Found in milestone 5's phase 4 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

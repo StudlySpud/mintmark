@@ -101,6 +101,15 @@ func (l *Logger) record(file, level, event string, fields []Field) {
 	}
 }
 
+// AuditFailing reports whether this minter's last write to audit.jsonl failed: /readyz shows it
+// as the warning audit_write_failing until a write succeeds (FR-018, phase 4 review M1). Only the
+// minter's own writes count; an admin command's write to the file does not clear it.
+func (l *Logger) AuditFailing() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.failed[audit.AuditFile]
+}
+
 // Echo logs a line at any log level, on stdout only: the minter's echo of an admin command's
 // audit event, which the command wrote to audit.jsonl itself (research R6, phase 4 review L3).
 func (l *Logger) Echo(level, event string, fields ...Field) {

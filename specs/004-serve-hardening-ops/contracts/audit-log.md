@@ -71,4 +71,6 @@ rejected files (`policy_sha256`, `sops_config_sha256`), and `kept`: when a trust
 - `attempts.jsonl` rotates before an append that finds it at 10,485,760 bytes or more: `.4`→`.5`,
   … `.1`→`.2`, file→`.1`; the old `.5` is deleted.
 - A failed write is logged once as `audit_write_failed` (stdout, with the file name and the error
-  kind) until a write succeeds; minting continues.
+  kind) until a write succeeds; minting continues. While the minter's last write to `audit.jsonl`
+  failed, `/readyz` carries the warning `audit_write_failing` (health-and-status.md). A failing
+  `attempts.jsonl` is logged the same way but raises no warning.

@@ -149,12 +149,12 @@ client address.
 
 ### Tests for User Story 4
 
-- [ ] T034 [P] [US4] Write `TestHealth_US4_AC1_Healthz`, `TestHealth_US4_AC2_ReadyzShape` (strict parse of the contract shape, ready and each failing check; loaded hashes and serial; `warnings` empty, and `audit_file_large` with status still `200`), and `TestHealth_N16_Cheap` (1,000 requests, each under 50 ms, no rate limit touched), in `internal/serve/health_test.go`
+- [ ] T034 [P] [US4] Write `TestHealth_US4_AC1_Healthz`, `TestHealth_US4_AC2_ReadyzShape` (strict parse of the contract shape, ready and each failing check; loaded hashes and serial; `warnings` empty, and `audit_file_large` and `audit_write_failing` (set, then cleared by the next good write) with status still `200`), and `TestHealth_N16_Cheap` (1,000 requests, each under 50 ms, no rate limit touched), in `internal/serve/health_test.go`
 - [ ] T035 [P] [US4] Write `TestHealthcheck_US4_AC3` (exit 0 ready, 1 not ready, 1 unreachable, 2 usage; a warning keeps exit 0; listen on all interfaces is reached on loopback) in `cmd/mintmark/healthcheck_test.go`
 
 ### Implementation for User Story 4
 
-- [ ] T036 [US4] Implement `/healthz` and `/readyz` from in-memory state (data-model.md *Readiness report*), outside the request cap, in `internal/serve/health.go`
+- [ ] T036 [US4] Implement `/healthz` and `/readyz` from in-memory state (data-model.md *Readiness report*; `audit_write_failing` from `Logger.AuditFailing`), outside the request cap, in `internal/serve/health.go`
 - [ ] T037 [US4] Implement `mintmark healthcheck` (plain HTTP now; TLS in T044): the client as `serve.Healthcheck` in `internal/serve/healthcheck.go` (`net/http` is confined there), flags and output in `cmd/mintmark/healthcheck.go`, with `--help`
 - [ ] T038 [US4] Add the `HEALTHCHECK` of research R8 to `Dockerfile`, extend `TestDockerfile_FinalStage_N8` in `internal/archtest/dockerfile_test.go`, add the `healthcheck` to `examples/local/compose.yaml`, and make the CI `image` job wait for `healthy` in `.github/workflows/ci.yml`
 
