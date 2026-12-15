@@ -221,9 +221,21 @@ func Overlap(minter, operator []sshsig.Signer) []string {
 }
 
 // WriteAtomic writes data to path through a temporary file in the same directory: written,
-// synced, given mode, renamed over path, and the directory synced. A failure leaves path as it
-// was.
+// synced, given mode and, when path exists, its owner and group, renamed over path, and the
+// directory synced. A symbolic link at path is refused rather than replaced by a regular file,
+// which would leave its target stale. A failure leaves path as it was.
 func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
+	old, err := os.Lstat(path)
+	switch {
+	case err == nil && old.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link: give the path of the file it points to", path)
+	case err == nil && !old.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file", path)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	case err != nil:
+		old = nil
+	}
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -242,6 +254,11 @@ func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
 	}
 	if err := f.Chmod(mode); err != nil {
 		return err
+	}
+	if old != nil {
+		if err := keepOwner(f, old); err != nil {
+			return fmt.Errorf("%s: %v; nothing was written", path, err)
+		}
 	}
 	if err := f.Sync(); err != nil {
 		return err

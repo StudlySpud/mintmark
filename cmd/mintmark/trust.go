@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/client"
 	"github.com/StudlySpud/mintmark/internal/operator"
@@ -31,11 +32,12 @@ trust add pins a minter's signing key on a deploy host: it fetches the key from 
 (GET /v1/signing-key, no token), shows its name and fingerprint, and appends the minter's
 allowed_signers line to --out (the host's /etc/mintmark/allowed_signers) once --fingerprint
 equals the fingerprint, or once you answer yes on a terminal. Compare the fingerprint with
-mintmark signing-key show run on the minter's own host. It refuses a key already in the file and a
-name another key already uses. Plain http:// is refused except to this machine, unless
---allow-http or MINTMARK_ALLOW_HTTP=1 is given, and then warned of; --ca-file (or
-MINTMARK_CA_FILE) adds a private CA's certificates. Exit status: 0 added (or the dry run
-passed), 1 refused, 2 could not run. Runbook: docs/operator-guide.md, "Adding a host".
+mintmark signing-key show run on the minter's own host. The same line already there is nothing
+to do (exit 0); the key in another line, or its name used by another key, is refused. The file
+keeps its owner, group and mode; a symbolic link is refused. Plain http:// is refused except to
+this machine, unless --allow-http or MINTMARK_ALLOW_HTTP=1 is given, and then warned of;
+--ca-file (or MINTMARK_CA_FILE) adds a private CA's certificates. Exit status: 0 added, already
+there, or the dry run passed; 1 refused; 2 could not run. Runbook: docs/operator-guide.md, "Adding a host".
 
 trust add-operator adds an operator's public key to an operator signers file: a deploy host's pinned
 /etc/mintmark/operator_signers, or the repository's .mintmark/operator_signers. Shows the key's
@@ -179,10 +181,16 @@ func runTrustAdd(args []string, stdout, stderr io.Writer) int {
 	if fingerprint.set && fingerprint.value != mk.Fingerprint {
 		return fail(exitFailed, "the minter's key is %s, not the --fingerprint given (%s): it may not be\nthe minter you meant, or something between you and it changed the answer. Nothing was written", mk.Fingerprint, fingerprint.value)
 	}
+	for _, l := range strings.Split(string(data), "\n") {
+		if strings.TrimRight(l, " \t") == mk.Line {
+			fmt.Fprintf(stdout, "already pinned: the minter %s's key %s is in %s as this line; nothing to do\n", mk.Name, mk.Fingerprint, out.value)
+			return exitOK
+		}
+	}
 	for _, s := range existing {
 		switch {
 		case bytes.Equal(s.PublicKey.Marshal(), mk.Key.Marshal()):
-			return fail(exitFailed, "this key is already in %s (line %d); nothing was written", out.value, s.Line)
+			return fail(exitFailed, "this key is already in %s (line %d), but not as the line the minter gives\n(%s): fix that line by hand. Nothing was written", out.value, s.Line, mk.Line)
 		case s.HasPrincipal(mk.Name):
 			return fail(exitFailed, "the name %s is already used in %s (line %d) by another key, %s: a replaced\nsigning key is retired by its runbook first (docs/operator-guide.md, \"Replacing the minter's\nsigning key\"). Nothing was written", mk.Name, out.value, s.Line, sshsig.Fingerprint(s.PublicKey))
 		}
@@ -191,6 +199,14 @@ func runTrustAdd(args []string, stdout, stderr io.Writer) int {
 	plan.Add("trust", out.value, "the minter "+mk.Name+"'s key, for receipts (mintmark/v1) only")
 	if proceed, code := operator.Confirm(io, &plan, operator.ConfirmOptions{Yes: fingerprint.set, DryRun: dryRun.value}); !proceed {
 		return code
+	}
+	// The file may have changed while the key was fetched or the operator was asked: writing now
+	// would lose that change (phase 4 review L2).
+	if trustBeforeWrite != nil {
+		trustBeforeWrite()
+	}
+	if _, now, _, err := readSigners(out.value); err != nil || !bytes.Equal(now, data) {
+		return fail(exitCannotRun, "%s changed while waiting; nothing was written: run again", out.value)
 	}
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		data = append(data, '\n')
@@ -205,6 +221,9 @@ func runTrustAdd(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "added the minter %s's key %s to %s\n", mk.Name, mk.Fingerprint, out.value)
 	return exitOK
 }
+
+// trustBeforeWrite, when a test sets it, runs just before trust add re-reads the file to write.
+var trustBeforeWrite func()
 
 // fingerprintRule is an SSH key fingerprint as ssh-keygen -l prints it.
 var fingerprintRule = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)

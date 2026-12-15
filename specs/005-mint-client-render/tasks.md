@@ -157,7 +157,7 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
-- [ ] T031 [P] [US3] Rule tests in-process on ledger and secret fixtures: forbidden change refused (US3 AC1); move then re-mint under a new `minted_for` refused (AC2, #26); forbidden to allowed refused even with an approval (AC3); rollback refused (AC4); a matching approval passes once and not again (AC5); an approval with the wrong identity, hashes or an unpinned key does not pass; a sealed file's rollback; a returning `absent` secret with the same content passes (data-model.md `Host ledger` state transitions), in `internal/ledger/rules_test.go`
+- [ ] T031 [P] [US3] Rule tests in-process on ledger and secret fixtures: forbidden change refused (US3 AC1); move then re-mint under a new `minted_for` refused (AC2, #26); forbidden to allowed refused even with an approval (AC3); rollback refused (AC4); a matching approval passes once and not again (AC5); an approval with the wrong identity, hashes or an unpinned key does not pass; a sealed file's rollback; a returning `absent` secret with the same content passes (data-model.md `Host ledger` state transitions); the value rolled away from cannot come back unasked: the ledger keeps the newest `minted_at` ever deployed per secret, and anything not newer than that, other than the current value, needs an approval (phase 4 review I1; add the field to data-model.md `Host ledger`), in `internal/ledger/rules_test.go`
 - [ ] T032 [P] [US3] Command tests: `ledger accept` (refuses when nothing was refused, takes the lock, records `by_hand`, consumed once, binds the exact hash) (US3 AC6); `ledger show` text and JSON; `render` reporting "rotated (approved)" and "accepted by hand", in `cmd/mintmark/ledger_test.go`
 
 ### Implementation

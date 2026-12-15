@@ -72,9 +72,35 @@ func TestTrustAdd_US4(t *testing.T) {
 		t.Errorf("new file mode %v, want 0644", fi.Mode().Perm())
 	}
 
+	// The same line already there: nothing to do, exit 0, so a re-run setup script passes.
 	r = add("--fingerprint", fp)
-	wantCode(t, r, exitFailed, "already present")
-	wantOut(t, r, "already present", "already in")
+	wantCode(t, r, exitOK, "already pinned")
+	wantOut(t, r, "already pinned", "already pinned", "nothing to do")
+	if b, _ := os.ReadFile(out); string(b) != line+"\n" {
+		t.Errorf("a re-run changed the file:\n%s", b)
+	}
+
+	// The same key under another name: a conflict, exit 1.
+	key := line[strings.Index(line, "ssh-ed25519"):]
+	if err := os.WriteFile(out, []byte(`mint-09 namespaces="mintmark/v1" `+key+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = add("--fingerprint", fp)
+	wantCode(t, r, exitFailed, "same key, other name")
+	wantOut(t, r, "same key, other name", "already in", "fix that line by hand")
+
+	// The file changed while the key was fetched: nothing is written (phase 4 review L2).
+	if err := os.WriteFile(out, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trustBeforeWrite = func() { os.WriteFile(out, []byte("# edited meanwhile\n"), 0o644) }
+	r = add("--fingerprint", fp)
+	trustBeforeWrite = nil
+	wantCode(t, r, exitCannotRun, "changed meanwhile")
+	wantOut(t, r, "changed meanwhile", "changed while waiting", "run again")
+	if b, _ := os.ReadFile(out); string(b) != "# edited meanwhile\n" {
+		t.Errorf("the edit was lost:\n%s", b)
+	}
 
 	// The name used by another key: a file holding another key for mint-01, mode 0640, kept.
 	_, other := testkit.NewSigningKey(t)
