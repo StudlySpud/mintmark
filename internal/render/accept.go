@@ -24,8 +24,8 @@ type Acceptance struct {
 
 // PrepareAccept takes the lock and runs render's steps 2 to 5 for the secret target (a minted
 // secret's name, or a sealed file's repository path): it succeeds only when step 5 refuses that
-// secret and the refusal is one the operator may pass by hand. o.Out, o.Service and o.Include are
-// not used. The Result carries the failure, if any, with render's exit status.
+// secret and the refusal is one the operator may pass by hand. o.Service and o.Include give the
+// render's scope; o.Out is not used. The Result carries the failure, if any, with render's exit status.
 func PrepareAccept(o Options, target string) (*Acceptance, *Result) {
 	now := time.Now
 	if o.Now != nil {
@@ -64,7 +64,11 @@ func PrepareAccept(o Options, target string) (*Acceptance, *Result) {
 	default:
 		return nil, r.fail(ExitCannotRun, v.Failure.Check, v.Failure.Path, v.Failure.Hint, "%s", v.Failure.Message)
 	}
-	scope := slices.DeleteFunc(slices.Clone(v.Secrets), func(s verify.HostSecret) bool { return !s.Dotenv })
+	// The same scope as the render it unblocks (review L1): the forbidden-name rule depends on it.
+	scope, f := selectScope(v.Secrets, o)
+	if f != nil {
+		return nil, r.fail(ExitCannotRun, f.Check, f.Path, f.Hint, "%s", f.Detail)
+	}
 	in := map[string]bool{}
 	for _, s := range scope {
 		ls := LedgerSecret(s)
@@ -110,7 +114,7 @@ func findEntry(l *ledger.Ledger, r *ledger.Refusal) *ledger.Entry {
 // next render that sees that content passes it once.
 func (a *Acceptance) Commit() error {
 	a.l.AcceptedByHand = slices.DeleteFunc(a.l.AcceptedByHand, func(p ledger.Pending) bool { return p.Identity == a.Refusal.Identity })
-	a.l.AcceptedByHand = append(a.l.AcceptedByHand, ledger.Pending{Identity: a.Refusal.Identity, ToSHA256: a.Refusal.To, AcceptedAt: a.at})
+	a.l.AcceptedByHand = append(a.l.AcceptedByHand, ledger.Pending{Identity: a.Refusal.Identity, FromSHA256: a.Refusal.From, ToSHA256: a.Refusal.To, AcceptedAt: a.at})
 	if err := ledger.Write(a.path, a.l); err != nil {
 		return fmt.Errorf("cannot write the ledger %s: %v", a.path, err)
 	}

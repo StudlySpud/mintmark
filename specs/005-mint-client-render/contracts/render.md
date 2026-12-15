@@ -73,7 +73,8 @@ Never a value.
 ## `mintmark ledger accept` (F73 break glass)
 
 ```text
-mintmark ledger accept --dir <folder> [--repo <dir>] [--ledger <file>]
+mintmark ledger accept --dir <folder> [--service <service> [--include <file> ...]]
+                       [--repo <dir>] [--ledger <file>]
                        [--allowed-signers <file>] [--operator-signers <file>]
                        [--yes | --dry-run] <NAME | path of a sealed file>
 ```
@@ -84,7 +85,8 @@ for the forbidden-name rule. Flags come before the NAME or path. Every refusal c
 hand, including a forbidden secret whose receipt now says `allowed`, which no signed approval
 can pass. Shows the identity, the ledger's and the new content hash and
 times, and the receipt's or seal's details; asks `Proceed? [y/N]` on a terminal (`--yes` skips;
-neither and no terminal refuses). Records `{identity, to_sha256, accepted_at}` in the ledger's
+neither and no terminal refuses). `--service` and `--include` give the same scope as the refused render. Records
+`{identity, from_sha256, to_sha256, accepted_at}` in the ledger's
 `accepted_by_hand` list; the next `render` that sees that exact content passes it, records it
 as "accepted by hand at <time>", and removes the pending item. Exit status as `render`.
 

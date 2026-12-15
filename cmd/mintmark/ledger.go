@@ -16,7 +16,8 @@ func init() {
 	subcommands["ledger"] = runLedger
 }
 
-const ledgerUsage = `usage: mintmark ledger accept --dir <folder> [--repo <dir>] [--ledger <file>]
+const ledgerUsage = `usage: mintmark ledger accept --dir <folder> [--service <service> [--include <file> ...]]
+                              [--repo <dir>] [--ledger <file>]
                               [--allowed-signers <file>] [--operator-signers <file>]
                               [--yes | --dry-run] <NAME | path of a sealed file>
        mintmark ledger show [--ledger <file>] [--json]
@@ -27,7 +28,8 @@ forbidden secret turned allowed, a forbidden secret's name taken by a hand-writt
 records that you, at this host, accept exactly the content the repository now holds. The next
 render passes it once and records it as accepted by hand. It verifies the repository with the
 pinned keys first, shows the secret, what the ledger holds and what would replace it, and asks
-on a terminal (--yes skips; --dry-run only shows). A secret render would deploy anyway is
+on a terminal (--yes skips; --dry-run only shows). Give the refused render's --dir, --service
+and --include. The acceptance passes only the change from what the ledger holds now. A secret render would deploy anyway is
 refused: there is nothing to accept. Prefer a signed approval (mintmark accept on the operator's
 workstation) when there is time: it is reviewed in the repository.
 
@@ -53,9 +55,12 @@ func runLedger(args []string, stdout, stderr io.Writer) int {
 
 func runLedgerAccept(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark ledger accept", flag.ContinueOnError)
-	var dir, repo, allowed, opSigners, ledgerPath onceString
+	var dir, service, repo, allowed, opSigners, ledgerPath onceString
 	var yes, dryRun onceBool
+	var include listValue
 	fs.Var(&dir, "dir", "the host's folder of secret files, as given to render")
+	fs.Var(&service, "service", "the service, as given to render")
+	fs.Var(&include, "include", "a sealed dotenv file, as given to render (with --service; repeatable)")
 	fs.Var(&repo, "repo", "the top of the Git checkout (default: the one holding the current directory)")
 	fs.Var(&allowed, "allowed-signers", "the pinned minter keys (default "+hostAllowedSigners+")")
 	fs.Var(&opSigners, "operator-signers", "the pinned operator keys (default "+hostOperatorSigners+")")
@@ -72,11 +77,13 @@ func runLedgerAccept(args []string, stdout, stderr io.Writer) int {
 		return usageErr("name one secret: a minted secret's NAME, or a sealed file's path")
 	case dir.value == "":
 		return usageErr("--dir is required")
+	case len(include.values) > 0 && service.value == "":
+		return usageErr("--include goes with --service")
 	case yes.value && dryRun.value:
 		return usageErr("--yes and --dry-run do not go together")
 	}
 	o := render.Options{AllowedSigners: orDefault(allowed, hostAllowedSigners), OperatorSigners: orDefault(opSigners, hostOperatorSigners),
-		Ledger: orDefault(ledgerPath, ledger.DefaultPath)}
+		Ledger: orDefault(ledgerPath, ledger.DefaultPath), Service: service.value}
 	top, err := checkoutTop(repo.value)
 	if err != nil {
 		return usageErr("%v", err)
@@ -84,6 +91,13 @@ func runLedgerAccept(args []string, stdout, stderr io.Writer) int {
 	o.Repo = top
 	if o.Dir, err = inCheckout(top, dir.value); err != nil {
 		return usageErr("--dir %v", err)
+	}
+	for _, inc := range include.values {
+		p, err := inCheckout(top, inc)
+		if err != nil {
+			return usageErr("--include %v", err)
+		}
+		o.Include = append(o.Include, p)
 	}
 	target := rest[0]
 	if strings.ContainsAny(target, "/.") {

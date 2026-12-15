@@ -32,7 +32,7 @@ Becomes `docs/reference/ledger-format.md`. Replaceable state, like the minter's 
     }
   ],
   "accepted_by_hand": [
-    {"identity": "MYAPP_DATA_KEY", "to_sha256": "77ab...0c19", "accepted_at": "2026-12-15T10:05:00Z"}
+    {"identity": "MYAPP_DATA_KEY", "from_sha256": "9f2c...e41a", "to_sha256": "77ab...0c19", "accepted_at": "2026-12-15T10:05:00Z"}
   ]
 }
 ```
@@ -47,6 +47,7 @@ Becomes `docs/reference/ledger-format.md`. Replaceable state, like the minter's 
 | `content_sha256` | 64 lowercase hex |
 | `signed_at` | the receipt's `minted_at` (kept by a minted-file seal) or the seal's `sealed_at` |
 | `newest_signed_at` | the newest `signed_at` ever deployed for this identity, never before `signed_at`: anything older than it, other than the current content, is a rollback and needs an approval (phase 4 review I1) |
+| `accepted_by_hand` items | `identity`, `from_sha256` (what the ledger held when accepted), `to_sha256`, `accepted_at`: passes exactly that change, once; dropped as soon as the identity's recorded content changes by any route (phase 6 review M1) |
 | `status` | `present`, `absent` (no longer in the repository, still constraining) or `retired` (a deletion approval was deployed: no longer constrains) |
 | `changed_at` | when this entry last changed, UTC |
 | `how` | how the current content was accepted: `deployed` (new or unchanged), `approval` (a signed approval), `by_hand` (`ledger accept`) |

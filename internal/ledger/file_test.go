@@ -23,7 +23,7 @@ func sample() *Ledger {
 			{Kind: KindMinted, Name: "MYAPP_DATA_KEY", MintedFor: "app-host-01", Service: "myapp", Rotation: "forbidden",
 				Path: "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops", ContentSHA256: h1, SignedAt: t0, NewestSignedAt: t0, Status: StatusPresent, ChangedAt: t1, How: HowApproval},
 		},
-		AcceptedByHand: []Pending{{Identity: "MYAPP_DATA_KEY", ToSHA256: h2, AcceptedAt: t1}},
+		AcceptedByHand: []Pending{{Identity: "MYAPP_DATA_KEY", FromSHA256: h1, ToSHA256: h2, AcceptedAt: t1}},
 	}
 }
 
@@ -64,6 +64,7 @@ func TestLedger_Strict(t *testing.T) {
 		"out of order":       strings.Replace(strings.Replace(good, `"kind": "minted"`, `"kind": "TMP"`, 1), `"kind": "sealed"`, `"kind": "minted"`, 1),
 		"no entries":         `{"version":1,"accepted_by_hand":[]}`,
 		"bad pending":        strings.Replace(good, `"to_sha256": "`+h2, `"to_sha256": "x`, 1),
+		"pending no from":    strings.Replace(good, `"from_sha256": "`+h1+`",`, ``, 1),
 	} {
 		if _, err := Parse([]byte(bad)); err == nil {
 			t.Errorf("%s: parsed", name)

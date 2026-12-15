@@ -78,6 +78,7 @@ func (e *Entry) Identity() string {
 // Pending is an acceptance by hand (mintmark ledger accept) not yet used by a render.
 type Pending struct {
 	Identity   string
+	FromSHA256 string // what the ledger held when it was accepted: it passes only that change
 	ToSHA256   string
 	AcceptedAt time.Time
 }
@@ -119,6 +120,7 @@ type jsonEntry struct {
 
 type jsonPending struct {
 	Identity   string `json:"identity"`
+	FromSHA256 string `json:"from_sha256"`
 	ToSHA256   string `json:"to_sha256"`
 	AcceptedAt string `json:"accepted_at"`
 }
@@ -177,10 +179,10 @@ func Parse(data []byte) (*Ledger, error) {
 	}
 	for i, jp := range j.AcceptedByHand {
 		at, err := parseTime("accepted_at", jp.AcceptedAt)
-		if err != nil || jp.Identity == "" || len(jp.Identity) > 512 || !hexHash.MatchString(jp.ToSHA256) {
-			return nil, bad("accepted_by_hand item %d is not an identity, a to_sha256 and an accepted_at", i+1)
+		if err != nil || jp.Identity == "" || len(jp.Identity) > 512 || !hexHash.MatchString(jp.FromSHA256) || !hexHash.MatchString(jp.ToSHA256) {
+			return nil, bad("accepted_by_hand item %d is not an identity, a from_sha256, a to_sha256 and an accepted_at", i+1)
 		}
-		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: jp.Identity, ToSHA256: jp.ToSHA256, AcceptedAt: at})
+		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: jp.Identity, FromSHA256: jp.FromSHA256, ToSHA256: jp.ToSHA256, AcceptedAt: at})
 	}
 	return l, nil
 }
@@ -263,7 +265,7 @@ func (l *Ledger) Marshal() []byte {
 			NewestSigned: e.NewestSignedAt.UTC().Format(timeLayout), Status: e.Status, ChangedAt: e.ChangedAt.UTC().Format(timeLayout), How: e.How})
 	}
 	for _, p := range l.AcceptedByHand {
-		j.AcceptedByHand = append(j.AcceptedByHand, jsonPending{Identity: p.Identity, ToSHA256: p.ToSHA256,
+		j.AcceptedByHand = append(j.AcceptedByHand, jsonPending{Identity: p.Identity, FromSHA256: p.FromSHA256, ToSHA256: p.ToSHA256,
 			AcceptedAt: p.AcceptedAt.UTC().Format(timeLayout)})
 	}
 	b, err := json.MarshalIndent(j, "", "  ")

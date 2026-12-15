@@ -75,6 +75,20 @@ func (r *Refusal) Error() string { return r.Detail }
 // scope, so that a sealed file defining a name that a forbidden minted secret still holds is
 // caught (the name moved out of its minted file).
 func (l *Ledger) Judge(s Secret, at time.Time, inScope func(kind, identity string) bool) (string, *Refusal) {
+	var before string
+	if old := l.find(s.Kind, s.Identity()); old != nil && old.Status != StatusRetired {
+		before = old.ContentSHA256
+	}
+	status, r := l.judge(s, at, inScope)
+	if r == nil && before != s.ContentSHA256 {
+		// The identity's content changed, by whatever route: an acceptance by hand made for the
+		// content it held before no longer applies, and must not pass a later change (review M1).
+		l.AcceptedByHand = slices.DeleteFunc(l.AcceptedByHand, func(p Pending) bool { return p.Identity == s.Identity() })
+	}
+	return status, r
+}
+
+func (l *Ledger) judge(s Secret, at time.Time, inScope func(kind, identity string) bool) (string, *Refusal) {
 	id := s.Identity()
 	old := l.find(s.Kind, id)
 	e := Entry{Kind: s.Kind, Path: s.Path, ContentSHA256: s.ContentSHA256, SignedAt: s.SignedAt, NewestSignedAt: s.SignedAt,
@@ -82,10 +96,16 @@ func (l *Ledger) Judge(s Secret, at time.Time, inScope func(kind, identity strin
 	if s.Kind == KindMinted {
 		e.Name, e.MintedFor, e.Service, e.Rotation = s.Name, s.MintedFor, s.Service, s.Rotation
 	}
-	if r := l.nameHeld(s, inScope); r != nil {
+	byHand, r := l.nameHeld(s, inScope)
+	if r != nil {
 		return "", r
 	}
 	if old == nil || old.Status == StatusRetired {
+		if byHand {
+			e.How = HowByHand
+			l.Put(e)
+			return ReportByHand, nil
+		}
 		l.Put(e)
 		return ReportNew, nil
 	}
@@ -99,7 +119,7 @@ func (l *Ledger) Judge(s Secret, at time.Time, inScope func(kind, identity strin
 	// Forbidden never becomes allowed, whatever an approval says (F46, #26); only the operator at
 	// the host can pass it, by hand.
 	if old.Kind == KindMinted && old.Rotation == receipt.RotationForbidden && s.Rotation == receipt.RotationAllowed {
-		if l.takePending(id, s.ContentSHA256) {
+		if l.takePending(id, old.ContentSHA256, s.ContentSHA256) {
 			e.How = HowByHand
 			l.Put(e)
 			return ReportByHand, nil
@@ -148,7 +168,7 @@ func (l *Ledger) Judge(s Secret, at time.Time, inScope func(kind, identity strin
 		l.Put(e)
 		return ReportApproved, nil
 	}
-	if l.takePending(id, s.ContentSHA256) {
+	if l.takePending(id, old.ContentSHA256, s.ContentSHA256) {
 		e.How = HowByHand
 		l.Put(e)
 		return ReportByHand, nil
@@ -175,28 +195,31 @@ func approvalMatches(a *Approval, old *Entry, s Secret) bool {
 // nameHeld refuses a sealed file that defines a name a forbidden minted secret still holds on this
 // host while that secret is not deployed in this render: it would replace the forbidden value
 // without an approval. Retiring the name (a deletion approval) frees it.
-func (l *Ledger) nameHeld(s Secret, inScope func(kind, identity string) bool) *Refusal {
+func (l *Ledger) nameHeld(s Secret, inScope func(kind, identity string) bool) (byHand bool, r *Refusal) {
 	if s.Kind != KindSealed {
-		return nil
+		return false, nil
 	}
 	for _, n := range s.Variables {
 		e := l.Minted(n)
 		if e == nil || e.Status == StatusRetired || e.Rotation != receipt.RotationForbidden || inScope(KindMinted, n) {
 			continue
 		}
-		if l.takePending(n, s.ContentSHA256) {
+		if l.takePending(n, e.ContentSHA256, s.ContentSHA256) {
+			byHand = true
 			continue
 		}
-		return &Refusal{Identity: n, Path: s.Path, Rule: "forbidden-name", ByHand: true, From: e.ContentSHA256, To: s.ContentSHA256,
+		return false, &Refusal{Identity: n, Path: s.Path, Rule: "forbidden-name", ByHand: true, From: e.ContentSHA256, To: s.ContentSHA256,
 			Detail: fmt.Sprintf("%s defines %s, which this host deployed as a rotation: forbidden secret (%s): a hand-written file cannot take over a forbidden secret's name. Retire the name with a deletion approval, or accept it by hand on this host",
 				s.Path, n, e.Path)}
 	}
-	return nil
+	return byHand, nil
 }
 
-// takePending uses up a pending acceptance by hand for identity and exactly this content.
-func (l *Ledger) takePending(identity, to string) bool {
-	i := slices.IndexFunc(l.AcceptedByHand, func(p Pending) bool { return p.Identity == identity && p.ToSHA256 == to })
+// takePending uses up a pending acceptance by hand for identity and exactly this change.
+func (l *Ledger) takePending(identity, from, to string) bool {
+	i := slices.IndexFunc(l.AcceptedByHand, func(p Pending) bool {
+		return p.Identity == identity && p.FromSHA256 == from && p.ToSHA256 == to
+	})
 	if i < 0 {
 		return false
 	}

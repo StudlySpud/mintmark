@@ -184,16 +184,36 @@ func TestRules_US3(t *testing.T) {
 	})
 	t.Run("by hand passes once", func(t *testing.T) {
 		l := deployed(t, minted("forbidden", hA, tA))
-		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: "MYAPP_DATA_KEY", ToSHA256: hC, AcceptedAt: now})
+		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: "MYAPP_DATA_KEY", FromSHA256: hA, ToSHA256: hC, AcceptedAt: now})
 		_, r := judge(t, l, minted("forbidden", hB, tB)) // other content than accepted
 		wantRefused(t, r, "forbidden")
-		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: "MYAPP_DATA_KEY", ToSHA256: hB, AcceptedAt: now})
+		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: "MYAPP_DATA_KEY", FromSHA256: hC, ToSHA256: hB, AcceptedAt: now})
+		_, r = judge(t, l, minted("forbidden", hB, tB)) // accepted from another value than the ledger holds
+		wantRefused(t, r, "forbidden")
+		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: "MYAPP_DATA_KEY", FromSHA256: hA, ToSHA256: hB, AcceptedAt: now})
 		if st, r := judge(t, l, minted("forbidden", hB, tB)); r != nil || st != ReportByHand || l.Minted("MYAPP_DATA_KEY").How != HowByHand {
 			t.Fatalf("by hand: %q %v", st, r)
 		}
-		if len(l.AcceptedByHand) != 1 || l.AcceptedByHand[0].ToSHA256 != hC {
-			t.Fatalf("pending after use: %+v", l.AcceptedByHand)
+		if len(l.AcceptedByHand) != 0 {
+			t.Fatalf("pending left after the content changed: %+v", l.AcceptedByHand)
 		}
+	})
+	t.Run("review M1: an unused acceptance cannot pass a later rollback", func(t *testing.T) {
+		// Deploy X; accept Y by hand; Y arrives with an approval instead; Z is approved; Y comes back
+		// with no approval: a rollback, refused.
+		l := deployed(t, minted("forbidden", hA, tA))
+		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: "MYAPP_DATA_KEY", FromSHA256: hA, ToSHA256: hB, AcceptedAt: now})
+		if st, r := judge(t, l, approve(minted("forbidden", hB, tB), hA)); r != nil || st != ReportApproved {
+			t.Fatalf("Y approved: %q %v", st, r)
+		}
+		if len(l.AcceptedByHand) != 0 {
+			t.Fatalf("the acceptance outlived the change it was for: %+v", l.AcceptedByHand)
+		}
+		if st, r := judge(t, l, approve(minted("forbidden", hC, tC), hB)); r != nil || st != ReportApproved {
+			t.Fatalf("Z approved: %q %v", st, r)
+		}
+		_, r := judge(t, l, minted("forbidden", hB, tB))
+		wantRefused(t, r, "rollback")
 	})
 	t.Run("a hand-written file takes a forbidden name", func(t *testing.T) {
 		l := deployed(t, minted("forbidden", hA, tA))

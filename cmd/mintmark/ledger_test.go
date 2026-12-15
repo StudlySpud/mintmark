@@ -151,3 +151,36 @@ func TestLedger_US3_AC4_Rollback(t *testing.T) {
 		t.Fatalf("after accept: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
 	}
 }
+
+// TestLedger_Review6_L1_Scope: a render scoped with --service and --include refused as
+// forbidden-name can be accepted by hand with the same scope.
+func TestLedger_Review6_L1_Scope(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "alpha", "ALPHA_KEY", "forbidden")
+	e.mint(t, "beta", "BETA_KEY", "allowed")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+	}
+	// Another recipient set for the hand-written file, so verify's own duplicate check (same
+	// recipients) does not apply and the minted file stays: only the scope hides it.
+	_, other := testkit.NewAgeKey(t, true)
+	e.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/extra/`, Age: []string{e.h.Recipient, other}},
+		testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{e.h.Recipient}})
+	testkit.SignFile(t, e.r, ".sops.yaml", e.op.Signer(), testkit.NSSops)
+	inc := renderDir + "/extra/mail.env.sops"
+	e.sealed(t, inc, "ALPHA_KEY")
+	scoped := []string{"--service", "beta", "--include", e.r.Path(inc)}
+	res := e.render(t, scoped...)
+	if res.Code != 1 || !strings.Contains(string(res.Stderr), "cannot take over a forbidden secret's name") {
+		t.Fatalf("scoped render: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if res := e.ledgerCmd(t, "accept", "--yes", "ALPHA_KEY"); res.Code != 1 {
+		t.Errorf("unscoped accept (the minted file in scope: nothing refused): exit %d\n%s", res.Code, res.Stderr)
+	}
+	if res := e.ledgerCmd(t, append(append([]string{"accept", "--yes"}, scoped...), "ALPHA_KEY")...); res.Code != 0 {
+		t.Fatalf("scoped accept: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
+	if res := e.render(t, scoped...); res.Code != 0 || !strings.Contains(string(res.Stdout), "accepted by hand") {
+		t.Fatalf("after accept: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+	}
+}
