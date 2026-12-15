@@ -861,8 +861,11 @@ or a recipient unless the operator signed it.
 
 - **F41 (must).** At startup and on every reload, a policy without a valid operator signature is
   rejected. On a reload, the minter keeps serving with the last valid policy and logs a
-  `policy_rejected` audit event. With no valid policy at all, it serves nothing and `/readyz`
-  fails.
+  `policy_rejected` audit event, but only while the operator keys still trust the keys that
+  signed that policy and its `.sops.yaml`. Once one of them is removed, past its `valid-before`,
+  or the operator key file is empty or unreadable, the minter drops the policy and is not ready
+  until a policy signed by a trusted key loads, as a restart would be. With no valid policy at
+  all, it serves nothing and `/readyz` fails.
 - **F42 (must).** For hosts using `sops_config`, `.sops.yaml` must carry a valid operator
   signature too (`.sops.yaml.sig`, namespace `mintmark-sops/v1`). Otherwise an unsigned file would
   decide who can decrypt, and the policy signature would guard only half of the trust decision.
@@ -1626,7 +1629,7 @@ and never includes internal paths, stack traces or configuration.
 | Input | Location | Notes |
 |---|---|---|
 | Operational settings | `/config/mintmark.yaml`, read-only mount | Unsigned. Path overridable with `MINTMARK_CONFIG` |
-| Policy | `/config/policy.yaml` and `/config/policy.yaml.sig`, read-only mount | Operator-signed (section 4.8). Mounted from the repository's `.mintmark/` (F38), or copied in |
+| Policy | `--policy`, default `/config/policy.yaml`, with `<policy>.sig` beside it, read-only | Operator-signed (section 4.8). The reference entry (7.4) reads it from the repository mounted read-only at `/repo`, `--policy /repo/.mintmark/policy.yaml` (F38); or copied in |
 | Integrating repo's `.sops.yaml` | `.sops.yaml` and `.sops.yaml.sig`, read-only mount, path in the policy | Only for hosts using `sops_config`; operator-signed |
 | Data directory | `/data`, read-write volume | Token store, trusted operator public keys, generated signing key |
 | Signing key (optional) | File path in configuration | Supplied instead of generated |
@@ -1669,8 +1672,9 @@ repository: acme/infra   # the repository whose signed policy it serves (F86)
 listen: ":8080"
 
 # Requests arriving from these addresses may set X-Forwarded-For / X-Forwarded-Proto.
-# From anywhere else those headers are ignored.
-trusted_proxies: ["10.0.0.0/8"]
+# From anywhere else those headers are ignored. List the reverse proxy's own address:
+# everything in a listed range may choose the client address the minter records.
+trusted_proxies: ["10.0.0.5/32"]
 
 # Optional native TLS, for use without a reverse proxy.
 # tls: { cert_file: /config/tls.crt, key_file: /config/tls.key }
@@ -1716,7 +1720,7 @@ Two kinds of problem, handled differently:
 - **N4 (must).** Token comparison in constant time, against hashes.
 - **N5 (must). Rate limits** per token, globally, and for authentication failures per client
   address (the real address from `X-Forwarded-For` only when the request came from a trusted
-  proxy).
+  proxy). An address is blocked only by its own failures, never by other addresses'.
 - **N6 (must).** Request read timeout, total timeout, and a cap on concurrent requests.
 - **N7 (must). No outbound network access needed.** The minter never calls out. It can and
   should run on a network with no egress, which also rules out server-side request forgery by
@@ -1850,7 +1854,8 @@ Two kinds of problem, handled differently:
 
 - **N17 (must).** Logs go to **stdout** as JSON lines, one event per line, so any container
   platform's log view (Komodo, `docker logs`, a log shipper) shows them without configuration.
-- **N18 (must).** Every mint request, successful or not, produces exactly one **audit** event:
+- **N18 (must).** Every mint request made with a valid token, successful or not, produces exactly
+  one **audit** event:
 
   ```json
   {"ts":"2026-12-03T04:05:06Z","level":"info","event":"mint","outcome":"minted",
@@ -1862,11 +1867,28 @@ Two kinds of problem, handled differently:
   ```
 
   `outcome` is one of `minted`, `validated` (dry run), `refused` (with the error code) or
-  `failed`.
+  `failed`. A token that keeps retrying past its rate limit is the one exception to one event
+  per request: its first `per_token_per_minute` refusals in a minute are recorded one by one,
+  and the rest are counted into one summary audit event per token per minute, so a retry loop
+  cannot grow the never-rotated audit file faster than the limits allow.
+
+  A request refused **before a valid token is accepted** (`401`, or a `429` from the
+  per-address or concurrency limits) is a **refused attempt**, recorded separately so that
+  anyone on the network cannot flood the audit record. Each client address's first few refused
+  attempts in a minute (as many as `auth_failures_per_ip_per_minute`) are recorded one by one;
+  after that, one summary event per address per minute gives the count, so a flood of junk
+  tokens writes a few lines a minute, not one per request.
 - **N19 (must).** Token administration (create, revoke), operator-key changes, configuration
   reloads and rejected policies are audit events too.
 - **N20 (should).** Audit events are also appended to `/data/audit.jsonl`, so a record survives a
-  container being recreated even where stdout logs are not kept.
+  container being recreated even where stdout logs are not kept. That file is **never rotated or
+  trimmed by the minter**: only a valid token or the operator can add to it, so outsiders cannot
+  push real records out, and normal use adds well under 1 MB a year. Refused attempts go to
+  `/data/attempts.jsonl` instead, which is capped: at 10 MB it is renamed `attempts.jsonl.1`
+  and so on, and only the newest 5 are kept. Both files are shared with the admin commands and
+  written under a lock. A failed write never stops minting: the events still reach stdout, and
+  while the minter's last write to `/data/audit.jsonl` failed, `/readyz` carries the warning
+  `audit_write_failing`, so a monitor alerts without the minter going unready.
 
 ### 7.4 Deployment
 
@@ -1874,8 +1896,9 @@ Two kinds of problem, handled differently:
   semantic versioning. **No floating tag** (`latest`, `1`) is published, so a deployment always
   names an exact version and an update is a deliberate change.
 - **N22 (must).** Designed to sit behind a reverse proxy: plain HTTP by default, correct
-  handling of `X-Forwarded-For` and `X-Forwarded-Proto` from trusted proxies only, and an optional
-  path prefix. **Native TLS is supported too**, for use without a proxy (`tls:` in
+  handling of `X-Forwarded-For` and `X-Forwarded-Proto` from trusted proxies only. The minter
+  always serves at `/`; to serve it under a sub-path such as `/mintmark/`, the proxy strips the
+  prefix, as every mainstream proxy can. **Native TLS is supported too**, for use without a proxy (`tls:` in
   `mintmark.yaml`, section 6.2), and reloads a renewed certificate and key without a restart
   (F30). The two are equal choices for whoever deploys it, and the README documents both. How
   the operator exposes it, and what protection sits in front, is outside the minter's design.
@@ -1917,16 +1940,15 @@ services:
     mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
     memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
     tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]  # the private copy of .sops.yaml
+    command: ["serve", "--policy", "/repo/.mintmark/policy.yaml"]
     ports:
       - "8080:8080"
-    volumes:
-      - ./config/mintmark/mintmark.yaml:/config/mintmark.yaml:ro
-      - ../../.mintmark/policy.yaml:/config/policy.yaml:ro
-      - ../../.mintmark/policy.yaml.sig:/config/policy.yaml.sig:ro
-      - ../../.sops.yaml:/repo/.sops.yaml:ro
-      - ../../.sops.yaml.sig:/repo/.sops.yaml.sig:ro
+    volumes:                                    # directories, not single files: a file replaced
+                                                #   under a single-file mount is never seen (F30)
+      - ./config/mintmark:/config:ro            # mintmark.yaml, and the TLS pair for native TLS
+      - ../..:/repo:ro                          # the repository: signed policy and .sops.yaml
       - ./data/mintmark:/data
-    healthcheck:                                # from milestone 5 (N15); leave it out before
+    healthcheck:                                # mintmark healthcheck (N15)
       test: ["CMD", "/mintmark", "healthcheck"]
       interval: 60s
       timeout: 5s
@@ -2456,9 +2478,9 @@ with minting rather than after it.
    timeouts and concurrency caps (N5, N6), response
    headers (N9), health endpoints (7.2), logs and the audit log (7.3), configuration reload
    (F30), API discovery (4.7), and reporting the loaded trust files (F82). When
-   `trusted_proxies` starts to act, a range that trusts nearly every address (such as `0.0.0.0/0`
-   or `::/0`) must be refused or warned about, since any client could then set the forwarded
-   address and escape the per-address limit; milestone 4 only parses the field.
+   `trusted_proxies` starts to act, a range that trusts nearly every address (IPv4 wider than /8,
+   IPv6 wider than /16, such as `0.0.0.0/0` or `::/0`) is refused, at startup and at reload,
+   since any client could then set the forwarded address and escape the per-address limit; milestone 4 only parses the field.
 6. **`mintmark mint`, the client, and `mintmark render`, the deploy step,** with the host
    ledger, its lock and break glass, the secrets index (F81), and `mintmark trust add` (4.10,
    4.14). With this milestone the local test kit runs the
@@ -2665,8 +2687,8 @@ own changes are in `CHANGELOG.md`.
   than distroless with hand-copied `ssh-keygen` libraries: mainstream, updated packages over a
   smaller but hand-maintained image; the hardening stays in how it runs (N8, section 7.4).
   Its Debian packages are a named exception to pinning, and base images update monthly, with
-  digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses or warns
-  about a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
+  digest-only bumps merging automatically on a green build (N10). Milestone 5 refuses
+  a `trusted_proxies` range that trusts nearly every address (section 14). Decided while
   starting milestone 4. The policy names its repository, checked by `verify` (`--repository`,
   required with `--base`) and the minter (`repository` in `mintmark.yaml`), and shown by
   `policy check`, so a
@@ -2687,11 +2709,29 @@ own changes are in `CHANGELOG.md`.
   signing key protects only against a lost or retired key, never a copied one, which can
   backdate `minted_at`: a copied key is removed and its rotatable files re-minted, and its
   `rotation: forbidden` files are a known gap (F34, threat table). Found in the milestone 4
-  phase 8 review. The 7.4 compose entry's `healthcheck` is marked as arriving with
+  phase 8 review. A `trusted_proxies` range wider than /8 (IPv4) or /16 (IPv6) is refused, with
+  no override (section 14, issue #24); the path prefix of N22 is left to the reverse proxy, so the
+  minter always serves at `/` (N22). The audit record is split so a flood cannot erase it:
+  events made with a valid token and admin changes go to `/data/audit.jsonl`, never rotated;
+  refused attempts before a valid token go to a capped, rotating `/data/attempts.jsonl`, and a
+  flood is summarised once a minute per address (N18, N20). Decided while specifying milestone 5. The 7.4 compose entry's `healthcheck` is marked as arriving with
   `mintmark healthcheck` in milestone 5 (N15). A forbidden secret replaced in one change, at
   its old path or under another host with the same name, is judged as its
   rotation, and a rotation never turns `forbidden` into `allowed` (F46, F47). Found walking the
-  milestone 4 quickstart and in its final review.
+  milestone 4 quickstart and in its final review. A running minter keeps its last valid policy on a bad reload only while
+  the operator keys still trust that policy's signers; removing or expiring the signing key drops
+  it, so the running minter matches a restarted one (F41). Found in milestone 5's phase 3 review.
+  A minter that cannot write `/data/audit.jsonl` keeps minting and shows `audit_write_failing`
+  in `/readyz`'s warnings until a write succeeds (N20). Found in milestone 5's phase 4 review.
+  A token's rate-limit refusals past its first few a minute are summarised per token per minute
+  in the audit file (N18), and an address is blocked only by its own failed logins (N5). Found in
+  milestone 5's phase 5 review. The reference compose entry (7.4) mounts directories, the repository
+  read-only at `/repo` with the policy read from there, since a file replaced under a single-file
+  mount is never seen by a reload (F30). Found while documenting milestone 5.
+  The `trusted_proxies` example in 6.2 names the proxy's single address rather than a whole
+  network, since everything in a listed range may choose the client address (N5). A reload that
+  points `tls` at new files loads them before applying anything, and is refused as a whole if
+  they do not load (F30). Found in milestone 5's final review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

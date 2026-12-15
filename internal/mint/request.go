@@ -65,17 +65,19 @@ func (e *FieldError) Error() string { return e.Path + ": " + e.Rule }
 
 func refuse(path, rule string) error { return &FieldError{Path: path, Rule: rule} }
 
-var (
-	hostRule    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
-	serviceRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	nameRule    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-	integer     = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
+// The field patterns of 5.2, exported for the OpenAPI description's test.
+const (
+	HostPattern    = `^[a-z0-9][a-z0-9.-]{0,62}$`
+	ServicePattern = `^[a-z0-9][a-z0-9-]{0,62}$`
+	NamePattern    = `^[A-Z][A-Z0-9_]{0,63}$`
 )
 
-// sizeKey is the parameter each type takes ("" for none).
-var sizeKey = map[string]string{
-	TypeBase64: "bytes", TypeBase64URL: "bytes", TypeHex: "bytes", TypeAlphanumeric: "length", TypeUUID: "",
-}
+var (
+	hostRule    = regexp.MustCompile(HostPattern)
+	serviceRule = regexp.MustCompile(ServicePattern)
+	nameRule    = regexp.MustCompile(NamePattern)
+	integer     = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
+)
 
 // raw is the request as decoded, before the field rules: nil means absent.
 type raw struct {
@@ -371,11 +373,13 @@ func validateSecret(s rawSecret, at string, p *policy.Policy, prefix string, nam
 	switch {
 	case s.typ == nil:
 		return out, refuse(at+".type", "is required")
-	case !knownType(*s.typ):
-		return out, refuse(at+".type", "must be one of base64, base64url, hex, alphanumeric, uuid")
+	}
+	ti, known := typeInfo(*s.typ)
+	if !known {
+		return out, refuse(at+".type", "must be one of "+typeNames())
 	}
 	out.Type = *s.typ
-	want := sizeKey[out.Type]
+	want := ti.Parameter
 	for _, k := range []struct {
 		key string
 		v   *string
@@ -387,9 +391,9 @@ func validateSecret(s rawSecret, at string, p *policy.Policy, prefix string, nam
 		case k.key == want && k.v == nil:
 			return out, refuse(path, "is required for type "+out.Type)
 		case k.key == want:
-			n, ok := bounded(*k.v)
+			n, ok := bounded(*k.v, ti.Min, ti.Max)
 			if !ok {
-				return out, refuse(path, fmt.Sprintf("must be %d to %d", MinSize, MaxSize))
+				return out, refuse(path, fmt.Sprintf("must be %d to %d", ti.Min, ti.Max))
 			}
 			out.Size = n
 		}
@@ -411,18 +415,13 @@ func validateSecret(s rawSecret, at string, p *policy.Policy, prefix string, nam
 	return out, nil
 }
 
-func knownType(t string) bool {
-	_, ok := sizeKey[t]
-	return ok
-}
-
-// bounded parses an integer as written and checks it is MinSize to MaxSize.
-func bounded(s string) (int, bool) {
+// bounded parses an integer as written and checks it is min to max.
+func bounded(s string, min, max int) (int, bool) {
 	if len(s) > maxNumberIn {
 		return 0, false
 	}
 	n, err := strconv.Atoi(s)
-	return n, err == nil && n >= MinSize && n <= MaxSize
+	return n, err == nil && n >= min && n <= max
 }
 
 // ServicePrefix is the prefix F64 requires of every name: the service in upper case, '-' as '_',

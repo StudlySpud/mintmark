@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	sopsage "github.com/getsops/sops/v3/age"
 	"github.com/getsops/sops/v3/config"
@@ -63,9 +64,16 @@ func Load(data []byte) (*Rules, error) {
 	// .sops.yaml stops verify as "could not run", even when no secret file is in scope.
 	if _, err := config.LoadStoresConfig(r.path); err != nil {
 		r.Close()
-		return nil, fmt.Errorf(".sops.yaml: %v", err)
+		return nil, fmt.Errorf(".sops.yaml: %s", r.scrub(err))
 	}
 	return r, nil
+}
+
+// scrub is SOPS's error text with the private copy's folder, which is random and new on every
+// load, replaced by a fixed name: the same failure reads the same each time, so a reload logs it
+// once (milestone 5 phase 3 review N1).
+func (r *Rules) scrub(err error) string {
+	return strings.ReplaceAll(err.Error(), r.dir, "(the private copy's folder)")
 }
 
 // Close removes the private copy.

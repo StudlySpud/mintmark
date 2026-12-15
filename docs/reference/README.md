@@ -19,7 +19,9 @@ them instead (F61).
 | [approval-format.md](approval-format.md) | The `mintmark-accept/v1` approval of a deliberate forbidden change or rollback. *Permanent.* | Milestone 3 |
 | [operator-signers.md](operator-signers.md) | The operator signers file: entries, key types, namespaces and how it is written. | Milestone 3 |
 | [operator-commands.md](operator-commands.md) | The operator's commands: `policy check`, `sign`, `seal`, `accept`, `edit`, `rekey`, `move`, `operator-key`, `trust add-operator`. | Milestone 3 |
-| [mint-api.md](mint-api.md) | The minter's HTTP API: `POST /v1/mint` in processing order, dry run, `GET /v1/signing-key`, errors. | Milestone 4 |
-| [mintmark-config.md](mintmark-config.md) | `mintmark serve` and `mintmark.yaml`: keys, startup checks, data directory, log events, `signing-key show`. | Milestone 4 |
+| [mint-api.md](mint-api.md) | The minter's HTTP API: limits and request order, `POST /v1/mint`, dry run, `GET /v1/hosts`, `/v1/types`, `/v1/signing-key`, `/v1/openapi.json`, errors. | Milestone 4, extended in 5 |
+| [mintmark-config.md](mintmark-config.md) | `mintmark serve` and `mintmark.yaml`: keys, startup checks, native TLS, reload, data directory, log events, `healthcheck`, `signing-key show`. | Milestone 4, extended in 5 |
+| [health-and-status.md](health-and-status.md) | `GET /healthz`, `GET /readyz` with its checks and warnings, `mintmark minter-status` and `rekey --server`. | Milestone 5 |
+| [audit-log.md](audit-log.md) | The log, `audit.jsonl` and `attempts.jsonl`: which event goes where, their shapes, rotation and write failures. | Milestone 5 |
 | [token-commands.md](token-commands.md) | `mintmark token create`, `list`, `rotate`, `revoke` and the token store. | Milestone 4 |
-| [test-kit.md](test-kit.md) | The local test kit, `examples/local/setup.sh`, with its minter as a local process and in a container. | Milestone 3, extended in 4 |
+| [test-kit.md](test-kit.md) | The local test kit, `examples/local/setup.sh`, with its minter as a local process and in a container, optionally with native TLS. | Milestone 3, extended in 4 and 5 |

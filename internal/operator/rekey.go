@@ -13,12 +13,16 @@ import (
 	"github.com/StudlySpud/mintmark/internal/recipient"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
+	"github.com/StudlySpud/mintmark/internal/status"
 )
 
 // RekeyOptions are mintmark rekey's flags.
 type RekeyOptions struct {
 	Repo, Policy, Key, OperatorSigners string
 	Confirm                            ConfirmOptions
+	// CheckMinter, when set (--server), asks the minter what it has loaded, for the closing
+	// reminder (F82). Network code stays out of this package: the command supplies it.
+	CheckMinter func(policyPath, sopsPath string) (status.Report, error)
 }
 
 // rekeyTarget is a file whose recipients differ from its rule, or whose re-key was interrupted
@@ -192,6 +196,9 @@ func Rekey(io *IO, o RekeyOptions) int {
 	}
 	if plan.Empty() {
 		fmt.Fprintln(io.Stdout, "nothing to re-key: every file's recipients match .sops.yaml, and .sops.yaml and the policy are signed.")
+		if o.CheckMinter != nil {
+			minterReminder(io, o.CheckMinter, policyPath, sopsPath)
+		}
 		return ExitOK
 	}
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
@@ -225,11 +232,40 @@ func Rekey(io *IO, o RekeyOptions) int {
 		}
 	}
 	code := ClosingVerify(io, repo, true)
-	fmt.Fprintln(io.Stdout, "\nThe minter still encrypts to the old recipients until it loads the new .sops.yaml (F82):\n"+
-		"redeploy or restart it once this change is merged, and check new receipts' recipients.\n"+
-		"Removed recipients can still decrypt the copies of these files in Git history (F67): if a key\n"+
+	minterReminder(io, o.CheckMinter, policyPath, sopsPath)
+	fmt.Fprintln(io.Stdout, "Removed recipients can still decrypt the copies of these files in Git history (F67): if a key\n"+
 		"was removed because it leaked, rotate the secrets it could read.")
 	return code
+}
+
+// minterReminder is the closing F82 reminder (F78 step 6). With check (--server), it asks the
+// minter what it has loaded and prints the result inside the reminder; the reminder stands
+// unless the minter already has the local files. A minter that cannot be asked is a warning:
+// the re-key's own outcome does not depend on it.
+func minterReminder(io *IO, check func(policyPath, sopsPath string) (status.Report, error), policyPath, sopsPath string) {
+	remind := "\nThe minter still encrypts to the old recipients until it loads the new .sops.yaml (F82):\n" +
+		"deploy the merged files to the minter, which loads them within 30 seconds (or at once on\n" +
+		"SIGHUP), and check new receipts' recipients.\n" + status.Runbook
+	if check == nil {
+		fmt.Fprintln(io.Stdout, remind)
+		return
+	}
+	fmt.Fprintln(io.Stdout, "\nThe minter (--server):")
+	rep, err := check(policyPath, sopsPath)
+	if err != nil {
+		fmt.Fprintf(io.Stdout, "warning: could not check the minter: %v\n", err)
+		fmt.Fprintln(io.Stdout, remind)
+		return
+	}
+	if rep.UpToDate {
+		rep.Write(io.Stdout)
+		return
+	}
+	// The reminder says what the report's verdict would, so print only the file lines (review N1).
+	for _, l := range rep.Lines {
+		fmt.Fprintln(io.Stdout, l)
+	}
+	fmt.Fprintln(io.Stdout, remind)
 }
 
 // rekeyOne re-keys one file, saving a pending copy first when it must be re-sealed after.

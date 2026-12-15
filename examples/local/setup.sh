@@ -3,7 +3,11 @@
 # with a sealed hand-written secret file per host, and a minter to mint into it (milestone 4),
 # all in one directory.
 #
-#   examples/local/setup.sh [--fresh] <dir>
+#   examples/local/setup.sh [--fresh] [--tls] <dir>
+#
+# --tls also makes a throwaway certificate authority and a certificate for localhost and
+# 127.0.0.1 with openssl, and has the local minter serve HTTPS with them (minter.sh renew
+# writes a renewed certificate, to walk a renewal).
 #
 # Everything is made the way an operator would make it: keys with age-keygen and ssh-keygen,
 # signatures with `mintmark sign` and `mintmark seal`, the minter's token with `mintmark token
@@ -14,7 +18,7 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 [--fresh] <dir>" >&2
+	echo "usage: $0 [--fresh] [--tls] <dir>" >&2
 	exit 2
 }
 die() {
@@ -23,10 +27,12 @@ die() {
 }
 
 fresh=0
+tls=0
 dir=
 for arg in "$@"; do
 	case "$arg" in
 	--fresh) fresh=1 ;;
+	--tls) tls=1 ;;
 	-h | --help) usage ;;
 	-*) echo "setup.sh: unknown option $arg" >&2; usage ;;
 	*) [ -z "$dir" ] || usage; dir=$arg ;;
@@ -41,6 +47,9 @@ hosts=(app-host-01 app-host-02 lab-host)
 for tool in age-keygen ssh-keygen sops git mintmark curl; do
 	command -v "$tool" >/dev/null || die "$tool is not on PATH (scripts/install-tools.sh installs the pinned versions)"
 done
+if [ "$tls" = 1 ]; then
+	command -v openssl >/dev/null || die "openssl is not on PATH: --tls makes the kit's certificate with it"
+fi
 agever=$(age-keygen --version 2>/dev/null | sed 's/^v//')
 case "$agever" in
 1.[4-9]* | 1.[1-9][0-9]* | [2-9]*) ;;
@@ -178,6 +187,32 @@ name: mint-02
 repository: local/infra
 listen: ":8080"
 CONFIG
+if [ "$tls" = 1 ]; then
+	# A throwaway certificate authority; minter.sh renew issues the minter's certificate from it.
+	tlsdir=$minter/tls
+	mkdir -m 0700 "$tlsdir"
+	cat >"$tlsdir/ca.cnf" <<CNF
+[req]
+distinguished_name = dn
+x509_extensions = ca_ext
+prompt = no
+[dn]
+CN = Mintmark test kit CA (throwaway)
+[ca_ext]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+CNF
+	(umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tlsdir/ca.key" 2>/dev/null) ||
+		die "openssl could not make the CA key"
+	openssl req -x509 -new -key "$tlsdir/ca.key" -config "$tlsdir/ca.cnf" -days 365 -out "$tlsdir/ca.crt" 2>/dev/null ||
+		die "openssl could not make the CA certificate"
+	cat >>"$minter/mintmark.yaml" <<CONFIG
+tls:
+  cert_file: $tlsdir/server.crt
+  key_file: $tlsdir/server.key
+CONFIG
+fi
 # The token goes to minter/token (mode 0600) and nowhere else; what token create says about it
 # (its id, name and hosts) is shown only if it fails.
 if ! notes=$( (umask 077 && mintmark token create --name agent-local --hosts "$(IFS=,; echo "${hosts[*]}")" \
@@ -190,6 +225,10 @@ echo "token agent-local (all three hosts) in $minter/token"
 here=$(dirname -- "$0")
 install -m 0755 "$here/minter.sh" "$dir/minter.sh"
 install -m 0755 "$here/container.sh" "$dir/container.sh"
+if [ "$tls" = 1 ]; then
+	"$dir/minter.sh" renew >/dev/null || die "could not make the minter's certificate"
+	echo "TLS: the local minter serves HTTPS with $minter/tls/server.crt"
+fi
 project=mintmark-kit-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 sed -e "s|@SRC@|$src|" -e "s|@NAME@|$project|" "$here/compose.yaml" >"$dir/compose.yaml"
 
@@ -198,4 +237,9 @@ mintmark policy check --repo "$repo" --data-dir "$minter/data"
 mintmark verify --repo "$repo"
 echo
 echo "Done. To work in the kit: . $dir/env.sh && cd $repo"
-echo "To mint: $dir/minter.sh start, then POST to http://127.0.0.1:8787/v1/mint with the token in $minter/token."
+if [ "$tls" = 1 ]; then
+	echo "To mint: $dir/minter.sh start, then POST to https://127.0.0.1:8787/v1/mint with the token in $minter/token."
+	echo "To check it: curl --cacert $minter/tls/ca.crt https://127.0.0.1:8787/readyz"
+else
+	echo "To mint: $dir/minter.sh start, then POST to http://127.0.0.1:8787/v1/mint with the token in $minter/token."
+fi

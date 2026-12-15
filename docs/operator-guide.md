@@ -11,9 +11,10 @@ anything unless given `--yes`. Every command that changes the repository finishe
 `mintmark verify`, and running it again after an interruption is safe.
 
 Examples use the hosts `app-host-01`, `app-host-02` and `lab-host` of the
-[local test kit](#trying-it-locally). This guide covers what milestone 4 ships: the operator's
-workstation, CI and the minter (`mintmark serve`). `render` on the deploy hosts arrives in
-milestone 6; where a runbook mentions it, it says what will happen.
+[local test kit](#trying-it-locally). This guide covers what milestone 5 ships: the operator's
+workstation, CI and the minter (`mintmark serve`), with native TLS, reload, health checks and the
+audit record. `render` on the deploy hosts arrives in milestone 6; where a runbook mentions it,
+it says what will happen.
 
 ## Contents
 
@@ -22,9 +23,18 @@ milestone 6; where a runbook mentions it, it says what will happen.
   - [Where the policy lives](#where-the-policy-lives)
   - [Trying it locally](#trying-it-locally)
   - [The minter's host](#the-minters-host)
+- [Running the minter](#running-the-minter)
+  - [HTTPS: native TLS or a reverse proxy](#https-native-tls-or-a-reverse-proxy)
+  - [What the internet may reach](#what-the-internet-may-reach)
+  - [Behind a chain of proxies](#behind-a-chain-of-proxies)
+  - [Monitoring](#monitoring)
+  - [The audit record](#the-audit-record)
 - [First setup](#first-setup)
 - [Adding a host](#adding-a-host)
 - [Rebuilding a host](#rebuilding-a-host)
+- [Updating the minter after a re-key](#updating-the-minter-after-a-re-key)
+- [Reloading configuration and trust files](#reloading-configuration-and-trust-files)
+- [Replacing the TLS certificate](#replacing-the-tls-certificate)
 - [Editing a hand-written secret](#editing-a-hand-written-secret)
 - [Adding or retiring an operator key](#adding-or-retiring-an-operator-key)
 - [Replacing an operator key](#replacing-an-operator-key)
@@ -65,6 +75,10 @@ You are trusted in three places, kept in step by the runbooks below:
 | The minter | `/data/operator_signers` in its container (`mintmark operator-key`) | the minter, to accept the policy and `.sops.yaml` |
 | Each deploy host | `/etc/mintmark/operator_signers`, pinned by hand (`mintmark trust add-operator`) | `render`, from milestone 6 |
 | The repository | `.mintmark/operator_signers` | `mintmark verify` in CI, read from the base branch |
+
+Each entry carries a name (`--name`). The minter shows the name of the key that signed its
+loaded policy and `.sops.yaml` to every token holder, in `GET /v1/hosts`, so use a role name such
+as `operator` or `alice`, not an email address.
 
 ### Where the policy lives
 
@@ -113,6 +127,8 @@ built image under `docker compose`, with the same protections as production (rea
 no core dumps, no swap), on 127.0.0.1:8788. [The test kit reference](reference/test-kit.md) has
 the details.
 
+With `--tls`, the local minter serves HTTPS with a throwaway certificate authority
+(`minter/tls/ca.crt`), and `minter.sh renew` and `minter.sh reload` walk a certificate renewal.
 It refuses to run over an existing kit; `--fresh` deletes the kit and starts again. Its keys are
 throwaway: never use them for anything real. Every runbook below can be followed against it.
 
@@ -147,6 +163,190 @@ minter's memory or write it to disk:
 - **Root on the host can still read the minter's memory.** No process can prevent that, so treat
   the minter's host like any machine that holds credentials: few administrators, kept updated,
   nothing else untrusted running on it.
+
+## Running the minter
+
+How the minter is reached, watched and recorded. The configuration keys are in
+[the configuration reference](reference/mintmark-config.md).
+
+**Mount directories, not single files,** for anything that changes while the minter runs: the
+repository with the signed policy and `.sops.yaml`, the configuration and the TLS pair. Most
+tools replace a file with a new one (Git, editors, certificate renewers), and under a
+single-file Docker mount the container keeps seeing the old file, so a reload never sees the
+change. Section 7.4 of the product spec mounts the repository read-only at `/repo` and the
+configuration directory at `/config`. The minter can read everything in that checkout, which
+by design is ciphertext and public files: keep it clean, with no rendered `.env` or other
+plaintext left in it.
+
+### HTTPS: native TLS or a reverse proxy
+
+Agents send their token with every request, so the minter must be reached over HTTPS. Two
+choices, equally supported:
+
+- **Native TLS:** the minter serves HTTPS itself. Put the certificate and key in the
+  configuration directory and name them in `mintmark.yaml`:
+
+  ```yaml
+  tls:
+    cert_file: /config/tls/server.crt     # the certificate, then any intermediates
+    key_file: /config/tls/server.key      # mode 0600, owned by the minter's user (65532)
+  ```
+
+  It then serves HTTPS only, with Go's defaults (TLS 1.2 and later). It refuses to start with a
+  key readable by group or others, a pair that does not match, or a certificate that is expired
+  or not yet valid. A renewed pair is loaded without a restart:
+  [Replacing the TLS certificate](#replacing-the-tls-certificate).
+- **A reverse proxy** (Caddy, Traefik, nginx) holds the certificate and passes plain HTTP to the
+  minter on a private network. List the proxy's own address in `trusted_proxies`, so the minter
+  takes the client's address from `X-Forwarded-For`:
+
+  ```yaml
+  trusted_proxies: [172.18.0.5/32]        # the proxy's own address: never 0.0.0.0/0
+  ```
+
+  List the proxy's own address, not its network. Everything inside a listed range may choose the
+  client address the minter records and limits by, and a whole Docker network includes its
+  gateway (`172.18.0.1`), the address Docker uses for connections to a published port. Give the
+  proxy a fixed address on a network of its own with the minter (Compose `ipv4_address`). A range
+  wider than /8 (IPv4) or /16 (IPv6) is refused: any client could then claim any address and
+  escape the per-address limit.
+
+The minter always serves at `/`. To serve it under a prefix such as `/mintmark/`, have the proxy
+strip it:
+
+- Caddy: `handle_path /mintmark/* { reverse_proxy mintmark:8080 }`
+- Traefik: a `stripprefix` middleware, `traefik.http.middlewares.mintmark-strip.stripprefix.prefixes=/mintmark`
+- nginx: `location /mintmark/ { proxy_pass http://mintmark:8080/; }` (the trailing `/` strips it)
+
+Agents then use `https://<host>/mintmark` as the minter's address. `/v1/openapi.json` holds no
+server address, so it is right under any prefix.
+
+### What the internet may reach
+
+If agents reach the minter from the internet (a cloud agent, say), forward **only `/v1/*`**
+publicly, for example in Caddy:
+
+```text
+mint.example.com {
+    handle /v1/* {
+        reverse_proxy mintmark:8080
+    }
+    respond 404
+}
+```
+
+`/healthz` and `/readyz` stay on your own network: `/readyz` shows the loaded policy's hashes and
+signers and the audit file's size, which tell an outsider when you change things.
+`mintmark minter-status` and `mintmark rekey --server` read `/readyz`, so run them against the
+minter's LAN or VPN address.
+
+The minter accepts at most 256 open connections, shared by every client, and 32 requests in
+progress. One client holding many idle keep-alive connections can make others wait, so where the
+minter faces an untrusted network, have the reverse proxy limit connections per client too.
+
+Native TLS suits a LAN or VPN, or a tunnel that forwards only `/v1/*`. Do not open the minter's
+own port to the internet: `/readyz` would be public and nothing would limit connections per
+client. To reach the minter from the internet, put a reverse proxy or tunnel in front.
+
+### Behind a chain of proxies
+
+A common chain from the internet is Cloudflare, then a tunnel (Cloudflare Tunnel or Pangolin),
+then a reverse proxy on your own network, then the minter. Two rules make the minter see the real
+client address, which its per-address limit and audit lines need:
+
+1. **Only the hop that connects to the minter goes in `trusted_proxies`**: here the on-site
+   reverse proxy's address. The minter takes the rightmost address in `X-Forwarded-For` that is
+   not a trusted proxy, so listing the tunnel or Cloudflare's ranges is not needed and would trust
+   far more than you mean to.
+2. **Every hop must pass the real client address along.** Cloudflare sends it in
+   `CF-Connecting-IP`; the tunnel reaches the reverse proxy from its own address. Have the
+   reverse proxy put the client address in `X-Forwarded-For`, for example in Caddy, for a site
+   reached only through the tunnel:
+
+   ```text
+   reverse_proxy mintmark:8080 {
+       header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+   }
+   ```
+
+   Check your proxy's documentation for the exact setting.
+3. **The tunnel's public entrance must accept connections only from Cloudflare.** Anyone who
+   reaches it some other way can set `CF-Connecting-IP` to any address: they choose the address
+   your audit lines record, and by sending wrong tokens with an agent's address they can lock
+   that agent out. Cloudflare hides the entrance's address but does not stop anyone who finds it,
+   and scanners find servers by their certificates.
+   - **Cloudflare Tunnel** needs nothing: the tunnel dials out, so it has no public entrance.
+   - **Pangolin** runs on a server with public ports 80 and 443. Firewall them to Cloudflare's
+     published IP ranges (<https://www.cloudflare.com/ips/>, which change now and then, so
+     update the rule), or use Cloudflare's Authenticated Origin Pulls, or have Pangolin's Traefik
+     trust forwarded headers only from those ranges. Without one of these, the client address
+     the minter sees is whatever the sender chose.
+
+Keep that on-site reverse proxy even when the tunnel could reach the minter directly (a Pangolin
+or Newt target, say): connecting straight to the minter, the tunnel would be the trusted hop and
+`X-Forwarded-For` would hold Cloudflare's edge address, so every client would look like
+Cloudflare. If `CF-Connecting-IP` is ever missing, the example above sends an empty
+`X-Forwarded-For`, which the minter refuses with `400`: it fails closed.
+
+If a hop drops the address, every request counts as the tunnel's address: one agent's failed
+logins could then block every agent. A `mint` line whose `client` is always the same address
+says this has happened.
+
+### Monitoring
+
+- **Docker and Komodo** show the container's health from the image's `HEALTHCHECK`, which runs
+  `mintmark healthcheck`: healthy while the minter is ready. It ignores warnings, with one
+  exception: with native TLS it also fails once the certificate has expired, since clients would
+  refuse it, so the container turns unhealthy even though `/readyz` still answers `200`.
+  With native TLS it also checks that the minter serves the certificate in `cert_file`. When a
+  renewal writes files the minter refuses (`tls_reload_refused` or a refused `config_reload` in
+  its log), the minter keeps serving the old certificate and agents notice nothing, but the
+  container turns unhealthy until the files are fixed. That is on purpose: it is the alert that
+  the renewal failed. Restarting does not help, because the minter would refuse to start on the
+  broken files; fix them, and the next check clears it.
+- **Gatus** (or any HTTP monitor) on the minter's LAN address: two endpoints on `/readyz`, one
+  for readiness, one for warnings.
+
+  ```yaml
+  endpoints:
+    - name: mintmark ready
+      url: "https://<minter's LAN address>:8080/readyz"
+      interval: 1m
+      conditions:
+        - "[STATUS] == 200"
+    - name: mintmark warnings
+      url: "https://<minter's LAN address>:8080/readyz"
+      interval: 1m
+      conditions:
+        - "len([BODY].warnings) == 0"
+  ```
+
+  Use `http://` when a reverse proxy serves TLS and the minter itself speaks plain HTTP. With
+  native TLS from your own certificate authority, give the monitor that CA.
+
+`/readyz` answers `503` when a check fails, and the minter's log says why. A warning keeps it
+`200`; each says what to do:
+
+| Warning | Meaning | What to do |
+|---|---|---|
+| `tls_certificate_expiring` | the served certificate expires within 14 days (also logged daily); once it expires, the healthcheck fails | renew it: [Replacing the TLS certificate](#replacing-the-tls-certificate) |
+| `audit_file_large` | `audit.jsonl` is over 100 MB | move it aside ([The audit record](#the-audit-record)) |
+| `audit_write_failing` | the minter's last write to `audit.jsonl` failed; minting continues, unrecorded | fix the disk space or permissions the `audit_write_failed` log line names, then send a dry-run mint (`"dry_run": true`) to clear it at once; otherwise the next mint clears it |
+
+### The audit record
+
+Two files in the data directory, both JSON lines and never holding a value or a token:
+
+- **`audit.jsonl`**: every request made with a valid token (each mint, refused ones too), every
+  token and operator-key change, every reload and TLS change. Mintmark never rotates or trims it.
+  To archive it, move it aside (`docker exec mintmark mv /data/audit.jsonl
+  /data/audit-2026-12.jsonl`, then copy that out); the next event starts a new file.
+- **`attempts.jsonl`**: refused attempts before a valid token (wrong or revoked tokens, the
+  request cap, the address limit). A flood of guesses becomes one summary line per address per
+  minute. It rotates by itself at 10 MiB, keeping five old files.
+
+The same events are on the minter's log at any log level. Back up `audit.jsonl` with the rest of
+`/data`. [The reference](reference/audit-log.md) has every event's fields.
 
 ## First setup
 
@@ -213,14 +413,13 @@ that, CI checks everything against the keys the base branch holds.
    Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
 
 7. **Start the minter and trust your key on it.** Deploy the container as in section 7.4 of the
-   product spec, with an empty `/data`, but leave out its `healthcheck:` until milestone 5: the
-   `mintmark healthcheck` command it runs does not exist yet, so the container would show as
-   unhealthy for good. The test kit's `compose.yaml` is a working example without it. It
-   starts, generates its signing key, and stays **not ready** until it trusts an operator key:
+   product spec, with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
+   Docker and Komodo show the container unhealthy until the minter is ready (warnings do not
+   count). The test kit's `compose.yaml` is a working example. It starts, generates its signing key, and stays **not ready** until it trusts an operator key:
 
    ```bash
    docker exec mintmark mintmark operator-key add --name alice "<public key line>"
-   docker restart mintmark          # loads the signed policy and .sops.yaml; the log says "ready"
+   docker kill --signal HUP mintmark   # load now rather than at the next check; the log says "ready"
    ```
 
    `docker logs mintmark` says why it is not ready, if it still is not (a missing signature, a
@@ -298,7 +497,8 @@ matches alone; `sign` replaces a signature. If `policy check` fails, fix the pol
 operator key signed them, and runs `policy check` on the policy.
 
 **How the minter reacts:** it mints for the new host only after it loads the new `.sops.yaml` and
-policy: redeploy or restart it after the merge (F82, section 8 item 10). `rekey` reminds you.
+policy: [Updating the minter after a re-key](#updating-the-minter-after-a-re-key) after the merge
+(F82, section 8 item 10). `rekey` reminds you, and with `--server` checks it for you.
 
 **If it fails halfway:** run `mintmark rekey` again; it signs only what is unsigned or changed.
 
@@ -328,6 +528,116 @@ it leaked, rotate the secrets it could read (F67).
 interrupted between re-keying and re-sealing, `rekey` kept a copy of its old ciphertext in
 `~/.local/state/mintmark/pending/` and re-seals it only if nothing but the recipients changed;
 otherwise it stops, names the file, and asks you to check it and run `mintmark seal` on it.
+
+## Updating the minter after a re-key
+
+**When:** after any change to `.sops.yaml` or the policy is merged (a host added, rebuilt or
+retired, an operator recipient changed), or when `mintmark rekey --server` or
+`mintmark minter-status` says the minter is out of date.
+
+**Why:** the minter encrypts to the recipients of the `.sops.yaml` and policy it has loaded. Until
+it loads the new ones it keeps encrypting to the old recipients, and CI then refuses what it mints
+(F82).
+
+**You need:** the minter's LAN or VPN address (its health endpoints are not on the public route);
+the merged repository checked out on your machine.
+
+1. Deploy the merged policy, `.sops.yaml` and their `.sig` files to the directories the minter
+   reads them from (for a container, the directories mounted at `/config` and `/repo`).
+2. The minter checks its files every 30 seconds. To load them now, send it `SIGHUP`:
+   `docker kill --signal HUP mintmark`, or `kill -HUP <pid>` for a local process.
+3. In the repository, run `mintmark minter-status --server https://<minter's address>`. Each file
+   should say `up to date` and the command should exit `0`. `mintmark rekey --server <address>`
+   runs the same check at the end of a re-key.
+
+**Reaching the minter on your network:** the check sends no token and reads only public hashes.
+If the minter's certificate comes from your own certificate authority (native TLS on the LAN),
+your machine does not trust it by default and the check fails with "certificate signed by unknown
+authority". Add the CA to your system's trusted certificates (Keychain Access on a Mac, the
+certificate manager on Windows, `update-ca-certificates` on Debian and Ubuntu), or on Linux name
+it for one run: `SSL_CERT_FILE=ca.crt mintmark minter-status --server https://...`. On a
+trusted LAN or VPN with no TLS at all, `--allow-http` is acceptable: it warns on every call,
+because a forged answer could then say "up to date" when it is not.
+
+**If it is still out of date:** the minter's log says why it refused the files (`policy_rejected`,
+with the reason). The usual causes are files not deployed where the minter reads them, a signature
+by an operator key the minter does not trust (`mintmark operator-key list`), or a policy serial
+lower than the one it last loaded. Until it loads valid files, the minter keeps the ones it had.
+
+## Reloading configuration and trust files
+
+**When:** you changed `mintmark.yaml` (log level, limits, trusted proxies, TLS file paths), the
+signed policy or `.sops.yaml`, or `operator_signers`, and want the running minter to use them.
+
+The minter checks its files every 30 seconds by content, and at once on `SIGHUP`. No restart is
+needed, and a request in progress finishes with what it started with.
+
+1. Put the changed files where the minter reads them (for trust files, merge and deploy the
+   repository; see [Updating the minter after a re-key](#updating-the-minter-after-a-re-key)).
+2. Wait 30 seconds, or `docker kill --signal HUP mintmark` (`kill -HUP <pid>` for a local
+   process).
+3. Read the result in `docker logs mintmark`:
+   - `config_reload` with `outcome: applied`: in use. For trust files it names the new serial,
+     hashes and signers.
+   - `config_reload` with `outcome: refused` and a `reason`: the new `mintmark.yaml` is invalid;
+     the old one stays in use. Fix it and the next check tries again.
+   - `config_reload` with `outcome: needs_restart`: you changed `name`, `repository`, `listen`,
+     `signing_key_file` or turned `tls` on or off. Nothing changed; restart the container
+     (`docker restart mintmark`) to apply it.
+   - `policy_rejected` with `reasons`: the new policy or `.sops.yaml` failed its checks; the
+     policy in force stays (`kept_serial`). One exception: if a key that signed the policy in
+     force is no longer trusted, the minter drops it and is not ready until a policy signed by a
+     trusted key loads.
+
+A check that lands in the middle of a `git pull` (the policy updated, its `.sig` not yet) gives
+one harmless `policy_rejected`; the next check, once both are in place, loads them.
+
+**How to tell it worked:** `mintmark minter-status` says up to date (for trust files), or
+`/readyz` shows what you expect.
+
+## Replacing the TLS certificate
+
+**When:** the certificate is renewed (by certbot, acme.sh or by hand), or `/readyz` warns
+`tls_certificate_expiring`. Only with native TLS; behind a reverse proxy, the proxy renews.
+
+**You need:** the new certificate (with any intermediates) and its key.
+
+1. Write both files over the old ones, in the directory the minter reads them from. The key must
+   be mode 0600 and owned by the minter's user: the image runs as user 65532, not root, so it
+   cannot read root's files. certbot writes root-owned files under `/etc/letsencrypt`, so copy
+   them with a deploy hook, for example `/etc/letsencrypt/renewal-hooks/deploy/mintmark.sh`:
+
+   ```sh
+   #!/bin/sh
+   set -e
+   dir=/srv/mintmark/config/tls
+   install -o 65532 -g 65532 -m 0644 "$RENEWED_LINEAGE/fullchain.pem" "$dir/server.crt.new"
+   install -o 65532 -g 65532 -m 0600 "$RENEWED_LINEAGE/privkey.pem" "$dir/server.key.new"
+   mv "$dir/server.crt.new" "$dir/server.crt"
+   mv "$dir/server.key.new" "$dir/server.key"
+   ```
+
+2. The minter loads the new pair at its next check (within 30 seconds), or at once on
+   `docker kill --signal HUP mintmark`. New connections get the new certificate; open ones keep
+   the old until they close.
+
+**How to tell it worked:** the log says `tls_reloaded` with the new `sha256` and `not_after`, and
+`/readyz`'s `tls` shows them.
+
+**If it is refused:** `tls_reload_refused` names the reason (the pair does not match, the
+certificate is expired or not yet valid, the key is readable by group or others) and the minter
+keeps serving the old pair. Docker and Komodo show the container unhealthy meanwhile, because
+the healthcheck finds the minter serving a certificate other than the one in the file: that is
+the alert, not a fault. Do not restart it (it would refuse to start on the broken files). Fix the
+files; the next check loads them and the container turns healthy again.
+
+**If you changed the paths:** pointing `tls.cert_file` and `tls.key_file` in `mintmark.yaml` at
+new files is checked as a whole. If the new pair does not load, the minter logs `config_reload`
+`refused` with the reason, keeps both the old configuration and the old pair, and tries again at
+each check until the files or the paths are fixed. A tool that rewrites the
+certificate and then the key in place can cause one harmless `tls_reload_refused` ("does not
+match") between the two writes, followed by `tls_reloaded` at the next check; writing new files
+and renaming them, as above, avoids it.
 
 ## Editing a hand-written secret
 
@@ -378,7 +688,10 @@ alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,m
 
 A seal is judged at its signed `sealed_at` and an approval at its `accepted_at`, so those made
 before that date stay valid; the policy and `.sops.yaml` are judged at the current time. On the minter, remove the key:
-`mintmark operator-key remove <fingerprint>`.
+`docker exec mintmark mintmark operator-key remove <fingerprint>`. If the key signed the policy
+the minter serves, the command warns that the minter will stop minting within 30 seconds: re-sign
+and deploy the policy with another key first. It looks for the policy at `/config/policy.yaml`
+and `/repo/.mintmark/policy.yaml`; name another with `--policy`.
 
 **How to tell it worked:** `mintmark policy check --data-dir <data dir>` and `mintmark verify`
 pass; `mintmark verify --signed-by <old fingerprint>` lists only seals and approvals made before
@@ -389,8 +702,9 @@ the date.
 **When:** moving from one operator key to another, for example to a new security key.
 
 **The order matters:** add the new key everywhere, re-sign everything, check, and only then
-remove the old key. Removing it first makes the minter refuse its policy and every hand-written
-file fail on the hosts.
+remove the old key. Removing it first makes the minter drop its policy within 30 seconds (it
+mints nothing until a policy signed by a trusted key arrives) and every hand-written file fail on
+the hosts.
 
 1. **Add the new key** in all three places, as in
    [Adding or retiring an operator key](#adding-or-retiring-an-operator-key). Merge the
@@ -417,7 +731,7 @@ file fail on the hosts.
 
    The list should be empty. If it is not, sign what it still shows before step 4.
 
-4. **Remove the old key** from the minter (`operator-key remove <fingerprint>`), each host's
+4. **Remove the old key** from the minter (`docker exec mintmark mintmark operator-key remove <fingerprint>`), each host's
    pinned file and `.mintmark/operator_signers` (delete its line). Merge the repository change
    deliberately.
 
@@ -430,7 +744,11 @@ nothing is ever left without a valid signature.
 
 Follow [Replacing an operator key](#replacing-an-operator-key) at once, with one difference:
 re-sign everything the key signed, then **remove** it everywhere rather than giving it a
-`valid-before` date, because a stolen key could sign a seal with any `sealed_at`. Before
+`valid-before` date, because a stolen key could sign a seal with any `sealed_at`. Removing it
+from the minter takes effect within 30 seconds, or at once with `docker kill -s HUP mintmark`:
+if the policy in force was signed by that key, the minter drops it and refuses every mint
+(`503 not_ready`, logged as `not_ready` naming the key) until the policy you re-signed reaches
+it. No restart is needed. Before
 re-signing, check each seal's file is what you expect: `mintmark verify --signed-by
 <fingerprint>` lists everything the key signed. A seal you cannot vouch for is better removed
 and the file sealed again after you have checked its content with `mintmark edit`. Check each
@@ -456,7 +774,8 @@ count again:
    in the base, CI treats it as first setup and accepts any `serial`.
 3. **On each minter**, remove `policy-state.json` from its data directory, the record of the
    greatest `serial` it has loaded, for example `docker exec <container> rm /data/policy-state.json`.
-   Then restart the minter, since it reads the record only when it starts. It logs
+   Within 30 seconds (or at once with `docker kill --signal HUP <container>`) the minter loads
+   the policy again with no record, since it keeps retrying a policy it refused. It logs
    `policy_serial_first` with the policy's `serial` and hash. Check both against the repository
    (`sha256sum .mintmark/policy.yaml`) before you rely on it.
 
@@ -563,7 +882,8 @@ Run these as the minter's own user, with `docker exec` and no `-u`: files writte
    ```
 
    A running minter refuses it from its very next request; there is no restart and no grace
-   period.
+   period. A mint already past its token check when you revoke finishes (within 25 seconds) and
+   is in `audit.jsonl`; its files still have to be merged and deployed like any other.
 
 3. **Emergency stop**, every active token at once:
 

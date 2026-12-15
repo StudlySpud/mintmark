@@ -1,6 +1,7 @@
 package sopsrules
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -72,5 +73,16 @@ func TestLoad_RefusesBrokenYAML(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), ".sops.yaml") {
 		t.Errorf("error %q does not name .sops.yaml", err)
+	}
+}
+
+// TestScrub_N1_FixedFolderName: an error naming the private copy's random folder reads the
+// same for every load, so a reload that keeps failing logs it once (milestone 5 phase 3 review N1).
+func TestScrub_N1_FixedFolderName(t *testing.T) {
+	a, b := &Rules{dir: "/tmp/mintmark-sops-111"}, &Rules{dir: "/tmp/mintmark-sops-222"}
+	ea := errors.New("could not read config file: open /tmp/mintmark-sops-111/.sops.yaml: permission denied")
+	eb := errors.New("could not read config file: open /tmp/mintmark-sops-222/.sops.yaml: permission denied")
+	if a.scrub(ea) != b.scrub(eb) || strings.Contains(a.scrub(ea), "mintmark-sops-") {
+		t.Fatalf("scrubbed: %q, %q", a.scrub(ea), b.scrub(eb))
 	}
 }

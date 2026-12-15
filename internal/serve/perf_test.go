@@ -13,7 +13,8 @@ import (
 
 // TestServe_SC004_Performance: product spec N23. The minter starts and answers in under 1 s;
 // a mint of 1 secret completes in under 1 s and of 32 secrets in under 5 s; idle after them, it
-// holds under 50 MB of memory. Slow by nature, so skipped with -short; CI runs it.
+// holds under 50 MB of memory. SC-005: /healthz and /readyz each answer in under 50 ms, and
+// mintmark healthcheck exits within 5 s. Slow by nature, so skipped with -short; CI runs it.
 func TestServe_SC004_Performance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("performance: skipped with -short")
@@ -46,6 +47,28 @@ func TestServe_SC004_Performance(t *testing.T) {
 	}
 	if d := time.Since(began); d > 5*time.Second {
 		t.Errorf("a mint of 32 secrets: %s, want under 5 s", d)
+	}
+
+	// SC-005: after one warm-up request, every answer of five is under 50 ms.
+	for _, path := range []string{"/healthz", "/readyz"} {
+		for i := range 6 {
+			began = time.Now()
+			resp, err := m.Client().Get(m.URL + path)
+			if err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+			resp.Body.Close()
+			if d := time.Since(began); i > 0 && d > 50*time.Millisecond {
+				t.Errorf("GET %s: %s, want under 50 ms", path, d)
+			}
+		}
+	}
+	began = time.Now()
+	if r := testkit.Run(t, f.data, "healthcheck", "--config", m.ConfigPath()); r.Code != 0 {
+		t.Errorf("healthcheck: exit %d\n%s", r.Code, r.Stderr)
+	}
+	if d := time.Since(began); d > 5*time.Second {
+		t.Errorf("mintmark healthcheck: %s, want under 5 s", d)
 	}
 
 	time.Sleep(time.Second) // idle

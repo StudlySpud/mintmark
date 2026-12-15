@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/mint"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/sign"
@@ -17,8 +17,9 @@ import (
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
-// mintTimeout bounds one mint, every secret's signing included.
-const mintTimeout = 25 * time.Second
+// mintTimeout bounds one mint, every secret's signing included, from the end of the body read
+// (research R3). A variable only so in-process tests can shorten it.
+var mintTimeout = 25 * time.Second
 
 // mintFiles is mint.Mint; a test replaces it to prove a panic is logged as one mint line.
 var mintFiles = mint.Mint
@@ -34,12 +35,12 @@ type mintEvent struct {
 	secrets []map[string]string
 }
 
-func (s *Server) newMintEvent(r *http.Request, rid string) *mintEvent {
-	client, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		client = ""
+func (s *Server) newMintEvent(c client, rid string) *mintEvent {
+	fields := []Field{F("request_id", rid), F("client", c.String())}
+	if c.scheme != "" {
+		fields = append(fields, F("scheme", c.scheme))
 	}
-	return &mintEvent{s: s, start: time.Now(), fields: []Field{F("request_id", rid), F("client", client)}}
+	return &mintEvent{s: s, start: time.Now(), fields: fields}
 }
 
 func (e *mintEvent) add(f ...Field) { e.fields = append(e.fields, f...) }
@@ -58,7 +59,7 @@ func (e *mintEvent) done(outcome, errCode string, extra ...Field) {
 	if errCode != "" {
 		fields = append(fields, F("error", errCode))
 	}
-	e.s.log.Info("mint", append(fields, extra...)...)
+	e.s.log.Audit(config.LevelInfo, "mint", append(fields, extra...)...)
 }
 
 // mint answers POST /v1/mint in the order of contract mint-api.md: authentication (401) first,
@@ -67,7 +68,16 @@ func (e *mintEvent) done(outcome, errCode string, extra ...Field) {
 // (500 on any failure, with no file). Exactly one mint line is logged per request (N18).
 func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	rid := requestID()
-	ev := s.newMintEvent(r, rid)
+	// The configuration is read once, here, and this request uses only it: a reload during the
+	// request changes nothing it sees (FR-011).
+	cfg := s.config()
+	c, err := clientOf(r, cfg.TrustedProxies)
+	if err != nil {
+		s.attempt(r, c, rid, "invalid_request", "", err.Error())
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error(), rid)
+		return
+	}
+	ev := s.newMintEvent(c, rid)
 	// A panic is one failed mint line with the fixed cause "panic", never the panic's value or
 	// a stack, which could hold anything (N2, N17, N18), and a 500 (phase 6 review L3).
 	defer func() {
@@ -83,20 +93,50 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal", "internal error", rid)
 		}
 	}()
-	t, ok := s.authenticate(w, r, rid)
+	// The address gate: an address that has used up its failed authentications gets 429 before
+	// any token it presents is looked at, so guessing is held to the limit (FR-005).
+	if len(r.Header.Values("Authorization")) > 0 {
+		if retry, blocked := s.limits.addressBlocked(c.String(), cfg.Limits, s.clock.Now()); blocked {
+			ev.logged = true // a refused attempt, not a mint (FR-016)
+			s.attempt(r, c, rid, "rate_limited", "", "too many failed authentications from this address")
+			tooMany(w, retry, rid)
+			return
+		}
+	}
+	t, ok := s.authenticate(w, r, c, cfg.Limits, rid)
 	if !ok {
-		return // authenticate logged the line
+		ev.logged = true // a refused attempt, recorded by authenticate, not a mint (FR-016)
+		return
 	}
 	ev.add(F("token_id", t.ID), F("token_name", t.Name))
+	if retry, ok := s.limits.tokenAllowed(t.ID, cfg.Limits, s.clock.Now()); !ok {
+		// The token's first per_token_per_minute refusals in a minute are mint events; the rest
+		// are counted into one summary per token per minute, so a retry loop cannot grow
+		// audit.jsonl faster than the limits allow (FR-016, phase 5 review M3).
+		s.limitedNames.Store(t.ID, t.Name)
+		single, ended := s.limited.Note(s.clock.Now(), t.ID, "rate_limited", cfg.Limits.PerTokenPerMinute)
+		s.writeLimitedSummaries(ended)
+		if single {
+			ev.done("refused", "rate_limited")
+		} else {
+			ev.logged = true
+		}
+		tooMany(w, retry, rid)
+		return
+	}
 	refuse := func(status int, code, detail string, extra ...Field) {
 		ev.done("refused", code, extra...)
 		writeError(w, status, code, detail, rid)
 	}
-	trust := s.trust
-	if trust == nil {
+	// The trust is taken once, here, and this request uses only it: a reload during the mint
+	// changes nothing it sees (FR-011).
+	held := s.acquireTrust()
+	if held == nil {
 		refuse(http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log")
 		return
 	}
+	defer held.release()
+	trust := held.loaded
 	if !jsonContentType(r.Header.Values("Content-Type")) {
 		refuse(http.StatusUnsupportedMediaType, "unsupported_media_type", "the body must be application/json")
 		return
@@ -145,7 +185,7 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), mintTimeout)
 	defer cancel()
 	files, err := mintFiles(ctx, mint.Minting{
-		Trust: trust, Requester: t.Name, RequesterID: t.ID, MintedBy: s.cfg.Name, RequestID: rid, Now: time.Now(),
+		Trust: trust, Requester: t.Name, RequesterID: t.ID, MintedBy: cfg.Name, RequestID: rid, Now: time.Now(),
 		Sign: s.signReceipt,
 	}, req)
 	if errors.Is(err, mint.ErrNotApproved) { // Check passed above, so this is a defence only

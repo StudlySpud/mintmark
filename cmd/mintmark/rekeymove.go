@@ -2,10 +2,12 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/operator"
+	"github.com/StudlySpud/mintmark/internal/status"
 )
 
 func init() {
@@ -23,12 +25,15 @@ age key itself. Minted files are refused: use mintmark mint --replace.
 Runbook: docs/operator-guide.md, "Editing a hand-written secret".`
 
 const rekeyUsage = `usage: mintmark rekey [--repo <dir>] [--policy <file>] [--key <file>] [--operator-signers <file>]
-                      [--yes | --dry-run]
+                      [--server <url> [--allow-http]] [--yes | --dry-run]
 
 After .sops.yaml (and, for an inline host, the policy) is edited: runs policy check, shows per
 host the recipients added and removed, signs what changed, runs sops updatekeys on exactly the
 files whose recipients differ, re-seals sealed files that are not dotenv, and runs verify. Safe
-to run again. Runbooks: docs/operator-guide.md, "Adding a host" and "Rebuilding a host".`
+to run again. With --server, ends by asking that minter whether it has loaded the files, as
+mintmark minter-status does; a minter that does not answer is a warning only. Runbooks:
+docs/operator-guide.md, "Adding a host", "Rebuilding a host" and "Updating the minter after a
+re-key".`
 
 const moveUsage = `usage: mintmark move [--repo <dir>] [--policy <file> | --path-template <tmpl>] [--key <file>]
                      [--operator-signers <file>] [--yes | --dry-run] <source> --to <host>
@@ -59,12 +64,14 @@ func runEdit(args []string, stdout, stderr io.Writer) int {
 
 func runRekey(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark rekey", flag.ContinueOnError)
-	var repo, pol, key, opSigners onceString
-	var yes, dryRun onceBool
+	var repo, pol, key, opSigners, server onceString
+	var yes, dryRun, allowHTTP onceBool
 	fs.Var(&repo, "repo", "repository root")
 	fs.Var(&pol, "policy", "the policy; default MINTMARK_POLICY, then .mintmark/policy.yaml")
 	fs.Var(&key, "key", "the operator key, passed to ssh-keygen")
 	fs.Var(&opSigners, "operator-signers", "operator keys, to name the signer")
+	fs.Var(&server, "server", "the minter's URL, to check what it has loaded at the end")
+	fs.Var(&allowHTTP, "allow-http", "with --server, allow plain http:// to another machine")
 	fs.Var(&yes, "yes", "do not ask for confirmation")
 	fs.Var(&dryRun, "dry-run", "show the plan only")
 	rest, code, ok := parseFlags(fs, args, rekeyUsage, stdout, stderr)
@@ -76,11 +83,26 @@ func runRekey(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, fs.Name(), rekeyUsage, "rekey takes no arguments: it re-keys every file whose recipients differ")
 	case yes.value && dryRun.value:
 		return usageError(stderr, fs.Name(), rekeyUsage, "give --yes or --dry-run, not both")
+	case allowHTTP.value && server.value == "":
+		return usageError(stderr, fs.Name(), rekeyUsage, "--allow-http goes with --server")
 	}
-	return operator.Rekey(operatorIO(stdout, stderr), operator.RekeyOptions{
+	o := operator.RekeyOptions{
 		Repo: repo.value, Policy: pol.value, Key: key.value, OperatorSigners: opSigners.value,
 		Confirm: operator.ConfirmOptions{Yes: yes.value, DryRun: dryRun.value},
-	})
+	}
+	if server.value != "" {
+		u, err := status.CheckServerURL(server.value, allowHTTP.value)
+		if err != nil {
+			return usageError(stderr, fs.Name(), rekeyUsage, "%v", err)
+		}
+		o.CheckMinter = func(policyPath, sopsPath string) (status.Report, error) {
+			if w := status.HTTPWarning(u); w != "" {
+				fmt.Fprintln(stderr, w)
+			}
+			return checkMinter(u, policyPath, sopsPath)
+		}
+	}
+	return operator.Rekey(operatorIO(stdout, stderr), o)
 }
 
 func runMove(args []string, stdout, stderr io.Writer) int {

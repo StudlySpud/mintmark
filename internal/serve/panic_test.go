@@ -43,9 +43,11 @@ func TestMint_N18_PanicIsOneMintLine(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	log := NewLogger(&logs, config.LevelInfo)
-	s := &Server{cfg: &config.Config{Name: "mint-01"}, log: log, tokens: tokens.NewCache(dir), usage: newUsageRecorder(dir, log),
-		trust: &policy.Loaded{Rules: rules, Policy: &policy.Policy{Hosts: []policy.Host{{Name: "app-host-01", SopsConfig: true}},
-			PathTemplate: "hosts/{host}/secrets/{service}/{name}.env.sops"}}}
+	s := newServer(log)
+	s.tokens, s.usage = tokens.NewCache(dir), newUsageRecorder(dir, log)
+	s.cfg.Store(&config.Config{Name: "mint-01", Limits: config.Limits{PerTokenPerMinute: 30, GlobalPerMinute: 120, AuthFailuresPerIPPerMinute: 10}})
+	s.swapTrust(newTrustRef(&policy.Loaded{Rules: rules, Policy: &policy.Policy{Hosts: []policy.Host{{Name: "app-host-01", SopsConfig: true}},
+		PathTemplate: "hosts/{host}/secrets/{service}/{name}.env.sops"}}))
 	canary := testkit.Canary("panic")
 	mintFiles = func(context.Context, mint.Minting, *mint.Request) ([]mint.File, error) { panic("boom " + canary) }
 	t.Cleanup(func() { mintFiles = mint.Mint })

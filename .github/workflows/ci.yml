@@ -202,6 +202,15 @@ jobs:
             case " ${tmp//,/ } " in *" $want "*) ;; *) echo "/tmp is '$tmp', want $want"; exit 1 ;; esac
           done
           "$kit/container.sh" logs | grep -q '"event":"ready"' || { echo "the container never logged ready"; exit 1; }
+          # The image's HEALTHCHECK (mintmark healthcheck, N15) reports it healthy: the first
+          # check runs one interval (60 s) after start.
+          id=$(docker compose --project-directory "$kit" -f "$kit/compose.yaml" ps -q mintmark)
+          for _ in $(seq 1 60); do
+            health=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+            [ "$health" = healthy ] && break
+            sleep 3
+          done
+          [ "$health" = healthy ] || { echo "the container is '$health', want healthy"; docker inspect -f '{{json .State.Health}}' "$id"; exit 1; }
           "$kit/container.sh" down
           # setup.sh --fresh deletes the old kit's data volume, so a new kit never inherits it.
           project=$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")

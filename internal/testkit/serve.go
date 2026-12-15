@@ -3,6 +3,8 @@ package testkit
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -63,6 +66,10 @@ type ServeOptions struct {
 	DataDir    string
 	Env        []string // added to the tool environment
 
+	// CAFile, when set, says the configuration serves native TLS with a certificate this CA
+	// issued (see TestCA): the minter's URL is https and every request trusts exactly this CA.
+	CAFile string
+
 	// binary replaces the mintmark binary, for the test kit's own tests of these helpers.
 	binary string
 }
@@ -73,6 +80,10 @@ type Minter struct {
 
 	t       testing.TB
 	cmd     *exec.Cmd
+	client  *http.Client
+	dataDir string
+	addr    string // the listen address "{{listen}}" stood for
+	config  string // the mintmark.yaml it runs with
 	mu      sync.Mutex
 	out     bytes.Buffer // stdout and stderr, interleaved
 	bodies  [][]byte     // every response body read through Do
@@ -89,9 +100,30 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	return w.m.out.Write(p)
 }
 
-// client is used for every request to a minter under test, so a server that accepts a
-// connection and never answers fails the test instead of hanging it.
-var client = &http.Client{Timeout: 5 * time.Second}
+// newClient makes the client used for every request to a minter under test, with a timeout,
+// so a server that accepts a connection and never answers fails the test instead of hanging
+// it. With caFile it trusts exactly that CA, and nothing from the system.
+func newClient(t testing.TB, caFile string) *http.Client {
+	t.Helper()
+	c := &http.Client{Timeout: 5 * time.Second}
+	if caFile == "" {
+		return c
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		t.Fatalf("%s holds no certificate", caFile)
+	}
+	c.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+	return c
+}
+
+// Client is the HTTP client the test kit uses for this minter: it trusts the test CA when
+// the minter serves TLS. A test that builds its own requests uses it.
+func (m *Minter) Client() *http.Client { return m.client }
 
 // startWait bounds how long StartServe waits for a minter to answer.
 var startWait = 10 * time.Second
@@ -125,7 +157,7 @@ func StartServe(t testing.TB, o ServeOptions) *Minter {
 		default:
 		}
 		if m.listening() {
-			if resp, err := client.Get(m.URL + "/v1/signing-key"); err == nil {
+			if resp, err := m.client.Get(m.URL + "/v1/signing-key"); err == nil {
 				b, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
 				m.mu.Lock()
@@ -160,7 +192,12 @@ func RunServe(t testing.TB, o ServeOptions) *Minter {
 	if o.DataDir != "" {
 		args = append(args, "--data-dir", o.DataDir)
 	}
-	m := &Minter{URL: "http://" + addr, t: t, done: make(chan struct{})}
+	scheme := "http://"
+	if o.CAFile != "" {
+		scheme = "https://"
+	}
+	m := &Minter{URL: scheme + addr, t: t, done: make(chan struct{}), client: newClient(t, o.CAFile), dataDir: o.DataDir,
+		addr: addr, config: cfg}
 	bin := o.binary
 	if bin == "" {
 		bin = Binary(t)
@@ -188,7 +225,7 @@ func RunServe(t testing.TB, o ServeOptions) *Minter {
 		m.mu.Lock()
 		outs := append([][]byte{m.out.Bytes()}, m.bodies...)
 		m.mu.Unlock()
-		CheckNoLeak(t, outs...)
+		CheckNoLeak(t, append(outs, m.auditFiles()...)...)
 	})
 	return m
 }
@@ -243,6 +280,10 @@ func (m *Minter) listening() bool {
 
 // Pid is the server's process id.
 func (m *Minter) Pid() int { return m.cmd.Process.Pid }
+
+// ConfigPath is the mintmark.yaml the server runs with, for commands that read it too
+// (mintmark healthcheck).
+func (m *Minter) ConfigPath() string { return m.config }
 
 // Output is everything the server has written to stdout and stderr so far.
 func (m *Minter) Output() []byte {
@@ -318,7 +359,7 @@ func (m *Minter) Do(method, path, token, contentType string, body []byte) Respon
 func (m *Minter) Send(req *http.Request) Response {
 	m.t.Helper()
 	method, path := req.Method, req.URL.Path
-	resp, err := client.Do(req)
+	resp, err := m.client.Do(req)
 	if err != nil {
 		m.t.Fatalf("%s %s: %v\n%s", method, path, err, m.Output())
 	}
@@ -371,8 +412,169 @@ func CheckResponseHeaders(status int, h http.Header, body []byte) error {
 	if status == http.StatusMethodNotAllowed && h.Get("Allow") == "" {
 		problems = append(problems, "a 405 without Allow")
 	}
+	if status == http.StatusTooManyRequests {
+		if n, err := strconv.Atoi(h.Get("Retry-After")); err != nil || n < 1 || strconv.Itoa(n) != h.Get("Retry-After") {
+			problems = append(problems, fmt.Sprintf("a 429 with Retry-After %q, want whole seconds of at least 1", h.Get("Retry-After")))
+		}
+	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// WriteConfig replaces the running minter's mintmark.yaml with content, in which "{{listen}}"
+// is its own listen address, by writing a new file and renaming it over the old, as an editor
+// or a deploy does: a check never reads it half-written.
+func (m *Minter) WriteConfig(content string) {
+	m.t.Helper()
+	tmp := m.config + ".new"
+	if err := os.WriteFile(tmp, []byte(strings.ReplaceAll(content, "{{listen}}", m.addr)), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.Rename(tmp, m.config); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// Signal sends sig to the server process alone (not its group: a child such as ssh-keygen
+// must not get the minter's SIGHUP).
+func (m *Minter) Signal(sig syscall.Signal) {
+	m.t.Helper()
+	if err := syscall.Kill(m.cmd.Process.Pid, sig); err != nil {
+		m.t.Fatalf("signal %v: %v", sig, err)
+	}
+}
+
+// LogLines returns every JSON log line so far as a map, in order; a line that is not one JSON
+// object fails the test (N17). While the minter runs, a last line not yet ended by a newline is
+// still being written and is left for a later call (phase 1 review L2); once it has exited, its
+// output must end with a newline.
+func (m *Minter) LogLines() []map[string]any {
+	m.t.Helper()
+	// Whether it has exited is read before its output is copied: an exit after the copy would
+	// otherwise make a half-written last line look final (phase 1 review N4).
+	exited := false
+	select {
+	case <-m.done:
+		exited = true
+	default:
+	}
+	out := m.Output()
+	if !exited {
+		out = out[:bytes.LastIndexByte(out, '\n')+1]
+	}
+	return parseJSONLines(m.t, "the minter's output", out)
+}
+
+// WaitLog waits up to timeout for the log to hold more than after lines of event, and returns
+// the newest. A test reads how many there are first (len of LogLinesOf), acts, then waits for
+// one more; a timeout fails the test with the output.
+func (m *Minter) WaitLog(event string, after int, timeout time.Duration) map[string]any {
+	m.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		lines := m.LogLinesOf(event)
+		if len(lines) > after {
+			return lines[len(lines)-1]
+		}
+		if time.Now().After(deadline) {
+			m.t.Fatalf("no new %q log event within %s:\n%s", event, timeout, m.Output())
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// LogLinesOf returns the log lines whose event is event.
+func (m *Minter) LogLinesOf(event string) []map[string]any {
+	m.t.Helper()
+	var out []map[string]any
+	for _, l := range m.LogLines() {
+		if l["event"] == event {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// AuditLines parses the data directory's audit.jsonl strictly (contract audit-log.md): every
+// line one JSON object. A missing file is no lines.
+func (m *Minter) AuditLines() []map[string]any {
+	m.t.Helper()
+	m.needDataDir()
+	return readJSONLines(m.t, filepath.Join(m.dataDir, "audit.jsonl"))
+}
+
+// AttemptLines parses attempts.jsonl and its rotated files, oldest first (.5 to .1, then the
+// current file), strictly.
+func (m *Minter) AttemptLines() []map[string]any {
+	m.t.Helper()
+	m.needDataDir()
+	var out []map[string]any
+	for i := 5; i >= 1; i-- {
+		out = append(out, readJSONLines(m.t, filepath.Join(m.dataDir, fmt.Sprintf("attempts.jsonl.%d", i)))...)
+	}
+	return append(out, readJSONLines(m.t, filepath.Join(m.dataDir, "attempts.jsonl"))...)
+}
+
+// needDataDir fails the test when the minter was started without a data directory, rather than
+// reading audit files from the test's working folder (phase 1 review N1).
+func (m *Minter) needDataDir() {
+	m.t.Helper()
+	if m.dataDir == "" {
+		m.t.Fatalf("the minter was started without ServeOptions.DataDir: it has no audit files to read")
+	}
+}
+
+// auditFiles returns the contents of every audit and attempts file in the data directory, for
+// the leak check at cleanup.
+func (m *Minter) auditFiles() [][]byte {
+	if m.dataDir == "" {
+		return nil
+	}
+	names, _ := filepath.Glob(filepath.Join(m.dataDir, "audit.jsonl*"))
+	more, _ := filepath.Glob(filepath.Join(m.dataDir, "attempts.jsonl*"))
+	var out [][]byte
+	for _, p := range append(names, more...) {
+		if b, err := os.ReadFile(p); err == nil {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func readJSONLines(t testing.TB, p string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parseJSONLines(t, p, b)
+}
+
+// parseJSONLines parses b as JSON lines, failing the test on any line that is not exactly one
+// JSON object. The failure names the source and line number, not the line, which could hold a
+// value.
+func parseJSONLines(t testing.TB, source string, b []byte) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	if len(b) == 0 {
+		return nil
+	}
+	if !bytes.HasSuffix(b, []byte("\n")) {
+		t.Fatalf("%s does not end with a newline", source)
+	}
+	for i, line := range bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n")) {
+		dec := json.NewDecoder(bytes.NewReader(line))
+		var v map[string]any
+		if err := dec.Decode(&v); err != nil || v == nil || dec.More() {
+			t.Fatalf("%s line %d (%d bytes, withheld) is not one JSON object", source, i+1, len(line))
+		}
+		out = append(out, v)
+	}
+	return out
 }

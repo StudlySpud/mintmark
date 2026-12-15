@@ -2,6 +2,8 @@ package testkit
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -27,11 +29,11 @@ type kit struct {
 
 // startKit runs setup.sh in a new directory and starts the kit's minter with minter.sh; the
 // minter is stopped at cleanup.
-func startKit(t *testing.T) *kit {
+func startKit(t *testing.T, setupArgs ...string) *kit {
 	t.Helper()
 	RequireAgeKeygen(t)
 	dir := filepath.Join(t.TempDir(), "kit")
-	if out, ok := runKit(t, t.TempDir(), dir); !ok {
+	if out, ok := runKit(t, t.TempDir(), append(setupArgs, dir)...); !ok {
 		t.Fatalf("setup.sh failed:\n%s", out)
 	}
 	k := &kit{t: t, dir: dir, repo: filepath.Join(dir, "repo"),
@@ -69,7 +71,7 @@ func (k *kit) mint(request string) {
 	req, _ := http.NewRequest("POST", "http://127.0.0.1:8787/v1/mint", strings.NewReader(request))
 	req.Header.Set("Authorization", "Bearer "+k.token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	resp, err := newClient(k.t, "").Do(req)
 	if err != nil {
 		k.t.Fatal(err)
 	}
@@ -446,5 +448,69 @@ func TestKit_F46_ForbiddenReplacedElsewhere(t *testing.T) {
 	res = k.verifyBase(1)
 	if !strings.Contains(string(res.Stdout)+string(res.Stderr), "stays forbidden") {
 		t.Errorf("CI does not refuse a forbidden secret made allowed:\n%s%s", res.Stdout, res.Stderr)
+	}
+}
+
+// TestKit_US1_TLSRenewal: a kit made with --tls serves HTTPS with a certificate from its own CA;
+// minter.sh renew writes a new one and minter.sh reload has the running minter serve it, with no
+// restart. renew in a kit without TLS says so and fails.
+func TestKit_US1_TLSRenewal(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Fatal("openssl is not on PATH: the kit's --tls needs it (AGENTS.md, Building and testing)")
+	}
+	k := startKit(t, "--tls")
+	ca := filepath.Join(k.dir, "minter", "tls", "ca.crt")
+	client := newClient(t, ca)
+	leaf := func() string {
+		t.Helper()
+		resp, err := client.Get("https://127.0.0.1:8787/readyz")
+		if err != nil {
+			t.Fatalf("GET /readyz over TLS: %v", err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("/readyz %d", resp.StatusCode)
+		}
+		sum := sha256.Sum256(resp.TLS.PeerCertificates[0].Raw)
+		return hex.EncodeToString(sum[:])
+	}
+	before := leaf()
+	if fi, err := os.Stat(filepath.Join(k.dir, "minter", "tls", "server.key")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("server.key: %v", err)
+	}
+	if out, err := k.minterSh("renew"); err != nil || !strings.Contains(out, "renewed") {
+		t.Fatalf("minter.sh renew: %v %s", err, out)
+	}
+	if out, err := k.minterSh("reload"); err != nil {
+		t.Fatalf("minter.sh reload: %v %s", err, out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		client.CloseIdleConnections()
+		if leaf() != before {
+			break
+		}
+		if time.Now().After(deadline) {
+			logs, _ := k.minterSh("logs")
+			t.Fatalf("still serving the old certificate after renew and reload:\n%s", logs)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st, err := k.minterSh("status"); err != nil || !strings.Contains(st, "https://127.0.0.1:8787 and ready") {
+		t.Errorf("minter.sh status: %v %s", err, st)
+	}
+	if logs, _ := k.minterSh("logs"); !strings.Contains(logs, `"event":"tls_reloaded"`) || strings.Contains(logs, "PRIVATE KEY") {
+		t.Errorf("the log has no tls_reloaded, or quotes a key:\n%s", logs)
+	}
+
+	plain := filepath.Join(t.TempDir(), "kit")
+	if out, ok := runKit(t, t.TempDir(), plain); !ok {
+		t.Fatalf("setup.sh failed:\n%s", out)
+	}
+	cmd := exec.Command(filepath.Join(plain, "minter.sh"), "renew")
+	cmd.Env = toolEnv(k.env)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "does not serve TLS") {
+		t.Errorf("renew without TLS: %v %s", err, out)
 	}
 }
