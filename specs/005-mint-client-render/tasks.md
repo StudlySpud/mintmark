@@ -133,19 +133,19 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
-- [ ] T021a [US2] Add `testkit.HostKeys` (throwaway host age key, recipient, pinned files) and `testkit.Render` (runs `mintmark render` with them and `SOPS_AGE_KEY_FILE`, leak-scanning output, ledger and folder; the `.env` is the one file allowed to hold values), in `internal/testkit/render.go`
-- [ ] T022 [P] [US2] Ledger file tests: the format of [ledger-format.md](contracts/ledger-format.md) (data-model.md `Host ledger.Entry` fields), strict parsing, atomic write with mode 0600, a fuzz test, in `internal/ledger/file_test.go`
-- [ ] T023 [P] [US2] Lock tests: exclusive, bounded wait with the lock file and PID named, released when the holder process is killed (data-model.md `Host ledger.Lock`), in `internal/ledger/lock_test.go`
-- [ ] T024 [P] [US2] `sops` decrypt tests: no key, wrong key, output with names differing from the receipt; the error text is filtered and capped (research R12), in `internal/sopsrun/decrypt_test.go`
-- [ ] T025 [P] [US2] Render tests with `testkit.Render`: a host folder of minted and sealed files renders all variables, 0600, LF (US2 AC1); each verify failure refused with the `.env` unchanged and no temporary file (AC2); an encrypted YAML verified not decrypted (AC3); duplicate names (AC4); `--service` and `--include` scope (AC5); `sops` failure (AC6); missing ledger with and without `--init-ledger` (AC7); two renders at once (AC8); pinned files inside the repository refused; `--out` symlink refused; leak scan of output, ledger and folder, in `cmd/mintmark/render_test.go`
-- [ ] T026 [P] [US2] Performance test: a host of 80 dotenv secret files renders in under 15 s, the time logged (SC-005), in `internal/render/perf_test.go`
+- [X] T021a [US2] Add `testkit.HostKeys` (throwaway host age key, recipient, pinned files) and `testkit.Render` (runs `mintmark render` with them and `SOPS_AGE_KEY_FILE`, leak-scanning output, ledger and folder; the `.env` is the one file allowed to hold values), in `internal/testkit/render.go`
+- [X] T022 [P] [US2] Ledger file tests: the format of [ledger-format.md](contracts/ledger-format.md) (data-model.md `Host ledger.Entry` fields), strict parsing, atomic write with mode 0600, a fuzz test, in `internal/ledger/file_test.go`
+- [X] T023 [P] [US2] Lock tests: exclusive, bounded wait with the lock file and PID named, released when the holder process is killed (data-model.md `Host ledger.Lock`), in `internal/ledger/lock_test.go`
+- [X] T024 [P] [US2] `sops` decrypt tests: no key, wrong key, output with names differing from the receipt; the error text is filtered and capped (research R12), in `internal/sopsrun/decrypt_test.go`
+- [X] T025 [P] [US2] Render tests with `testkit.Render`: a host folder of minted and sealed files renders all variables, 0600, LF (US2 AC1); each verify failure refused with the `.env` unchanged and no temporary file (AC2); an encrypted YAML verified not decrypted (AC3); duplicate names (AC4); `--service` and `--include` scope (AC5); `sops` failure (AC6); missing ledger with and without `--init-ledger` (AC7); two renders at once (AC8); pinned files inside the repository refused; `--out` symlink refused; leak scan of output, ledger and folder, in `cmd/mintmark/render_test.go`
+- [X] T026 [P] [US2] Performance test: a host of 80 dotenv secret files renders in under 15 s, the time logged (SC-005), in `internal/render/perf_test.go`
 
 ### Implementation
 
-- [ ] T027 [US2] Implement `internal/ledger` file format and lock (research R8), in `internal/ledger/file.go`, `internal/ledger/lock.go`
-- [ ] T028 [US2] Add `verify`'s host mode for `render` (pinned trust only, no base, checks 1 to 6 and 8 to 11 under a folder, parsed receipts and seals returned) (research R7), in `internal/verify/host.go`
-- [ ] T029 [US2] Add `sops decrypt` with stderr filtering to `internal/sopsrun/sopsrun.go`
-- [ ] T030 [US2] Implement `internal/render` (steps in [render.md](contracts/render.md), the ledger recording new and unchanged entries and `absent` ones) and `mintmark render` with `--help` naming the deploy runbook, in `internal/render/render.go`, `cmd/mintmark/render.go`
+- [X] T027 [US2] Implement `internal/ledger` file format and lock (research R8), in `internal/ledger/file.go`, `internal/ledger/lock.go`
+- [X] T028 [US2] Add `verify`'s host mode for `render` (pinned trust only, no base, checks 1 to 6 and 8 to 11 under a folder, parsed receipts and seals returned) (research R7), in `internal/verify/host.go`
+- [X] T029 [US2] Add `sops decrypt` with stderr filtering to `internal/sopsrun/sopsrun.go`
+- [X] T030 [US2] Implement `internal/render` (steps in [render.md](contracts/render.md), the ledger recording new and unchanged entries and `absent` ones) and `mintmark render` with `--help` naming the deploy runbook, in `internal/render/render.go`, `cmd/mintmark/render.go`
 
 **Checkpoint**: quickstart part 3 works. Stop for review.
 

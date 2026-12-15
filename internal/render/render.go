@@ -1,0 +1,406 @@
+// Package render is the host's deploy step (F71, F73; contract render.md): verify the secret
+// files under a folder with the pinned keys, check them against the host ledger, decrypt them
+// with sops and write one .env. It holds plaintext only in memory and in the .env (mode 0600),
+// and never records a value (invariant 3).
+package render
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/StudlySpud/mintmark/internal/ledger"
+	"github.com/StudlySpud/mintmark/internal/sopsrun"
+	"github.com/StudlySpud/mintmark/internal/verify"
+)
+
+// Exit statuses (contract render.md).
+const (
+	ExitOK        = 0
+	ExitRefused   = 1
+	ExitCannotRun = 2
+)
+
+// Default and largest lock wait.
+const (
+	DefaultLockTimeout = 60 * time.Second
+	MaxLockTimeout     = 10 * time.Minute
+)
+
+// Options are one render's inputs. Paths in Dir and Include are relative to Repo.
+type Options struct {
+	Repo            string // the top of the Git checkout, absolute
+	Dir             string // the folder rendered, relative to Repo ("." for all of it)
+	Out             string // the .env written
+	Service         string
+	Include         []string
+	AllowedSigners  string
+	OperatorSigners string
+	Ledger          string
+	LockTimeout     time.Duration
+	InitLedger      bool
+	Now             func() time.Time // nil: time.Now
+}
+
+// File is one secret file rendered.
+type File struct {
+	Path      string   `json:"path"`
+	Variables []string `json:"variables"`
+	Status    string   `json:"status"` // new, unchanged, rotated, moved
+}
+
+// Failure is why a render stopped.
+type Failure struct {
+	Check  string `json:"check"`
+	Path   string `json:"path"`
+	Detail string `json:"detail"`
+	Hint   string `json:"hint"`
+}
+
+// Result is a render's outcome.
+type Result struct {
+	Result    string    `json:"result"` // rendered, refused or error
+	Out       string    `json:"out"`
+	Files     []File    `json:"files"`
+	Retired   []string  `json:"retired"`
+	Failure   *Failure  `json:"failure"`
+	Notes     []string  `json:"-"`
+	Variables int       `json:"-"`
+	Code      int       `json:"-"`
+	Absent    []string  `json:"-"` // ledger identities newly marked absent
+	at        time.Time // this run's time
+}
+
+func (r *Result) fail(code int, check, p, hint, format string, a ...any) *Result {
+	r.Code = code
+	r.Result = "refused"
+	if code == ExitCannotRun {
+		r.Result = "error"
+	}
+	r.Failure = &Failure{Check: check, Path: p, Detail: fmt.Sprintf(format, a...), Hint: hint}
+	r.Files = []File{}
+	return r
+}
+
+// Render runs the steps of contract render.md. Nothing is written before the last step, so any
+// failure leaves the previous .env and ledger as they were.
+func Render(ctx context.Context, o Options) *Result {
+	now := time.Now
+	if o.Now != nil {
+		now = o.Now
+	}
+	r := &Result{Result: "rendered", Out: o.Out, Files: []File{}, Retired: []string{}, at: now().UTC().Truncate(time.Second)}
+	if err := checkOut(o.Out); err != nil {
+		return r.fail(ExitCannotRun, "out", o.Out, "", "%v", err)
+	}
+	timeout := o.LockTimeout
+	if timeout == 0 {
+		timeout = DefaultLockTimeout
+	}
+	// 1. The lock.
+	lock, err := ledger.TakeLock(o.Ledger, timeout)
+	if err != nil {
+		return r.fail(ExitCannotRun, "lock", o.Ledger+ledger.LockSuffix, "", "%v", err)
+	}
+	defer lock.Unlock()
+
+	// 2. The ledger.
+	l, err := ledger.Load(o.Ledger)
+	switch {
+	case errors.Is(err, ledger.ErrMissing) && !o.InitLedger:
+		return r.fail(ExitCannotRun, "ledger", o.Ledger, "on a new or rebuilt host run once with --init-ledger; otherwise restore the ledger from backup",
+			"no ledger at %s", o.Ledger)
+	case errors.Is(err, ledger.ErrMissing):
+		l = &ledger.Ledger{Entries: []ledger.Entry{}, AcceptedByHand: []ledger.Pending{}}
+		r.Notes = append(r.Notes, "no ledger yet: starting one at "+o.Ledger+" (--init-ledger)")
+	case err != nil:
+		return r.fail(ExitCannotRun, "ledger", o.Ledger, "restore the ledger from backup, or fix it by hand", "%v", err)
+	case o.InitLedger:
+		r.Notes = append(r.Notes, "--init-ledger ignored: the ledger "+o.Ledger+" exists")
+	}
+
+	// 3. Verify, with the pinned keys only.
+	v := verify.Run(verify.Options{Repo: o.Repo, Paths: []string{o.Dir}, AllowedSigners: o.AllowedSigners,
+		OperatorSigners: o.OperatorSigners, Host: true})
+	switch v.Result {
+	case verify.ResultVerified:
+	case verify.ResultFailed:
+		return r.fail(ExitRefused, v.Failure.Check, v.Failure.Path, v.Failure.Hint, "%s", v.Failure.Message)
+	default:
+		return r.fail(ExitCannotRun, v.Failure.Check, v.Failure.Path, v.Failure.Hint, "%s", v.Failure.Message)
+	}
+
+	// 4. Scope.
+	scope, f := selectScope(v.Secrets, o)
+	if f != nil {
+		r.Failure, r.Code, r.Result = f, ExitCannotRun, "error"
+		return r
+	}
+
+	// 5. The ledger: what changes. The rules that refuse a change come with the ledger's rules.
+	next := ledger.Ledger{Entries: slices.Clone(l.Entries), AcceptedByHand: slices.Clone(l.AcceptedByHand)}
+	for _, s := range scope {
+		r.Files = append(r.Files, File{Path: s.Path, Variables: s.Variables, Status: record(&next, s, r.at)})
+	}
+	r.Absent = markAbsent(&next, scope, o, r.at)
+
+	// 6. Decrypt, one file at a time.
+	var plain [][]byte
+	defer func() {
+		for _, b := range plain {
+			clear(b)
+		}
+	}()
+	leaks := func(msg string) bool {
+		for _, b := range plain {
+			if containsValue(msg, b) {
+				return true
+			}
+		}
+		return false
+	}
+	var lines [][]byte
+	seen := map[string]string{}
+	for _, s := range scope {
+		b, err := sopsrun.Decrypt(ctx, o.Repo, s.Path, leaks)
+		if err != nil {
+			return r.fail(ExitCannotRun, "sops", s.Path, "check the host's age key (sops finds it, as SOPS_AGE_KEY_FILE or its default place) and that the file is encrypted to it", "%v", err)
+		}
+		plain = append(plain, b)
+		ls, names, err := parseDotenv(b)
+		if err != nil {
+			return r.fail(ExitRefused, "decrypted", s.Path, "", "the decrypted file %v", err)
+		}
+		if !slices.Equal(names, s.Variables) {
+			return r.fail(ExitRefused, "decrypted", s.Path, "", "the decrypted file defines %s, but its receipt or seal names %s",
+				strings.Join(names, ", "), strings.Join(s.Variables, ", "))
+		}
+		// 7. A name in two files.
+		for _, n := range names {
+			if other, ok := seen[n]; ok {
+				return r.fail(ExitRefused, "duplicate-name", s.Path, "keep each variable in one file for this host and service",
+					"%s is defined in both %s and %s: the .env would hold one of them silently", n, other, s.Path)
+			}
+			seen[n] = s.Path
+		}
+		lines = append(lines, ls...)
+	}
+	for _, f := range r.Files {
+		r.Variables += len(f.Variables)
+	}
+
+	// 8. The .env, then the ledger.
+	var env []byte
+	for _, l := range lines {
+		env = append(append(env, l...), '\n')
+	}
+	defer clear(env)
+	if err := writeEnv(o.Out, env); err != nil {
+		return r.fail(ExitCannotRun, "out", o.Out, "", "cannot write %s: %v", o.Out, err)
+	}
+	if err := ledger.Write(o.Ledger, &next); err != nil {
+		return r.fail(ExitCannotRun, "ledger", o.Ledger, "render again: the .env was written, the ledger was not", "cannot write the ledger %s: %v", o.Ledger, err)
+	}
+	return r
+}
+
+// checkOut refuses an --out whose folder is missing, or that is a symlink or not a regular file.
+func checkOut(out string) error {
+	if fi, err := os.Stat(filepath.Dir(out)); err != nil || !fi.IsDir() {
+		return fmt.Errorf("the folder of %s does not exist", out)
+	}
+	fi, err := os.Lstat(out)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link: give the path of the file itself", out)
+	case !fi.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file", out)
+	}
+	return nil
+}
+
+// selectScope picks the secrets render writes (step 4): every dotenv secret file under the folder,
+// or a service's minted files plus each --include, which must be a sealed dotenv secret file.
+func selectScope(all []verify.HostSecret, o Options) ([]verify.HostSecret, *Failure) {
+	var out []verify.HostSecret
+	if o.Service == "" {
+		for _, s := range all {
+			if s.Dotenv {
+				out = append(out, s)
+			}
+		}
+		return out, nil
+	}
+	byPath := map[string]verify.HostSecret{}
+	for _, s := range all {
+		byPath[s.Path] = s
+		if s.Kind == verify.KindMintedSecret && s.Service == o.Service {
+			out = append(out, s)
+		}
+	}
+	for _, inc := range o.Include {
+		s, ok := byPath[inc]
+		if !ok || s.Kind != verify.KindSealedSecret || !s.Dotenv {
+			return nil, &Failure{Check: "usage", Path: inc, Detail: "--include " + inc + " is not a sealed dotenv secret file under --dir"}
+		}
+		if !slices.ContainsFunc(out, func(x verify.HostSecret) bool { return x.Path == inc }) {
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b verify.HostSecret) int { return strings.Compare(a.Path, b.Path) })
+	return out, nil
+}
+
+// record puts s into the ledger as deployed now, and says how it differs from what was there.
+func record(l *ledger.Ledger, s verify.HostSecret, at time.Time) string {
+	e := ledger.Entry{Path: s.Path, ContentSHA256: s.ContentSHA256, SignedAt: s.SignedAt, Status: ledger.StatusPresent,
+		ChangedAt: at, How: ledger.HowDeployed}
+	var old *ledger.Entry
+	if s.Kind == verify.KindMintedSecret {
+		e.Kind, e.Name, e.MintedFor, e.Service, e.Rotation = ledger.KindMinted, s.Name, s.MintedFor, s.Service, s.Rotation
+		old = l.Minted(s.Name)
+	} else {
+		e.Kind = ledger.KindSealed
+		old = l.Sealed(s.Path)
+	}
+	status := "new"
+	switch {
+	case old == nil || old.Status == ledger.StatusRetired:
+	case old.ContentSHA256 == s.ContentSHA256 && old.Path == s.Path && old.Status == ledger.StatusPresent &&
+		old.MintedFor == e.MintedFor && old.Service == e.Service && old.Rotation == e.Rotation:
+		e = *old
+		status = "unchanged"
+	case old.ContentSHA256 == s.ContentSHA256:
+		e.How = old.How
+		status = "unchanged"
+		if old.Path != s.Path {
+			status = "moved"
+		}
+	default:
+		status = "rotated"
+	}
+	l.Put(e)
+	return status
+}
+
+// markAbsent marks absent every present entry this render covers whose secret is gone: an entry
+// under the folder (and, with --service, of that service or included) not in scope.
+func markAbsent(l *ledger.Ledger, scope []verify.HostSecret, o Options, at time.Time) []string {
+	inScope := map[string]bool{}
+	for _, s := range scope {
+		if s.Kind == verify.KindMintedSecret {
+			inScope[ledger.KindMinted+"\x00"+s.Name] = true
+		} else {
+			inScope[ledger.KindSealed+"\x00"+s.Path] = true
+		}
+	}
+	var out []string
+	for i := range l.Entries {
+		e := &l.Entries[i]
+		if e.Status != ledger.StatusPresent || inScope[e.Kind+"\x00"+e.Identity()] || !under(e.Path, o.Dir) {
+			continue
+		}
+		if o.Service != "" && !(e.Kind == ledger.KindMinted && e.Service == o.Service) && !slices.Contains(o.Include, e.Path) {
+			continue
+		}
+		e.Status, e.ChangedAt = ledger.StatusAbsent, at
+		out = append(out, e.Identity())
+	}
+	return out
+}
+
+func under(p, dir string) bool {
+	return dir == "." || p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+// dotenvName is a variable name as check 5 and seals allow it.
+var dotenvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// parseDotenv splits decrypted dotenv text into NAME=value lines, leaving out blank lines and
+// comments. Errors never quote a line.
+func parseDotenv(b []byte) (lines [][]byte, names []string, err error) {
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		return nil, nil, errors.New("does not end with a line break")
+	}
+	n := 0
+	for len(b) > 0 {
+		n++
+		i := strings.IndexByte(string(b), '\n')
+		l := b[:i]
+		b = b[i+1:]
+		switch {
+		case len(l) == 0 || l[0] == '#':
+			continue
+		case slices.Contains(l, '\r') || slices.Contains(l, 0):
+			return nil, nil, fmt.Errorf("has a carriage return or NUL on line %d", n)
+		}
+		eq := strings.IndexByte(string(l), '=')
+		if eq < 1 || !dotenvName.Match(l[:eq]) {
+			return nil, nil, fmt.Errorf("has a line %d that is not NAME=value", n)
+		}
+		names = append(names, string(l[:eq]))
+		lines = append(lines, l)
+	}
+	return lines, names, nil
+}
+
+// containsValue reports whether msg holds a value from the decrypted text b.
+func containsValue(msg string, b []byte) bool {
+	for _, l := range strings.Split(string(b), "\n") {
+		if _, v, ok := strings.Cut(l, "="); ok && len(v) >= 4 && strings.Contains(msg, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeEnv writes the .env atomically, mode 0600: temporary file beside it, synced, renamed, the
+// folder synced. A failure leaves the previous .env and no temporary file.
+func writeEnv(out string, data []byte) error {
+	dir := filepath.Dir(out)
+	f, err := os.CreateTemp(dir, "."+path.Base(filepath.ToSlash(out))+".mintmark-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, out); err != nil {
+		return err
+	}
+	ok = true
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
+}

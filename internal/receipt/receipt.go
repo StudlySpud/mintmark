@@ -203,6 +203,8 @@ var (
 	CheckOperator = pattern(hostName, "a valid operator name")
 	// CheckName accepts a minted secret's variable name.
 	CheckName = checkName
+	// CheckService accepts a service name.
+	CheckService = pattern(tokenName, "a valid service name")
 	// CheckTime accepts a UTC time YYYY-MM-DDTHH:MM:SSZ that exists.
 	CheckTime = checkTime
 	// CheckComment accepts a receipt comment; approvals use it for their reason.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
@@ -78,6 +79,10 @@ type Options struct {
 	// Policy is --policy: the policy check 8 checks, with its signature at Policy+".sig". Empty
 	// means DefaultPolicy when present. MINTMARK_POLICY is never read here (FR-006).
 	Policy string
+	// Host is render's host mode (research R7): trust only from AllowedSigners and
+	// OperatorSigners, both required and outside the repository; no Base. Verdict.Secrets then
+	// lists the verified secret files in scope.
+	Host bool
 }
 
 // DefaultPolicy is where the policy lives in an integrating repository (F38).
@@ -126,6 +131,8 @@ type Verdict struct {
 	// TrustChanges are the trust files this change alters that were accepted because an
 	// operator key from the base signed them (F59): nil without --base.
 	TrustChanges []string
+	// Secrets are the secret files in scope, verified, in host mode only (render).
+	Secrets []HostSecret
 }
 
 // ExitCode is the process exit status for the verdict (FR-016).
@@ -169,6 +176,21 @@ func Run(opts Options) *Verdict {
 		return usageError("%s is inside the Git checkout %s, not its top: give --repo the top of the checkout", root, top)
 	}
 
+	if opts.Host {
+		switch {
+		case opts.Base != "":
+			return usageError("host mode compares with no base")
+		case opts.AllowedSigners == "" || opts.OperatorSigners == "":
+			return usageError("host mode needs the pinned allowed_signers and operator_signers files")
+		}
+		for _, f := range []string{opts.AllowedSigners, opts.OperatorSigners} {
+			if inside, err := insideDir(top, f); err != nil {
+				return usageError("%v", err)
+			} else if inside {
+				return usageError("%s is inside the repository: on a host, trust is read only from files the operator pinned outside it", f)
+			}
+		}
+	}
 	switch {
 	case opts.Base != "" && opts.Repository == "":
 		return usageError("--base needs --repository, the repository CI is checking, such as --repository \"$GITHUB_REPOSITORY\":\na signed policy names its repository, so one copied from another repository is refused (F86)")
@@ -276,6 +298,8 @@ func Run(opts Options) *Verdict {
 	}
 	if f := c.run(); f != nil {
 		v.Result, v.Failure = ResultFailed, f
+	} else if opts.Host {
+		v.Secrets = c.hostSecrets()
 	}
 	if c.rotationRan {
 		v.RotationCheck = "done"
@@ -290,6 +314,28 @@ func Run(opts Options) *Verdict {
 		v.TrustChanges = append([]string{}, c.signedTrust...)
 	}
 	return v
+}
+
+// insideDir reports whether the file at p, symlinks resolved, lies inside dir.
+func insideDir(dir, p string) (bool, error) {
+	d, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false, err
+	}
+	a, err := filepath.Abs(p)
+	if err != nil {
+		return false, err
+	}
+	if r, err := filepath.EvalSymlinks(a); err == nil {
+		a = r
+	} else if r, err := filepath.EvalSymlinks(filepath.Dir(a)); err == nil {
+		a = filepath.Join(r, filepath.Base(a))
+	}
+	rel, err := filepath.Rel(d, a)
+	if err != nil {
+		return false, nil
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))), nil
 }
 
 // trustFile reads a trust file: from the base commit with --base, so that a change cannot vouch

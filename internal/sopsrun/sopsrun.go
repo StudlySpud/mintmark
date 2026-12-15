@@ -83,3 +83,89 @@ func lastLine(out []byte) string {
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	return lines[len(lines)-1]
 }
+
+// MaxDecrypted bounds one decrypted file: a dotenv secret file holds a few variables.
+const MaxDecrypted = 1 << 20
+
+// maxMessage caps sops's error text shown to the operator.
+const maxMessage = 2 << 10
+
+// Decrypt runs sops decrypt on the dotenv file rel, a path relative to the repository root dir,
+// and returns its plaintext (research R12). sops gets the environment unchanged, so it finds the
+// host's age key itself (invariant 2). On failure sops's standard error is returned filtered to
+// printable text and cut at 2 KiB, unless leaks says it holds a value read so far, or the
+// partial output; then a fixed message replaces it (invariant 3).
+func Decrypt(ctx context.Context, dir, rel string, leaks func(msg string) bool) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "sops", "--disable-version-check", "decrypt",
+		"--input-type", "dotenv", "--output-type", "dotenv", rel)
+	cmd.Dir = dir
+	var out, stderr boundedBuffer
+	out.max, stderr.max = MaxDecrypted, 64<<10
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err := cmd.Run()
+	if err == nil && !out.over {
+		return out.b, nil
+	}
+	msg := filterMessage(stderr.b)
+	partial := out.b
+	defer clear(partial)
+	switch {
+	case err == nil:
+		return nil, fmt.Errorf("sops decrypt %s: the output is larger than %d KiB", rel, MaxDecrypted>>10)
+	case msg == "" || leaks(msg) || containsLine(msg, partial):
+		msg = "its message is not shown, as it may hold a value"
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return nil, fmt.Errorf("sops decrypt %s failed with exit status %d: %s", rel, exit.ExitCode(), msg)
+	}
+	return nil, fmt.Errorf("could not run sops: %w", err)
+}
+
+// boundedBuffer keeps at most max bytes and notes whether more came.
+type boundedBuffer struct {
+	b    []byte
+	max  int
+	over bool
+}
+
+func (w *boundedBuffer) Write(p []byte) (int, error) {
+	room := w.max - len(w.b)
+	if len(p) > room {
+		w.over = true
+		if room > 0 {
+			w.b = append(w.b, p[:room]...)
+		}
+		return len(p), nil
+	}
+	w.b = append(w.b, p...)
+	return len(p), nil
+}
+
+// filterMessage keeps printable text and line breaks as spaces, cut at maxMessage.
+func filterMessage(b []byte) string {
+	var s strings.Builder
+	for _, r := range string(b) {
+		if s.Len() >= maxMessage {
+			s.WriteString("...")
+			break
+		}
+		switch {
+		case r == '\n' || r == '\t':
+			s.WriteByte(' ')
+		case r >= ' ' && r != 0x7f && !(r >= 0x80 && r < 0xa0) && r != 0xfffd:
+			s.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(s.String())
+}
+
+// containsLine reports whether msg holds a value from any line of plaintext.
+func containsLine(msg string, plaintext []byte) bool {
+	for _, l := range strings.Split(string(plaintext), "\n") {
+		if _, v, ok := strings.Cut(l, "="); ok && len(v) >= 4 && strings.Contains(msg, v) {
+			return true
+		}
+	}
+	return false
+}

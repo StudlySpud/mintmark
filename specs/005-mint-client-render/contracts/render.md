@@ -55,8 +55,9 @@ were.
 
 ## Output
 
-Text: one line per file rendered (path, names, "new", "unchanged", "rotated (approved)",
-"accepted by hand", "retired" for entries retired in this run), then
+Text: one line per file rendered (path, names, "new", "unchanged", "moved", "rotated (approved)",
+"accepted by hand", "retired" for entries retired in this run), one line per ledger entry this
+render marked absent ("gone from the repository (kept in the ledger as absent)"), then
 `wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
 "files":[...],"retired":[...],"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`.
 Never a value.
