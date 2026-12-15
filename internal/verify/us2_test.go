@@ -137,7 +137,9 @@ func TestVerify_US2_1_F46_ForbiddenSecretGivenNewContent(t *testing.T) {
 	})
 }
 
-func TestVerify_US2_2_F47_DeletingForbiddenSecretPasses(t *testing.T) {
+// Deleting a forbidden secret now needs a deletion approval (F47, US6; deletion_test.go covers
+// the approved case); the summary still lists forbidden deletions first.
+func TestVerify_US2_2_F47_DeletingForbiddenSecretNeedsApproval(t *testing.T) {
 	f := newFixture(t)
 	p := f.mint("MYAPP_DB_KEY", testkit.Fields{Rotation: "forbidden"})
 	q := f.mint("MYAPP_OLD_TOKEN", testkit.Fields{})
@@ -147,7 +149,7 @@ func TestVerify_US2_2_F47_DeletingForbiddenSecretPasses(t *testing.T) {
 		f.remove(x)
 	}
 	f.mint("MYAPP_A_NEW_ONE", testkit.Fields{})
-	expectOKBase(t, f.verify("--base", "main"))
+	expectFail(t, f.verify("--base", "main"), CheckRotation, p, "mintmark accept "+p)
 	v := f.run("main")
 	expectChanges(t, v,
 		"deleted app-host-01 MYAPP_DB_KEY", // forbidden deletions first

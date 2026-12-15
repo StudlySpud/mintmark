@@ -64,8 +64,9 @@ The `.env` is owned by the user running `render`, so run it as the user that run
 ## Output
 
 Text: one line per file rendered (path, names, "new", "unchanged", "moved", "re-signed" (same content, other receipt or seal details), "rotated", "rotated (approved)",
-"accepted by hand", "retired" for entries retired in this run), one line per ledger entry this
-render marked absent ("gone from the repository (kept in the ledger as absent)"), then
+"accepted by hand"), one line per ledger entry this
+render marked absent ("gone from the repository (kept in the ledger as absent)"), one line per
+entry this run retired ("<NAME>  retired by its deletion approval: the name is free"), then
 `wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
 "files":[...],"retired":[...],"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`.
 Never a value.

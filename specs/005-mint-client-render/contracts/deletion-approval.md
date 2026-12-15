@@ -24,7 +24,8 @@ UTF-8, LF, at most 8 KiB.
 | 7 | `accepted_at` | approval rule |
 
 Signature namespace `mintmark-delete/v1`, by an operator key (in CI, the base's; on a host, the
-pinned), as for approvals.
+pinned), as for approvals. Operator entries in `allowed_signers` list it in their `namespaces=`
+(the list grows to five; operator-signers.md).
 
 ## Made by
 
@@ -41,10 +42,18 @@ secret, "the data MYAPP_DATA_KEY protects becomes unreadable once it is deleted"
   F46) passes only with a `.delete` whose `minted_for`, `name` and `deleted_sha256` match it.
   Summary: approved deletions listed first, with `reason` and `accepted_by`.
 - A `.delete` that matches no deletion in the change is inert, not an error, so they may stay.
+- `.mintmark/deleted/` is not a trust file: adding or changing a `.delete` is not a change to
+  the operator's trust files, so it needs no base-key signature beyond its own.
+- Any file under `.mintmark/deleted/` or ending `.delete` that does not parse, or sits anywhere but
+  its derived path, fails check 1 (the failure names check `deletion`).
 
 ## What `render` does with it
 
-Retires a ledger entry it matches (research R10). Removing the file later undoes nothing.
+Retires a ledger entry it matches (research R10): an absent minted entry this render covers
+whose `minted_for`, `name` and content hash match. Output: `<NAME>  retired by its deletion
+approval: the name is free`. Removing the file later undoes nothing. A host that never deployed
+the repository without the secret still holds the entry as present; reusing the name there is
+refused, and the refusal names the deletion approval and `mintmark ledger accept` as the way out.
 
 ## Re-signing
 

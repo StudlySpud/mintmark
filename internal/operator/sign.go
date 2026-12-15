@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,6 +37,7 @@ type signTarget struct {
 	data     []byte             // for the policy and .sops.yaml: the exact bytes to sign
 	seal     *seal.Seal         // for a seal: the seal as it is, whose signature is replaced
 	approval *approval.Approval // for an approval: likewise
+	deletion *deletion.Approval // for a deletion approval: likewise
 }
 
 // Sign runs mintmark sign (F75, FR-010, FR-018a): it recognises each file (the policy,
@@ -68,7 +70,7 @@ func Sign(io *IO, o SignOptions) int {
 			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			if (o.AllSeals && strings.HasSuffix(rel, ".seal")) || (o.AllApprovals && strings.HasSuffix(rel, ".accept")) {
+			if (o.AllSeals && strings.HasSuffix(rel, ".seal")) || (o.AllApprovals && (strings.HasSuffix(rel, ".accept") || strings.HasSuffix(rel, deletion.Suffix))) {
 				files = append(files, filepath.Join(repo, filepath.FromSlash(rel)))
 			}
 		}
@@ -97,7 +99,7 @@ func Sign(io *IO, o SignOptions) int {
 			checkPolicy, pi = f, len(targets)
 		case NSSops:
 			checkSops, si = f, len(targets)
-		case seal.Namespace, approval.Namespace:
+		case seal.Namespace, approval.Namespace, deletion.Namespace:
 			seals = true
 		}
 		targets = append(targets, t)
@@ -189,6 +191,8 @@ func Sign(io *IO, o SignOptions) int {
 				at = t.seal.SealedAt
 			case t.approval != nil:
 				at = t.approval.AcceptedAt
+			case t.deletion != nil:
+				at = t.deletion.AcceptedAt
 			}
 			if !entryAccepts(trusted, pk, name, t.ns, at) {
 				refusals = append(refusals, fmt.Sprintf("%s: the operator signers entry for %s (%s) does not allow signing it as %s in\n  namespace %s at %s, so the new signature would not verify. Check the entry's\n  valid-after, valid-before and namespaces", displayPath(repo, t.path), name, fp, name, t.ns, at.Format(time.RFC3339)))
@@ -199,6 +203,10 @@ func Sign(io *IO, o SignOptions) int {
 		case t.seal != nil:
 			if _, err := verifySeal(t.seal, trusted); err != nil {
 				refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for a seal no\n  trusted key made: check the file, then seal it again with mintmark seal", displayPath(repo, t.path), err))
+			}
+		case t.deletion != nil:
+			if _, err := verifyDeletion(t.deletion, trusted); err != nil {
+				refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for a deletion\n  approval no trusted key made: check it, and remove it or approve the deletion again", displayPath(repo, t.path), err))
 			}
 		case t.approval != nil:
 			if _, err := verifyApproval(t.approval, trusted); err != nil {
@@ -225,10 +233,16 @@ func Sign(io *IO, o SignOptions) int {
 			plan.Add("re-sign", displayPath(repo, t.path), detail)
 			continue
 		}
-		if t.approval != nil {
+		if t.approval != nil || t.deletion != nil {
 			detail := "signature replaced; every field but accepted_by kept, accepted_at included"
-			if t.approval.AcceptedBy != name {
-				detail += "; accepted_by " + t.approval.AcceptedBy + " -> " + name
+			by := ""
+			if t.approval != nil {
+				by = t.approval.AcceptedBy
+			} else {
+				by = t.deletion.AcceptedBy
+			}
+			if by != name {
+				detail += "; accepted_by " + by + " -> " + name
 			}
 			plan.Add("re-sign", displayPath(repo, t.path), detail)
 			continue
@@ -262,6 +276,10 @@ func Sign(io *IO, o SignOptions) int {
 		case t.approval != nil:
 			message = approval.ForSigner(t.approval, name)
 			out = func(sig []byte) []byte { return approval.Assemble(message, sig) }
+			outFile = t.path
+		case t.deletion != nil:
+			message = deletion.ForSigner(t.deletion, name)
+			out = func(sig []byte) []byte { return deletion.Assemble(message, sig) }
 			outFile = t.path
 		}
 		sig, err := sign.Sign(ctx, key, t.ns, message)
@@ -322,6 +340,16 @@ func verifyApproval(a *approval.Approval, ss []sshsig.Signer) (*sshsig.Signer, e
 		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: a.AcceptedAt}, ss)
 }
 
+// verifyDeletion checks a deletion approval's signature as verify does.
+func verifyDeletion(d *deletion.Approval, ss []sshsig.Signer) (*sshsig.Signer, error) {
+	sig, err := sshsig.ParseSignature(d.Signature)
+	if err != nil {
+		return nil, err
+	}
+	return sshsig.VerifyWith(d.Manifest, sig, sshsig.Options{Namespace: deletion.Namespace, Principal: d.AcceptedBy,
+		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: d.AcceptedAt}, ss)
+}
+
 func statErr(p string) error {
 	_, err := os.Stat(p)
 	return err
@@ -361,6 +389,16 @@ func recognise(f, policyPath string) (signTarget, error) {
 			return signTarget{}, CannotRun("%s is not a valid approval: %v. Nothing was signed.", f, err)
 		}
 		return signTarget{path: f, ns: approval.Namespace, approval: a}, nil
+	case strings.HasSuffix(base, deletion.Suffix):
+		data, err := readBounded(f)
+		if err != nil {
+			return signTarget{}, CannotRun("cannot read %s: %v. Nothing was signed.", f, err)
+		}
+		d, err := deletion.Parse(data)
+		if err != nil {
+			return signTarget{}, CannotRun("%s is not a valid deletion approval: %v. Nothing was signed.", f, err)
+		}
+		return signTarget{path: f, ns: deletion.Namespace, deletion: d}, nil
 	}
 	return signTarget{}, CannotRun("%s is not a policy, .sops.yaml, seal or approval, so mintmark sign does not know how to sign it. Nothing was signed.", f)
 }

@@ -175,17 +175,17 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
-- [ ] T035 [P] [US6] Format tests: grammar, path derived from identity (folder and file name must match the fields), signature namespace `mintmark-delete/v1`, a fuzz test (data-model.md `Deletion approval` fields), in `internal/deletion/deletion_test.go`
-- [ ] T036 [P] [US6] `verify --base` tests: deleted forbidden secret without approval fails naming `mintmark accept` (US6 AC1); with one passes, listed first with reason (AC2); wrong `minted_for`, `name`, `deleted_sha256`, or a non-base key fails (AC3); a deleted allowed secret needs none; a replacement in the same change is a rotation; an inert `.delete` passes; check 1 on a misplaced or unsigned `.delete`, in `internal/verify/deletion_test.go`
-- [ ] T037 [P] [US6] `accept` deletion-form tests (plan text says the data becomes unreadable; refuses for an allowed secret; `--reason`; `--dry-run`) and `sign` re-signing `.delete` files, in `cmd/mintmark/accept_test.go`, `cmd/mintmark/sign_test.go`
-- [ ] T038 [P] [US6] Render retirement tests: a deployed deletion approval retires the entry and a later new value passes (US6 AC4); a ledger that never saw it refuses the reuse with the way out named; deletion without an approval never frees the name (AC5); pruning approvals afterwards changes nothing (AC6); `--service` runs touch only their scope, in `internal/ledger/retire_test.go`, `cmd/mintmark/render_test.go`
+- [X] T035 [P] [US6] Format tests: grammar, path derived from identity (folder and file name must match the fields), signature namespace `mintmark-delete/v1`, a fuzz test (data-model.md `Deletion approval` fields), in `internal/deletion/deletion_test.go`
+- [X] T036 [P] [US6] `verify --base` tests: deleted forbidden secret without approval fails naming `mintmark accept` (US6 AC1); with one passes, listed first with reason (AC2); wrong `minted_for`, `name`, `deleted_sha256`, or a non-base key fails (AC3); a deleted allowed secret needs none; a replacement in the same change is a rotation; an inert `.delete` passes; check 1 on a misplaced or unsigned `.delete`, in `internal/verify/deletion_test.go`
+- [X] T037 [P] [US6] `accept` deletion-form tests (plan text says the data becomes unreadable; refuses for an allowed secret; `--reason`; `--dry-run`) and `sign` re-signing `.delete` files, in `cmd/mintmark/accept_test.go`, `cmd/mintmark/sign_test.go`
+- [X] T038 [P] [US6] Render retirement tests: a deployed deletion approval retires the entry and a later new value passes (US6 AC4); a ledger that never saw it refuses the reuse with the way out named; deletion without an approval never frees the name (AC5); pruning approvals afterwards changes nothing (AC6); `--service` runs touch only their scope, in `internal/ledger/retire_test.go`, `cmd/mintmark/render_test.go` (built: retirement lives in `internal/render` (`retire`), tested in `cmd/mintmark/ledger_test.go` `TestRender_US6_Retire`; `accept`/`sign` tests both in `accept_test.go`)
 
 ### Implementation
 
-- [ ] T039 [US6] Implement `internal/deletion` (parse, build, path) and its operator signing (research R10), in `internal/deletion/deletion.go`
-- [ ] T040 [US6] Add the deletion rule and the Change table kinds to `verify --base` and its summary, in `internal/verify/compare.go`, `internal/verify/output.go`, `internal/verify/json.go`, and `internal/rotation/match.go` where the matching is shared
-- [ ] T041 [US6] Add the deletion form to `mintmark accept` and `.delete` re-signing to `mintmark sign`, in `internal/operator/accept.go`, `internal/operator/sign.go`
-- [ ] T042 [US6] Add retirement to the ledger rules and `render` (research R10), in `internal/ledger/rules.go`, `internal/render/render.go`
+- [X] T039 [US6] Implement `internal/deletion` (parse, build, path) and its operator signing (research R10), in `internal/deletion/deletion.go`
+- [X] T040 [US6] Add the deletion rule and the Change table kinds to `verify --base` and its summary, in `internal/verify/compare.go`, `internal/verify/output.go`, `internal/verify/json.go`, and `internal/rotation/match.go` where the matching is shared
+- [X] T041 [US6] Add the deletion form to `mintmark accept` and `.delete` re-signing to `mintmark sign`, in `internal/operator/accept.go`, `internal/operator/sign.go`
+- [X] T042 [US6] Add retirement to the ledger rules and `render` (research R10), in `internal/ledger/rules.go`, `internal/render/render.go`
 
 **Checkpoint**: quickstart part 5 works. Stop for review.
 

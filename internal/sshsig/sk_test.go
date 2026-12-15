@@ -83,7 +83,7 @@ func TestVerify_F39_OperatorKeyTypesAgreeWithSSHKeygen(t *testing.T) {
 	msg := []byte("schema: mintmark-policy/v1\n")
 	for _, k := range operatorKeys(t) {
 		t.Run(k.typ, func(t *testing.T) {
-			allowed := `operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1" ` + k.pub + "\n"
+			allowed := `operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1" ` + k.pub + "\n"
 			for _, c := range []struct {
 				name string
 				msg  []byte

@@ -1,8 +1,12 @@
 package operator
 
 import (
+	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,6 +47,9 @@ func Accept(io *IO, o AcceptOptions) int {
 	abs, err := evalAbs(repo)
 	if err != nil {
 		return report(io, CannotRun("cannot resolve %s", repo))
+	}
+	if _, err := os.Lstat(o.File); errors.Is(err, fs.ErrNotExist) {
+		return acceptDeletion(io, o, repo, abs)
 	}
 	rel, err := repoRel(abs, o.File)
 	if err != nil {
@@ -362,4 +369,99 @@ func readLine(r io.Reader) string {
 		}
 	}
 	return b.String()
+}
+
+// acceptDeletion writes the deletion approval for a minted secret this change deletes: the file
+// is gone from the working tree and has a receipt at the base (F47, #27, research R10). Only a
+// rotation: forbidden secret needs one; for an allowed one it says so and writes nothing.
+func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
+	fa, err := filepath.Abs(o.File)
+	if err == nil {
+		var d string
+		if d, err = filepath.EvalSymlinks(filepath.Dir(fa)); err == nil {
+			fa = filepath.Join(d, filepath.Base(fa))
+		}
+	}
+	if err != nil {
+		return report(io, CannotRun("%s does not exist, nor does its folder. Nothing was written.", o.File))
+	}
+	rel, err := filepath.Rel(abs, fa)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return report(io, CannotRun("%s is outside the repository. Nothing was written.", o.File))
+	}
+	rel = filepath.ToSlash(rel)
+	base := o.Base
+	if base == "" {
+		base = "main"
+	}
+	commit, err := gitread.Open(repo, base)
+	if err != nil {
+		return report(io, CannotRun("%v", err))
+	}
+	data, ok, err1 := commit.Read(rel, sopsfile.MaxFileSize)
+	rdata, ok2, err2 := commit.Read(rel+".mint", receipt.MaxSize)
+	switch {
+	case err1 != nil || err2 != nil:
+		return report(io, CannotRun("reading %s at %s: %v", rel, base, firstErr(err1, err2)))
+	case !ok:
+		return report(io, CannotRun("%s does not exist here or at %s: there is nothing to approve. Nothing was written.", rel, base))
+	case !ok2:
+		return report(io, Failed("%s has no receipt at %s: only a minted rotation: forbidden secret needs a deletion\napproval. Nothing was written.", rel, base))
+	}
+	rc, err := receipt.Parse(rdata)
+	if err != nil {
+		return report(io, CannotRun("%s.mint at %s: %v", rel, base, err))
+	}
+	file, err := sopsfile.Parse(rel, data)
+	if err != nil {
+		return report(io, CannotRun("%s at %s: %v", rel, base, err))
+	}
+	if rc.Rotation != receipt.RotationForbidden {
+		return report(io, Failed("%s (%s for %s) is rotation: %s: deleting it needs no approval. Nothing was written.", rel, rc.Name, rc.MintedFor, rc.Rotation))
+	}
+	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
+	if err != nil {
+		return report(io, err)
+	}
+	fmt.Fprintf(io.Stdout, "deletion approval for %s minted for %s (service %s, rotation: forbidden)\n", rc.Name, rc.MintedFor, rc.Service)
+	fmt.Fprintf(io.Stdout, "  deleted  content_sha256 %s  minted %s  (%s, %s)\n", file.ContentHash, rc.MintedAt.UTC().Format(receipt.TimeLayout), rel, base)
+	fmt.Fprintf(io.Stdout, "  the data %s protects becomes unreadable once it is deleted; on every host that deployed it\n  the name is retired and may be minted afresh\n", rc.Name)
+
+	reason := o.Reason
+	if reason == "" {
+		if o.Confirm.Yes || o.Confirm.DryRun || !io.IsTerminal() {
+			if !o.Confirm.DryRun {
+				return report(io, CannotRun("no reason given: give --reason, or run on a terminal to type it. Nothing was written."))
+			}
+			reason = "(dry run)"
+		} else {
+			fmt.Fprint(io.Stdout, "Reason (1 to 200 characters, kept in the approval): ")
+			reason = strings.TrimSpace(readLine(io.Stdin))
+		}
+	}
+	if err := receipt.CheckComment(reason); err != nil {
+		return report(io, CannotRun("the reason %v: it is 1 to 200 characters of printable text, with no leading or trailing space. Nothing was written.", err))
+	}
+	out := deletion.PathFor(rc.MintedFor, rc.Name)
+	var plan Plan
+	plan.Add("approve deletion", rel, "writes "+out)
+	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
+		return code
+	}
+	f := deletion.Fields{MintedFor: rc.MintedFor, Name: rc.Name, Service: rc.Service, DeletedSHA256: file.ContentHash,
+		Reason: reason, AcceptedBy: op.name, AcceptedAt: time.Now().UTC().Truncate(time.Second)}
+	m := deletion.Emit(f)
+	sig, err := op.signVerified(deletion.Namespace, m)
+	if err != nil {
+		return report(io, Failed("%s: %v; the deletion approval was not written", rel, err))
+	}
+	dst := filepath.Join(repo, filepath.FromSlash(out))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return report(io, Failed("creating the folder of %s: %v", out, err))
+	}
+	if err := signers.WriteAtomic(dst, deletion.Assemble(m, sig), 0o644); err != nil {
+		return report(io, Failed("writing %s: %v", out, err))
+	}
+	fmt.Fprintf(io.Stdout, "wrote %s\n", out)
+	return ClosingVerify(io, repo, true)
 }

@@ -32,6 +32,7 @@ const (
 	CheckReceipt            = "receipt"
 	CheckSeal               = "seal"
 	CheckApproval           = "approval"
+	CheckDeletion           = "deletion"
 	CheckSignature          = "signature"
 	CheckParse              = "parse"
 	CheckContentHash        = "content-hash"
@@ -133,6 +134,9 @@ type Verdict struct {
 	TrustChanges []string
 	// Secrets are the secret files in scope, verified, in host mode only (render).
 	Secrets []HostSecret
+	// Deletions are every verified deletion approval in the repository, in host mode only: render
+	// retires the ledger entries they match (research R10).
+	Deletions []HostDeletion
 }
 
 // ExitCode is the process exit status for the verdict (FR-016).
@@ -300,6 +304,7 @@ func Run(opts Options) *Verdict {
 		v.Result, v.Failure = ResultFailed, f
 	} else if opts.Host {
 		v.Secrets = c.hostSecrets()
+		v.Deletions = c.hostDeletions()
 	}
 	if c.rotationRan {
 		v.RotationCheck = "done"

@@ -65,7 +65,7 @@ func sameVerdict(t *testing.T, text, js testkit.Result) {
 
 func TestVerify_US3_2_JSON_Verified(t *testing.T) {
 	f := newFixture(t)
-	p := f.mint("MYAPP_DB_KEY", testkit.Fields{Rotation: "forbidden"})
+	p := f.mint("MYAPP_DB_KEY", testkit.Fields{})
 	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
 	f.commitBase()
 	f.remove(p)
@@ -87,10 +87,10 @@ func TestVerify_US3_2_JSON_Verified(t *testing.T) {
 	}
 	changes := field[[]map[string]any](t, obj["changes"])
 	want := []map[string]any{
-		{"kind": "deleted", "minted_for": "app-host-01", "name": "MYAPP_DB_KEY", "service": "myapp",
-			"rotation": "forbidden", "minted_by": "mint-01", "path": nil, "from_path": p, "sealed": false, "approval": nil},
 		{"kind": "added", "minted_for": "app-host-01", "name": "MYAPP_NEW", "service": "myapp",
 			"rotation": "allowed", "minted_by": "mint-01", "path": added, "from_path": nil, "sealed": false, "approval": nil},
+		{"kind": "deleted", "minted_for": "app-host-01", "name": "MYAPP_DB_KEY", "service": "myapp",
+			"rotation": "allowed", "minted_by": "mint-01", "path": nil, "from_path": p, "sealed": false, "approval": nil},
 	}
 	if len(changes) != len(want) {
 		t.Fatalf("changes %v", changes)

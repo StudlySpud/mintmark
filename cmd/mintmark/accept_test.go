@@ -247,3 +247,81 @@ func TestAccept_F46_Replacement(t *testing.T) {
 		}
 	})
 }
+
+// TestAccept_US6_Deletion: given a forbidden secret this change deletes, accept shows that its
+// data becomes unreadable and writes the deletion approval at its derived path, which ssh-keygen
+// verifies under mintmark-delete/v1 and with which verify --base passes; --dry-run writes
+// nothing; an allowed secret needs none; mintmark sign --all-approvals re-signs it.
+func TestAccept_US6_Deletion(t *testing.T) {
+	r := newSealRepo(t)
+	hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	for _, p := range []string{acceptSecret, acceptSecret + ".mint"} {
+		if err := os.Remove(r.Path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const out = ".mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete"
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 1 {
+		t.Fatalf("verify --base before the approval: exit %d\n%s", v.Code, v.Stdout)
+	}
+	if res := r.accept(t, "--reason", "service retired", "--dry-run", acceptSecret); res.code != 0 || r.exists(out) {
+		t.Fatalf("dry run: exit %d, wrote %v:\n%s%s", res.code, r.exists(out), res.stdout, res.stderr)
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	for _, want := range []string{"deletion approval for MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden",
+		"the data MYAPP_DATA_KEY protects becomes unreadable", hash, "wrote " + out} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("output does not show %q:\n%s", want, res.stdout)
+		}
+	}
+	d := string(r.ReadFile(out))
+	if !strings.HasPrefix(d, "mintmark-delete/v1\nminted_for: app-host-01\nname: MYAPP_DATA_KEY\nservice: myapp\ndeleted_sha256: "+hash+
+		"\nreason: service retired\naccepted_by: alice\naccepted_at: ") {
+		t.Errorf("deletion approval:\n%s", d)
+	}
+	m, sig, _ := strings.Cut(d, "\n\n")
+	dir := t.TempDir()
+	r.writeTemp(t, filepath.Join(dir, "m"), m+"\n")
+	r.writeTemp(t, filepath.Join(dir, "m.sig"), sig)
+	if err := sshVerify(t, r.opKey.PublicKey, "alice", "mintmark-delete/v1", filepath.Join(dir, "m"), filepath.Join(dir, "m.sig")); err != nil {
+		t.Errorf("ssh-keygen -Y verify: %v", err)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 || !strings.Contains(string(v.Stdout), "APPROVED DELETION") {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
+	}
+
+	before := string(r.ReadFile(out))
+	s := mm(t, "sign", "--repo", r.Dir, "--key", r.opKey.Private, "--yes", "--all-approvals")
+	if s.code != 0 || !strings.Contains(s.stdout, "wrote "+out) {
+		t.Fatalf("sign --all-approvals: exit %d\n%s%s", s.code, s.stdout, s.stderr)
+	}
+	after := string(r.ReadFile(out))
+	bm, _, _ := strings.Cut(before, "\n\n")
+	am, _, _ := strings.Cut(after, "\n\n")
+	if bm != am {
+		t.Errorf("re-signing changed the fields:\n%s\n---\n%s", bm, am)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+		t.Errorf("verify --base after re-signing: exit %d:\n%s", v.Code, v.Stdout)
+	}
+}
+
+// TestAccept_US6_DeletionNotNeeded: deleting an allowed secret needs no approval; nothing is
+// written.
+func TestAccept_US6_DeletionNotNeeded(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "allowed", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	os.Remove(r.Path(acceptSecret))
+	os.Remove(r.Path(acceptSecret + ".mint"))
+	res := r.accept(t, "--reason", "test", "--yes", acceptSecret)
+	if res.code != 1 || !strings.Contains(res.stderr, "needs no approval") || r.exists(".mintmark/deleted") {
+		t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+}

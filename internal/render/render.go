@@ -161,9 +161,18 @@ func Render(ctx context.Context, o Options) *Result {
 		r.Files = append(r.Files, File{Path: s.Path, Variables: s.Variables, Status: status})
 	})
 	if refusal != nil {
-		return r.fail(ExitRefused, "ledger", refusal.Path, refusal.Hint(), "%s", refusal.Detail)
+		detail := refusal.Detail
+		if e := l.Minted(refusal.Identity); e != nil {
+			for _, d := range v.Deletions {
+				if d.MintedFor == e.MintedFor && d.Name == e.Name && d.DeletedSHA256 == e.ContentSHA256 {
+					detail += fmt.Sprintf(". The deletion approval %s retires this name, but this host never deployed the repository without the secret, so its ledger still holds it: if the new secret is meant, accept it by hand", d.Path)
+				}
+			}
+		}
+		return r.fail(ExitRefused, "ledger", refusal.Path, refusal.Hint(), "%s", detail)
 	}
 	r.Absent = markAbsent(&next, scope, o, r.at)
+	r.Retired = retire(&next, v.Deletions, o, r.at)
 
 	// 6. Decrypt, one file at a time.
 	var plain [][]byte
@@ -350,6 +359,37 @@ func LedgerSecret(s verify.HostSecret) ledger.Secret {
 	return ls
 }
 
+// retire marks retired every absent minted entry this render covers that a verified deletion
+// approval matches: its minted_for and name, and its deleted_sha256 the entry's content (research
+// R10). A retired name no longer constrains a new secret. Removing the approval later undoes
+// nothing.
+func retire(l *ledger.Ledger, ds []verify.HostDeletion, o Options, at time.Time) []string {
+	out := []string{}
+	for i := range l.Entries {
+		e := &l.Entries[i]
+		if e.Kind != ledger.KindMinted || e.Status != ledger.StatusAbsent || !covers(e, o) {
+			continue
+		}
+		for _, d := range ds {
+			if d.MintedFor == e.MintedFor && d.Name == e.Name && d.DeletedSHA256 == e.ContentSHA256 {
+				e.Status, e.ChangedAt = ledger.StatusRetired, at
+				out = append(out, e.Name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// covers reports whether a render with o is about the entry: under its folder and, with
+// --service, of that service or included.
+func covers(e *ledger.Entry, o Options) bool {
+	if !under(e.Path, o.Dir) {
+		return false
+	}
+	return o.Service == "" || (e.Kind == ledger.KindMinted && e.Service == o.Service) || slices.Contains(o.Include, e.Path)
+}
+
 // markAbsent marks absent every present entry this render covers whose secret is gone: an entry
 // under the folder (and, with --service, of that service or included) not in scope.
 func markAbsent(l *ledger.Ledger, scope []verify.HostSecret, o Options, at time.Time) []string {
@@ -364,10 +404,7 @@ func markAbsent(l *ledger.Ledger, scope []verify.HostSecret, o Options, at time.
 	var out []string
 	for i := range l.Entries {
 		e := &l.Entries[i]
-		if e.Status != ledger.StatusPresent || inScope[e.Kind+"\x00"+e.Identity()] || !under(e.Path, o.Dir) {
-			continue
-		}
-		if o.Service != "" && !(e.Kind == ledger.KindMinted && e.Service == o.Service) && !slices.Contains(o.Include, e.Path) {
+		if e.Status != ledger.StatusPresent || inScope[e.Kind+"\x00"+e.Identity()] || !covers(e, o) {
 			continue
 		}
 		e.Status, e.ChangedAt = ledger.StatusAbsent, at

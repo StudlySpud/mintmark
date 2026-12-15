@@ -40,9 +40,9 @@ func (k *SKKey) Signer(flags byte) OpSigner {
 }
 
 // OperatorSigner is the entry Mintmark writes for an operator key: principal "operator", the
-// four operator namespaces (contracts/operator-signers.md).
+// operator namespaces (contracts/operator-signers.md).
 func OperatorSigner(publicKey string) string {
-	return `operator namespaces="` + NSPolicy + "," + NSSops + "," + NSSeal + "," + NSAccept + `" ` + publicKey
+	return `operator namespaces="` + NSPolicy + "," + NSSops + "," + NSSeal + "," + NSAccept + "," + NSDelete + `" ` + publicKey
 }
 
 // WriteOperatorSigners writes .mintmark/operator_signers with one entry per line.
@@ -250,4 +250,54 @@ func Approve(t testing.TB, r *Repo, rel string, sign OpSigner, f ApprovalFields)
 	a := append(append(m, '\n'), sign(t, m, ns)...)
 	r.WriteFile(rel+".accept", a)
 	return a
+}
+
+// NSDelete is a deletion approval's signature namespace.
+const NSDelete = "mintmark-delete/v1"
+
+// DeletionFields are a deletion approval's fields for tests.
+type DeletionFields struct {
+	MintedFor, Name, Service string // Service default "myapp"
+	DeletedSHA256            string
+	Reason                   string // default "deleted in a test"
+	AcceptedBy               string // default "operator"
+	AcceptedAt               string // default "2026-12-07T10:00:00Z"
+	Namespace                string // default NSDelete
+	Path                     string // default .mintmark/deleted/<minted_for>/<NAME>.delete
+}
+
+// DeletionManifest builds a deletion approval's manifest.
+func DeletionManifest(f DeletionFields) []byte {
+	if f.Service == "" {
+		f.Service = "myapp"
+	}
+	if f.Reason == "" {
+		f.Reason = "deleted in a test"
+	}
+	if f.AcceptedBy == "" {
+		f.AcceptedBy = "operator"
+	}
+	if f.AcceptedAt == "" {
+		f.AcceptedAt = "2026-12-07T10:00:00Z"
+	}
+	return []byte(NSDelete + "\nminted_for: " + f.MintedFor + "\nname: " + f.Name + "\nservice: " + f.Service +
+		"\ndeleted_sha256: " + f.DeletedSHA256 + "\nreason: " + f.Reason + "\naccepted_by: " + f.AcceptedBy +
+		"\naccepted_at: " + f.AcceptedAt + "\n")
+}
+
+// ApproveDeletion writes a deletion approval at its derived path (or f.Path), signed with sign,
+// and returns its path.
+func ApproveDeletion(t testing.TB, r *Repo, sign OpSigner, f DeletionFields) string {
+	t.Helper()
+	ns := f.Namespace
+	if ns == "" {
+		ns = NSDelete
+	}
+	p := f.Path
+	if p == "" {
+		p = ".mintmark/deleted/" + f.MintedFor + "/" + f.Name + ".delete"
+	}
+	m := DeletionManifest(f)
+	r.WriteFile(p, append(append(m, '\n'), sign(t, m, ns)...))
+	return p
 }

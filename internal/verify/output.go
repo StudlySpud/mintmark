@@ -79,7 +79,7 @@ func plural(n int, noun string) string {
 // kindLabels are the summary's words for each kind of change.
 var kindLabels = map[string]string{
 	KindAdded: "added", KindRotated: "rotated", KindRekeyed: "re-keyed", KindMoved: "moved", KindDeleted: "deleted",
-	KindChanged: "changed",
+	KindChanged: "changed", KindDeletedApproved: "deleted",
 }
 
 // writeSummary prints the change summary of a --base run (FR-014, verify-cli contract). Each line
@@ -117,6 +117,9 @@ func (v *Verdict) writeSummary(w io.Writer) {
 			if c.Rotation == "forbidden" {
 				label = "DELETED (rotation: forbidden)"
 			}
+			detail = "was " + c.FromPath
+		case KindDeletedApproved:
+			label = "APPROVED DELETION (rotation: forbidden, by " + c.Approval.AcceptedBy + ": " + c.Approval.Reason + ")"
 			detail = "was " + c.FromPath
 		case KindAdded:
 			detail = c.Path

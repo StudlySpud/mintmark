@@ -80,3 +80,21 @@ func (c *checker) hostSecrets() []HostSecret {
 	slices.SortFunc(out, func(a, b HostSecret) int { return strings.Compare(a.Path, b.Path) })
 	return out
 }
+
+// HostDeletion is a verified deletion approval, as render needs it to retire a ledger entry.
+type HostDeletion struct {
+	Path          string
+	MintedFor     string
+	Name          string
+	DeletedSHA256 string
+}
+
+// hostDeletions lists the verified deletion approvals, by path.
+func (c *checker) hostDeletions() []HostDeletion {
+	out := []HostDeletion{}
+	for _, p := range sortedKeys(c.deletions) {
+		d := c.deletions[p]
+		out = append(out, HostDeletion{Path: p, MintedFor: d.MintedFor, Name: d.Name, DeletedSHA256: d.DeletedSHA256})
+	}
+	return out
+}

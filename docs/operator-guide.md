@@ -683,7 +683,7 @@ policy and `.sops.yaml` with another key first (they carry no signed time), then
 `valid-before` to the old key's line in each host's file and the repository's:
 
 ```text
-alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1" ssh-ed25519 AAAA...
+alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1" ssh-ed25519 AAAA...
 ```
 
 A seal is judged at its signed `sealed_at` and an approval at its `accepted_at`, so those made

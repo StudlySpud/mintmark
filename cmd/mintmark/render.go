@@ -137,6 +137,9 @@ func runRender(args []string, stdout, stderr io.Writer) int {
 	for _, a := range res.Absent {
 		fmt.Fprintf(stdout, "  %s  gone from the repository (kept in the ledger as absent)\n", a)
 	}
+	for _, n := range res.Retired {
+		fmt.Fprintf(stdout, "  %s  retired by its deletion approval: the name is free\n", n)
+	}
 	fmt.Fprintf(stdout, "wrote %s (%d variables)\n", res.Out, res.Variables)
 	return render.ExitOK
 }

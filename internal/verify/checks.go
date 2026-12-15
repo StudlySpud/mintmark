@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"path"
 	"slices"
 	"strings"
@@ -57,6 +58,7 @@ type checker struct {
 	files       map[string]*sopsfile.File     // minted dotenv secret files, by path
 	seals       map[string]*seal.Seal         // by seal path
 	approvals   map[string]*approval.Approval // by approval path
+	deletions   map[string]*deletion.Approval // deletion approvals, by path
 	sealed      map[string]*sealedFile        // sealed files, by path
 	counts      Counts
 	changes     []Change // with --base, once rotation has compared
@@ -169,6 +171,7 @@ func (c *checker) run() *Failure {
 		c.checkReceipts,
 		c.checkSeals,
 		c.checkApprovals,
+		c.checkDeletions,
 		c.checkSignatures,
 		c.checkParse,
 		c.checkContentHash,
@@ -438,6 +441,20 @@ func (c *checker) checkSignatures() *Failure {
 			return fail(CheckSignature, p, "%v.\nOnly seals signed by an operator key in the operator signers, under that operator's own\nname, are accepted: never the minter's key. Seal the file again with a trusted operator key.", err)
 		}
 	}
+	for _, p := range sortedKeys(c.deletions) {
+		d := c.deletions[p]
+		if c.opSigners == nil {
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a deletion approval. Add the operator's key (F43).")
+		}
+		sig, err := sshsig.ParseSignature(d.Signature)
+		if err != nil {
+			return fail(CheckSignature, p, "%v", err)
+		}
+		if _, err := sshsig.VerifyWith(d.Manifest, sig, sshsig.Options{Namespace: deletion.Namespace, Principal: d.AcceptedBy,
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: d.AcceptedAt}, c.opSigners); err != nil {
+			return fail(CheckSignature, p, "%v.\nOnly deletion approvals signed by an operator key in the operator signers (the base's, with\n--base), under that operator's own name, are accepted. Approve the deletion again with mintmark accept.", err)
+		}
+	}
 	for _, p := range sortedKeys(c.approvals) {
 		a := c.approvals[p]
 		if c.opSigners == nil {
@@ -485,6 +502,33 @@ func (c *checker) checkApprovals() *Failure {
 			return fail(CheckApproval, p, "names path %s, but it is beside %s. An approval sits beside the file it\napproves. Approve the change again with mintmark accept.", a.Path, secret)
 		}
 		c.approvals[p] = a
+	}
+	return nil
+}
+
+// deletion: every deletion approval parses strictly and sits at the path its fields derive,
+// .mintmark/deleted/<minted_for>/<NAME>.delete; that folder holds nothing else, and no .delete
+// file lies anywhere else (deletion-approval.md, check 1). Not narrowed by path arguments.
+func (c *checker) checkDeletions() *Failure {
+	c.deletions = map[string]*deletion.Approval{}
+	for _, p := range c.tree.paths {
+		inDir := strings.HasPrefix(p, deletion.Dir+"/")
+		if !inDir && !strings.HasSuffix(p, deletion.Suffix) {
+			continue
+		}
+		e := c.tree.get(p)
+		if e == nil {
+			return fail(CheckDeletion, p, "is a symbolic link where a deletion approval belongs. Replace it with the approval itself.")
+		}
+		d, err := deletion.Parse(e.data)
+		if err != nil {
+			return fail(CheckDeletion, p, "is not a valid %s deletion approval: %v. Approve the deletion again with\nmintmark accept.", deletion.Version, err)
+		}
+		if !d.CheckPath(p) {
+			return fail(CheckDeletion, p, "is a deletion approval for %s of %s, which belongs at %s. Deletion\napprovals live in one folder, named by what they delete: move it there.",
+				d.Name, d.MintedFor, deletion.PathFor(d.MintedFor, d.Name))
+		}
+		c.deletions[p] = d
 	}
 	return nil
 }

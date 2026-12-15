@@ -3,6 +3,7 @@ package verify
 import (
 	"bytes"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"slices"
 	"strings"
 
@@ -19,11 +20,14 @@ const (
 	KindMoved   = "moved"
 	KindDeleted = "deleted"
 	KindChanged = "changed" // a sealed file with new content and a valid seal
+	// KindDeletedApproved is a deleted rotation: forbidden secret with its deletion approval.
+	KindDeletedApproved = "deleted_approved"
 )
 
 // ApprovalRef is what the summary shows of the approval that let a change through (F83).
 type ApprovalRef struct {
 	Reason     string `json:"reason"`
+	AcceptedBy string `json:"accepted_by"`
 	AcceptedAt string `json:"accepted_at"`
 }
 
@@ -44,9 +48,11 @@ type Change struct {
 	Approval *ApprovalRef `json:"approval"` // the approval a forbidden change passed with; nil otherwise
 }
 
-// isTrustFile reports whether p is a trust file: .sops.yaml or anything under .mintmark/ (FR-011).
+// isTrustFile reports whether p is a trust file: .sops.yaml or anything under .mintmark/ (FR-011),
+// except the deletion approvals' folder: a deletion approval is added with the change that
+// deletes its secret, signed by an operator key from the base, as an approval is (R10).
 func isTrustFile(p string) bool {
-	return p == ".sops.yaml" || strings.HasPrefix(p, ".mintmark/")
+	return p == ".sops.yaml" || (strings.HasPrefix(p, ".mintmark/") && !strings.HasPrefix(p, deletion.Dir+"/"))
 }
 
 // trust-files: with --base, .sops.yaml and everything under .mintmark/ are byte-identical to the
@@ -275,11 +281,42 @@ func (c *checker) checkRotation() *Failure {
 					ch.Rotation = receipt.RotationForbidden
 				}
 			}
+			if ch.Rotation == receipt.RotationForbidden {
+				// Deleting a forbidden secret makes the data it protects unreadable: it needs the
+				// operator's signed deletion approval (F47, #27), which also retires the name on hosts.
+				ref, f := c.deletionFor(b)
+				if f != nil && first == nil {
+					first = f
+				}
+				if ref != nil {
+					ch.Kind, ch.Approval = KindDeletedApproved, ref
+				}
+			}
 			changes = append(changes, ch)
 		}
 	}
 	c.changes = sortChanges(append(changes, c.sealedChanges()...))
 	return first
+}
+
+// deletionFor finds the deletion approval for the forbidden secret b, deleted in this change: at
+// its derived path, naming its minted_for and name and its content hash at the base.
+func (c *checker) deletionFor(b *side) (*ApprovalRef, *Failure) {
+	p := deletion.PathFor(b.rc.MintedFor, b.rc.Name)
+	head := fmt.Sprintf("deletes %s for %s, which is rotation: forbidden: the data it protects becomes unreadable.", b.rc.Name, b.rc.MintedFor)
+	d := c.deletions[p]
+	if d == nil {
+		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change (F47).", head, b.secretPath(), c.baseRef, p)
+	}
+	var hash string
+	if b.file != nil {
+		hash = b.file.ContentHash
+	}
+	if d.DeletedSHA256 != hash {
+		return nil, fail(CheckRotation, b.secretPath(), "%s\nIts deletion approval %s does not match: its deleted_sha256 is %s, the file's at %s is %s.\n"+
+			"Run mintmark accept %s against %s again, which replaces it.", head, p, d.DeletedSHA256, c.baseRef, orNone(hash), b.secretPath(), c.baseRef)
+	}
+	return &ApprovalRef{Reason: d.Reason, AcceptedBy: d.AcceptedBy, AcceptedAt: d.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
 }
 
 // notNewer fails new content whose receipt was minted before a receipt it replaces: an older
@@ -333,7 +370,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 				"against %s again, which replaces it (F83).", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef)
 		}
 	}
-	return &ApprovalRef{Reason: a.Reason, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
+	return &ApprovalRef{Reason: a.Reason, AcceptedBy: a.AcceptedBy, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
 }
 
 // rotationSecrets lists the sides of one comparison for the shared replacement rule.

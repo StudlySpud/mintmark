@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -183,4 +184,142 @@ func TestLedger_Review6_L1_Scope(t *testing.T) {
 	if res := e.render(t, scoped...); res.Code != 0 || !strings.Contains(string(res.Stdout), "accepted by hand") {
 		t.Fatalf("after accept: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
 	}
+}
+
+// deleteMinted removes a minted file and its receipt, returning the file's content hash.
+func (e *renderHost) deleteMinted(t *testing.T, p string) string {
+	t.Helper()
+	h := testkit.ContentHash(e.r.ReadFile(p))
+	for _, f := range []string{p, p + ".mint"} {
+		if err := os.Remove(e.r.Path(f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+// TestRender_US6_Retire: a deployed deletion approval retires the ledger entry and a new value of
+// the name then passes (AC4); pruning the approval afterwards changes nothing (AC6); a deletion
+// without an approval never frees the name (AC5); a host that never deployed the deletion
+// refuses the reuse, naming the approval and the way out; a --service run leaves other services'
+// entries alone.
+func TestRender_US6_Retire(t *testing.T) {
+	const name = "MYAPP_DATA_KEY"
+	t.Run("AC4 AC6 retired, reused, pruned", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "myapp", name, "forbidden")
+		e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		hash := e.deleteMinted(t, p)
+		d := testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: name, DeletedSHA256: hash})
+		res := e.render(t)
+		if res.Code != 0 || !strings.Contains(string(res.Stdout), name+"  retired by its deletion approval") {
+			t.Fatalf("deletion render: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if en := e.entry(t, name); en.Status != ledger.StatusRetired {
+			t.Fatalf("entry %+v", en)
+		}
+		os.Remove(e.r.Path(d)) // pruned
+		e.mint(t, "myapp", name, "forbidden")
+		if res := e.render(t); res.Code != 0 || !strings.Contains(string(res.Stdout), name+"  new") {
+			t.Fatalf("reuse after retirement: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+	})
+	t.Run("AC5 deleted without an approval", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "myapp", name, "forbidden")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		e.deleteMinted(t, p)
+		if res := e.render(t); res.Code != 0 {
+			t.Fatalf("deletion render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		if en := e.entry(t, name); en.Status != ledger.StatusAbsent {
+			t.Fatalf("entry %+v", en)
+		}
+		e.mint(t, "myapp", name, "forbidden")
+		if res := e.render(t); res.Code != 1 || !strings.Contains(string(res.Stderr), "rotation: forbidden") {
+			t.Fatalf("reuse without retirement: exit %d\n%s", res.Code, res.Stderr)
+		}
+	})
+	t.Run("a host that missed the deletion", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "myapp", name, "forbidden")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		hash := e.deleteMinted(t, p)
+		d := testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: name, DeletedSHA256: hash})
+		e.mint(t, "myapp", name, "forbidden") // the next deploy it sees already has the new secret
+		res := e.render(t)
+		if out := string(res.Stderr); res.Code != 1 || !strings.Contains(out, d) || !strings.Contains(out, "mintmark ledger accept "+name) {
+			t.Fatalf("missed deletion: exit %d\n%s", res.Code, res.Stderr)
+		}
+		if res := e.ledgerCmd(t, "accept", "--yes", name); res.Code != 0 {
+			t.Fatalf("accept: exit %d\n%s", res.Code, res.Stderr)
+		}
+		if res := e.render(t); res.Code != 0 {
+			t.Fatalf("after accept: exit %d\n%s", res.Code, res.Stderr)
+		}
+	})
+	t.Run("--service touches only its scope", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "alpha", "ALPHA_KEY", "forbidden")
+		e.mint(t, "beta", "BETA_KEY", "allowed")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		hash := e.deleteMinted(t, p)
+		testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: "ALPHA_KEY", Service: "alpha", DeletedSHA256: hash})
+		if res := e.render(t, "--service", "beta"); res.Code != 0 {
+			t.Fatalf("beta render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		if en := e.entry(t, "ALPHA_KEY"); en.Status != ledger.StatusPresent {
+			t.Fatalf("a beta render changed alpha's entry: %+v", en)
+		}
+		if res := e.render(t, "--service", "alpha"); res.Code != 0 {
+			t.Fatalf("alpha render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		if en := e.entry(t, "ALPHA_KEY"); en.Status != ledger.StatusRetired {
+			t.Fatalf("alpha render: %+v", en)
+		}
+	})
+	t.Run("--service does not retire an absent entry of another service", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "alpha", "ALPHA_KEY", "forbidden")
+		e.mint(t, "beta", "BETA_KEY", "allowed")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		hash := e.deleteMinted(t, p)
+		if res := e.render(t); res.Code != 0 { // marks ALPHA_KEY absent
+			t.Fatalf("deletion render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: "ALPHA_KEY", Service: "alpha", DeletedSHA256: hash})
+		if res := e.render(t, "--service", "beta"); res.Code != 0 || strings.Contains(string(res.Stdout), "retired") {
+			t.Fatalf("beta render: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if en := e.entry(t, "ALPHA_KEY"); en.Status != ledger.StatusAbsent {
+			t.Fatalf("a beta render retired alpha's entry: %+v", en)
+		}
+	})
+	t.Run("an approval for other content retires nothing", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "myapp", name, "forbidden")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		e.deleteMinted(t, p)
+		testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: name,
+			DeletedSHA256: strings.Repeat("0", 64)})
+		if res := e.render(t); res.Code != 0 || strings.Contains(string(res.Stdout), "retired") {
+			t.Fatalf("deletion render: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if en := e.entry(t, name); en.Status != ledger.StatusAbsent {
+			t.Fatalf("entry %+v", en)
+		}
+	})
 }
