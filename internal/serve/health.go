@@ -54,6 +54,19 @@ const (
 	checkFailing = "failing"
 )
 
+// The /readyz checks (contract health-and-status.md). checkNames lists them all, so the
+// healthcheck command names only these (re-review R3).
+const (
+	checkConfig       = "config"
+	checkSigningKey   = "signing_key"
+	checkTokenStore   = "token_store"
+	checkOperatorKeys = "operator_keys"
+	checkPolicy       = "policy"
+	checkRecipients   = "recipients"
+)
+
+var checkNames = []string{checkConfig, checkOperatorKeys, checkPolicy, checkRecipients, checkSigningKey, checkTokenStore}
+
 func check(ok bool) string {
 	if ok {
 		return checkOK
@@ -79,9 +92,9 @@ func (s *Server) readyz(w http.ResponseWriter) {
 	body := readiness{Name: cfg.Name, Checks: map[string]string{
 		// The configuration and signing key are fatal at startup, and a bad reload keeps the
 		// last good configuration, so while the minter serves both are in place.
-		"config":      checkOK,
-		"signing_key": checkOK,
-		"token_store": check(st),
+		checkConfig:     checkOK,
+		checkSigningKey: checkOK,
+		checkTokenStore: check(st),
 	}, AuditFileBytes: s.auditBytes.Load(), Warnings: []string{}}
 	if held := s.acquireTrust(); held != nil {
 		t := held.loaded
@@ -90,12 +103,12 @@ func (s *Server) readyz(w http.ResponseWriter) {
 			body.SopsConfig = &sopsStatus{Path: t.SopsAt.Path, SHA256: t.SopsAt.SHA256, Signer: t.SopsAt.Signer}
 		}
 		held.release()
-		body.Checks["operator_keys"], body.Checks["policy"], body.Checks["recipients"] = checkOK, checkOK, checkOK
+		body.Checks[checkOperatorKeys], body.Checks[checkPolicy], body.Checks[checkRecipients] = checkOK, checkOK, checkOK
 	} else {
 		// Recipients are checked only as part of loading a valid policy, so with none in force
 		// neither can be vouched for.
-		body.Checks["operator_keys"] = check(!s.opKeysFailing.Load())
-		body.Checks["policy"], body.Checks["recipients"] = checkFailing, checkFailing
+		body.Checks[checkOperatorKeys] = check(!s.opKeysFailing.Load())
+		body.Checks[checkPolicy], body.Checks[checkRecipients] = checkFailing, checkFailing
 	}
 	body.Ready = true
 	for _, v := range body.Checks {

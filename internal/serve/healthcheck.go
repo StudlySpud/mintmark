@@ -94,8 +94,13 @@ func failingChecks(body []byte) []string {
 	return out
 }
 
-var validCheck = map[string]bool{"config": true, "operator_keys": true, "policy": true, "recipients": true,
-	"signing_key": true, "token_store": true}
+var validCheck = func() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range checkNames {
+		m[n] = true
+	}
+	return m
+}()
 
 // servingLeaf reads the configured certificate file (public; the key is never read) and returns
 // its first certificate's DER, the leaf the minter serves.

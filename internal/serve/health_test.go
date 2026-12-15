@@ -108,6 +108,15 @@ func TestHealth_US4_AC2_ReadyzShape(t *testing.T) {
 			t.Errorf("ready, but check %s is %s", k, v)
 		}
 	}
+	// The checks are exactly checkNames, the list healthcheck names failing checks from (R3).
+	if len(b.Checks) != len(checkNames) {
+		t.Errorf("/readyz has %d checks, checkNames %d: %v", len(b.Checks), len(checkNames), b.Checks)
+	}
+	for _, n := range checkNames {
+		if _, ok := b.Checks[n]; !ok {
+			t.Errorf("checkNames has %q, /readyz does not", n)
+		}
+	}
 
 	// Warnings: a large audit file, and a failing audit write; still 200 and ready.
 	s.auditBytes.Store(auditLargeAt)

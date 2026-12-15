@@ -127,8 +127,8 @@ func Load(certFile, keyFile string, now time.Time) (*Pair, error) {
 }
 
 // ErrChanged: the key file changed while it was being loaded. Not a refusal of the files: the
-// next check tries them again.
-var ErrChanged = errors.New("changed while it was being loaded; the next check tries again")
+// caller looks again (the reload loop at its next check, startup a few times at once).
+var ErrChanged = errors.New("changed while it was being loaded")
 
 // afterLoad runs between the load and the second look at the key file. Tests set it to change
 // the file there; it does nothing otherwise.

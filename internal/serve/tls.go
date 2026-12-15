@@ -34,6 +34,9 @@ func loadTLS(cfg *config.Config, now time.Time) (*tlskey.Pair, error) {
 		time.Sleep(100 * time.Millisecond) // a renewal landing now: look again once it has
 		p, err = tlskey.Load(cfg.TLS.CertFile, cfg.TLS.KeyFile, now)
 	}
+	if errors.Is(err, tlskey.ErrChanged) {
+		return nil, fatalf("tls: %v, and was still changing after 3 tries: start the minter again once the certificate renewal has finished", err)
+	}
 	if err != nil {
 		return nil, fatalf("tls: %v", err)
 	}
