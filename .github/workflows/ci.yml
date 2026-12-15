@@ -4,10 +4,26 @@
 # test (the race-enabled tests, with the pinned tools), vulncheck (govulncheck), and image (the
 # minter's container image, built from the Dockerfile's digest-pinned bases; not pushed).
 # Every action is pinned by commit; tool versions and checksums live in scripts/install-tools.sh.
+#
+# To spend fewer Actions minutes without weakening a check:
+#   - A newer push to the same branch or pull request cancels the older run. Runs on main and the
+#     weekly run are never cancelled.
+#   - Renovate's branches run once, for their pull request, not again for the push.
+#   - The changes job looks at what a branch or pull request changes. When it is only documents
+#     that no test reads (specs, CHANGELOG.md, ...) the four jobs are skipped; when it is only
+#     documents some test reads (docs/, README.md, a quickstart.md) only test runs. A skipped job
+#     reports success, so main's required checks are still met. main, tags, the weekly run and
+#     a manual run always run everything, and so does every job if changes itself fails.
+#   - Each job keeps its own Go build cache, and the image build keeps its layers in the
+#     Actions cache. Test results are never taken from the cache (-count=1).
 name: CI
 
 on:
   push:
+    branches-ignore:
+      - "renovate/**" # Renovate always opens a pull request, which runs CI for the same commit
+    tags:
+      - "**"
   pull_request:
   schedule:
     - cron: "23 5 * * 1" # Mondays 05:23 UTC, on the default branch
@@ -16,8 +32,60 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # One group per event and ref: a branch's push run and its pull request's run never cancel
+  # each other, and main's runs are never cancelled, so every commit on main is checked.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # dorny/paths-filter lists a pull request's files through the API
+    outputs:
+      code: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.code == 'true' }}
+      tests: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.code == 'true' || steps.filter.outputs.testdocs == 'true' }}
+    steps:
+      - name: Run everything on main, tags, the weekly run and a manual run
+        id: all
+        run: echo "run=${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.all.outputs.run != 'true'
+        with:
+          fetch-depth: 0 # a push is compared with where its branch left main
+          persist-credentials: false
+
+      # A pull request is compared with its base; a push to another branch with main, so a
+      # branch's push run and pull request run decide the same way. A file a test reads must
+      # not be left out of both filters: internal/archtest checks the list.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: steps.all.outputs.run != 'true'
+        with:
+          base: ${{ github.event.repository.default_branch }}
+          predicate-quantifier: some-with-excludes
+          filters: |
+            code:
+              - "**"
+              - "!docs/**"
+              - "!specs/**"
+              - "!.specify/**"
+              - "!.claude/**"
+              - "!**/*.md"
+              - "!LICENSE"
+            testdocs:
+              - "docs/**"
+              - "README.md"
+              - "specs/**/quickstart.md"
+
   build:
+    needs: changes
+    # Runs unless changes found only documents; if changes failed, it runs.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -29,6 +97,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # one cache per job, below: with one shared key the jobs race to save it
+
+      - name: Go build and module cache, this job's own
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-build-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-${{ runner.os }}-build-
 
       - name: Check the Go toolchain is the pinned one
         run: |
@@ -48,6 +126,9 @@ jobs:
         run: go vet ./...
 
   test:
+    needs: changes
+    # Runs unless changes found only documents no test reads; if changes failed, it runs.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.tests == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -59,6 +140,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # one cache per job, below: with one shared key the jobs race to save it
+
+      - name: Go build and module cache, this job's own
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-test-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-${{ runner.os }}-test-
 
       - name: Install pinned tools
         run: |
@@ -70,8 +161,10 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      # -count=1: a cached result could hide a change, since tests that run the built binary
+      # from another package are not re-run when only cmd/mintmark changed.
       - name: Test
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
 
       # The process-protection and audit-file tests, again with -v so the log shows they ran,
       # not skipped (N8, 6.3).
@@ -79,6 +172,8 @@ jobs:
         run: go test -count=1 -v -run 'TestServe_N8_NotDumpableNoCore|TestServe_6_3_AuditFileFatal' ./internal/serve
 
   vulncheck:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -90,6 +185,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # one cache per job, below: with one shared key the jobs race to save it
+
+      - name: Go build and module cache, this job's own
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-vulncheck-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-${{ runner.os }}-vulncheck-
 
       - name: Install pinned tools
         run: |
@@ -100,6 +205,8 @@ jobs:
         run: govulncheck ./...
 
   image:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -108,8 +215,21 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Layers come from the Actions cache when the Dockerfile and its inputs are unchanged. The
+      # weekly run builds from scratch, so it tests Debian's current openssh-client (N10).
       - name: Build the image
-        run: docker build --pull -t mintmark:ci .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          pull: true
+          load: true
+          push: false
+          tags: mintmark:ci
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,mode=max,scope=image
 
       - name: The image signs with ssh-keygen read-only, as non-root
         run: |
@@ -151,6 +271,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # one cache per job, below: with one shared key the jobs race to save it
+
+      - name: Go build and module cache, this job's own
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-image-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-${{ runner.os }}-image-
 
       - name: Install pinned tools and mintmark
         run: |
