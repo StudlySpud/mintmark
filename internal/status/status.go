@@ -1,15 +1,12 @@
 // Package status compares what a minter reports it has loaded with the operator's local policy
 // and .sops.yaml (F82), for mintmark minter-status and mintmark rekey --server. It holds no
-// network code: internal/serve fetches the report (serve.FetchReadiness), since only that
-// package may use net/http.
+// network code: internal/client fetches the report (client.FetchReadiness) and checks the
+// server's address, since only that package makes outbound calls.
 package status
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"net/netip"
-	"net/url"
 	"strings"
 )
 
@@ -146,45 +143,4 @@ func sortedChecks(m map[string]string) []string {
 		}
 	}
 	return out
-}
-
-// CheckServerURL accepts an https URL, or an http one whose host is a loopback address or
-// localhost, or any http one with allowHTTP (FR-024, N12). The URL has a host and no user
-// information, query or fragment; a path (a proxy's prefix) is kept, without a trailing slash.
-func CheckServerURL(raw string, allowHTTP bool) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return nil, errors.New("--server must be a URL such as https://mint.example.com")
-	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("--server must have no user name, query or fragment")
-	}
-	switch u.Scheme {
-	case "https":
-	case "http":
-		if !allowHTTP && !loopback(u.Hostname()) {
-			return nil, errors.New("--server is plain http:// to a host that is not this machine: use https://, or --allow-http if you mean it")
-		}
-	default:
-		return nil, errors.New("--server must start with https:// (or http:// with --allow-http)")
-	}
-	u.Path = strings.TrimSuffix(u.Path, "/")
-	return u, nil
-}
-
-// HTTPWarning is the one line printed on every call that --allow-http lets go to another
-// machine over plain http:// (as F63's client does), or "" when there is nothing to warn of.
-func HTTPWarning(u *url.URL) string {
-	if u.Scheme != "http" || loopback(u.Hostname()) {
-		return ""
-	}
-	return "warning: --allow-http: checking " + u.Host + " over plain http://, so the answer is not authenticated and could be forged"
-}
-
-func loopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	a, err := netip.ParseAddr(host)
-	return err == nil && a.IsLoopback()
 }

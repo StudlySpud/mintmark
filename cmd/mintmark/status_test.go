@@ -3,10 +3,13 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -249,4 +252,50 @@ func TestMinterStatus_US7_AC4_HTTPRefused(t *testing.T) {
 	if res := r.status(t, "--server", m.srv.URL, "--allow-http"); strings.Contains(res.stderr, "warning:") {
 		t.Errorf("--allow-http to loopback warned:\n%s", res.all())
 	}
+}
+
+// TestMinterStatus_FR033_AllowHTTPEnv: issue #31. MINTMARK_ALLOW_HTTP=1 allows plain http:// to
+// another machine as --allow-http does, warning on every call; any other value is a usage error
+// naming the variable, before any request.
+func TestMinterStatus_FR033_AllowHTTPEnv(t *testing.T) {
+	r, _, _ := statusRepo(t)
+	t.Setenv("MINTMARK_ALLOW_HTTP", "1")
+	for i := 0; i < 2; i++ {
+		res := r.status(t, "--server", "http://mint.invalid:1")
+		wantCode(t, res, exitCannotRun, "unreachable")
+		if n := strings.Count(res.stderr, "warning: MINTMARK_ALLOW_HTTP=1: checking mint.invalid:1 over plain http://"); n != 1 {
+			t.Errorf("call %d: %d warnings, want 1:\n%s", i, n, res.all())
+		}
+		wantOut(t, res, "unreachable", "did not answer")
+	}
+	for _, v := range []string{"yes", "true", "0", "1 "} {
+		t.Setenv("MINTMARK_ALLOW_HTTP", v)
+		res := r.status(t, "--server", "https://mint.invalid:1")
+		wantCode(t, res, exitCannotRun, "MINTMARK_ALLOW_HTTP="+v)
+		wantOut(t, res, v, "MINTMARK_ALLOW_HTTP must be unset or exactly 1")
+	}
+}
+
+// TestMinterStatus_R2_CAFile: --ca-file (or MINTMARK_CA_FILE) trusts a private CA, so the
+// operator can check a minter whose certificate the system does not know.
+func TestMinterStatus_R2_CAFile(t *testing.T) {
+	r, pol, sops := statusRepo(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		io.WriteString(w, readyzBody(true, 7, pol, sops))
+	}))
+	defer srv.Close()
+	res := r.status(t, "--server", srv.URL)
+	wantCode(t, res, exitCannotRun, "unknown CA")
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, r.status(t, "--server", srv.URL, "--ca-file", ca), exitOK, "--ca-file")
+	t.Setenv("MINTMARK_CA_FILE", ca)
+	wantCode(t, r.status(t, "--server", srv.URL), exitOK, "MINTMARK_CA_FILE")
+	res = r.status(t, "--server", srv.URL, "--ca-file", filepath.Join(t.TempDir(), "missing.pem"))
+	wantCode(t, res, exitCannotRun, "missing CA file")
+	wantOut(t, res, "missing CA file", "cannot read the CA file")
 }

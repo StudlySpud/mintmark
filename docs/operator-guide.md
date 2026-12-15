@@ -151,7 +151,7 @@ minter's memory or write it to disk:
   ```
 
   or, with plain Docker, `docker run --memory 256m --memory-swap 256m ...`. 256 MB is ample: the
-  minter idles under 50 MB. Raise both together if the log shows it was killed for memory under
+  minter idles at about 50 MB (its own working memory about 15 MB). Raise both together if the log shows it was killed for memory under
   many concurrent mints. If you run the binary without a container, turn swap off on the host or
   use encrypted swap.
 
