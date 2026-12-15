@@ -104,6 +104,7 @@ mistake is caught locally; every bad response writes nothing.
 - [X] T017 [US1] Add `verify`'s in-memory single-file entry point for the client (checks 1 to 6 and 10 on files at their target paths; check 2 only with signers) (research R4), in `internal/verify/single.go`
 - [X] T018 [US1] Implement the mint request, the API call and error mapping, the response checks and the all-or-nothing write with index upkeep and creation from `GET /v1/hosts`'s template (research R4 to R6), in `internal/client/mint.go`, `internal/client/write.go`
 - [X] T019 [US1] Implement `mintmark mint` (flags, `--list-hosts`, `--list-types`, text and JSON output, exit codes, terminal-safe printing of server text, `--help` complete enough to use alone, F55), in `cmd/mintmark/mint.go`
+- [X] T019a [US1] Phase 3 re-review J1 (FR-038): `verify --base` refuses a receipt minted before the one it replaces unless an approval for that rollback is committed, in `internal/verify/compare.go`; tests in `internal/verify/rollback_test.go`; testkit's default `minted_at` advances one second per receipt
 
 **Checkpoint**: quickstart part 1 works. Stop for review.
 

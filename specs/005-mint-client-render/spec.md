@@ -49,6 +49,10 @@ requirement below says otherwise.
   total may grow somewhat. The test keeps measuring and reports the figure at each phase; the
   budget is split into the minter's own working memory (held tight) and a looser total, set by the
   plan from the measured figure. Product spec N23 changed.
+- Q: Should CI also refuse a rotation whose new receipt is older than the one it replaces, as a
+  backstop to the client's replay check (phase 3 re-review J1)? → A: Yes, with a signed rollback:
+  a deliberate rollback (a rotation that broke the host, the old value restored) passes with the
+  operator's approval for exactly that change (FR-038).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -508,6 +512,11 @@ address and prints the warning; without it, each refuses.
   a receipt, so a later re-key keeps it. The vouched file MUST keep its forbidden protection in CI (F46) and on
   hosts (F73), and `verify --base` MUST report the switch as neither a rotation nor a deletion,
   provided the content is unchanged and the operator's signature is by a key from the base.
+- **FR-038**: `verify --base` MUST refuse a secret's new content whose receipt was minted before
+  the receipt it replaces, whatever its rotation, unless an operator approval for exactly that
+  change (`mintmark accept`, F83) is committed with it; the same second passes. A value replayed
+  from the repository's history is always older than the one it replaces, so CI catches it
+  whatever the client's clock says (F46).
 - **FR-032**: The operator guide's "Replacing the minter's signing key" runbook MUST walk this
   step, replacing its current "no recovery path yet" text.
 

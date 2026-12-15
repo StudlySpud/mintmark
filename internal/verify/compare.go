@@ -223,13 +223,21 @@ func (c *checker) checkRotation() *Failure {
 			}
 		}
 		if same == nil { // row 3
-			var approved *ApprovalRef
+			older, f := c.notNewer(id, bs, n)
+			if f != nil && first == nil {
+				first = f
+			}
+			approved := older
 			if forbidden {
 				var f *Failure
 				if n.rc.Rotation != receipt.RotationForbidden { // no approval can pass it, so say so first
 					f = c.forbiddenDowngrade(id, n)
 				} else {
-					approved, f = c.forbiddenChange(id, bs[0], n)
+					var fa *ApprovalRef
+					fa, f = c.forbiddenChange(id, bs[0], n)
+					if fa != nil {
+						approved = fa
+					}
 				}
 				if f != nil && first == nil {
 					first = f
@@ -274,6 +282,60 @@ func (c *checker) checkRotation() *Failure {
 	return first
 }
 
+// notNewer fails new content whose receipt was minted before a receipt it replaces: an older
+// file and receipt put back, which is how a value replayed from the repository's history arrives
+// (a proxy answering a mint with an old genuine pair). A deliberate rollback passes with the
+// operator's signed approval for exactly that change, which the host's ledger also requires (F46,
+// F73, F83; phase 3 re-review J1). The same second passes: minted_at has whole seconds, and two
+// mints can share one.
+func (c *checker) notNewer(id [2]string, bs []*side, n *side) (*ApprovalRef, *Failure) {
+	for _, b := range bs {
+		if !n.rc.MintedAt.Before(b.rc.MintedAt) {
+			continue
+		}
+		head := fmt.Sprintf("%s for %s: its new receipt was minted at %s, before the one it replaces\n"+
+			"at %s (%s, minted %s). An older file put back may be a value replayed from the\n"+
+			"repository's history.", id[1], id[0], n.rc.MintedAt.UTC().Format(receipt.TimeLayout), c.baseRef,
+			b.secretPath(), b.rc.MintedAt.UTC().Format(receipt.TimeLayout))
+		a, f := c.approvalFor(id, b, n, head)
+		if f != nil {
+			return nil, f
+		}
+		return a, nil
+	}
+	return nil, nil
+}
+
+// approvalFor finds the operator's approval for exactly this change of id from b to n (F83), or
+// fails after head saying what to run.
+func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalRef, *Failure) {
+	a := c.approvals[n.secretPath()+acceptSuffix]
+	if a == nil {
+		return nil, fail(CheckRotation, n.secretPath(), "%s\nIf this is deliberate, the operator approves it: run mintmark accept %s against\n"+
+			"%s, and commit %s%s with this change (F83).", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix)
+	}
+	var from, to string
+	if b.file != nil {
+		from = b.file.ContentHash
+	}
+	if n.file != nil {
+		to = n.file.ContentHash
+	}
+	for _, m := range []struct{ field, got, want string }{
+		{"minted_for", a.MintedFor, id[0]},
+		{"name", a.Name, id[1]},
+		{"from_sha256", a.FromSHA256, from},
+		{"to_sha256", a.ToSHA256, to},
+	} {
+		if m.got != m.want {
+			return nil, fail(CheckRotation, n.secretPath(), "%s\nIts approval %s%s does not match this change: its %s is %s, the change's is %s.\n"+
+				"An approval covers exactly one change. If this change is deliberate, run mintmark accept %s\n"+
+				"against %s again, which replaces it (F83).", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef)
+		}
+	}
+	return &ApprovalRef{Reason: a.Reason, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
+}
+
 // rotationSecrets lists the sides of one comparison for the shared replacement rule.
 func rotationSecrets(m map[[2]string][]*side) []rotation.Secret {
 	var out []rotation.Secret
@@ -307,31 +369,7 @@ func (c *checker) forbiddenChange(id [2]string, b, n *side) (*ApprovalRef, *Fail
 	if b.rc.MintedFor != id[0] {
 		head += fmt.Sprintf(" This change replaces %s for %s, deleted in it.", b.rc.Name, b.rc.MintedFor)
 	}
-	a := c.approvals[n.secretPath()+acceptSuffix]
-	if a == nil {
-		return nil, fail(CheckRotation, n.secretPath(), "%s\nIf this is deliberate, the operator approves it: run mintmark accept %s against\n"+
-			"%s, and commit %s%s with this change (F83).", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix)
-	}
-	var from, to string
-	if b.file != nil {
-		from = b.file.ContentHash
-	}
-	if n.file != nil {
-		to = n.file.ContentHash
-	}
-	for _, m := range []struct{ field, got, want string }{
-		{"minted_for", a.MintedFor, id[0]},
-		{"name", a.Name, id[1]},
-		{"from_sha256", a.FromSHA256, from},
-		{"to_sha256", a.ToSHA256, to},
-	} {
-		if m.got != m.want {
-			return nil, fail(CheckRotation, n.secretPath(), "%s\nIts approval %s%s does not match this change: its %s is %s, the change's is %s.\n"+
-				"An approval covers exactly one change. If this change is deliberate, run mintmark accept %s\n"+
-				"against %s again, which replaces it (F83).", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef)
-		}
-	}
-	return &ApprovalRef{Reason: a.Reason, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
+	return c.approvalFor(id, b, n, head)
 }
 
 func orNone(s string) string {

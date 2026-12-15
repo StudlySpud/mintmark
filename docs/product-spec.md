@@ -1029,6 +1029,11 @@ that gets past CI still cannot destroy data.
   has approved with a signed approval (F83) is accepted, but never one whose new receipt says
   `rotation: allowed`: a forbidden secret stays forbidden after a rotation, because what it
   protects still depends on it. `verify` and `mintmark accept` apply the same matching rule.
+  Whatever its rotation, a secret's new content whose receipt was minted **before** the receipt
+  it replaces is refused unless the operator approved exactly that rollback (F83): an older
+  genuine file and receipt put back is also how a value replayed from the repository's history
+  arrives (a proxy answering a mint with an old pair), and the host refuses it too (F73). The
+  same second passes, since `minted_at` has whole seconds.
 - **F47 (must).** **Deleting** a forbidden secret is allowed, because removing a service is
   legitimate, but only with the operator's signed **deletion approval** (F83), in the change that
   deletes it, and the verifier's summary lists it first and prominently, with the approval's
@@ -2776,7 +2781,9 @@ own changes are in `CHANGELOG.md`.
   lists them, which is how an index moves to another folder level. Decided in milestone 6's
   phase 2 review.
   The client gains a fifth exit code for files written but a run not finished (a rename or
-  the index failed), listing them (F54). Found in milestone 6's phase 3 review.
+  the index failed), listing them (F54). Found in milestone 6's phase 3 review. CI refuses a
+  secret whose new receipt is older than the one it replaces unless the operator approved that
+  rollback, as hosts already did (F46). Decided in milestone 6's phase 3 re-review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

@@ -1058,10 +1058,13 @@ re-seals and only then removes each source.
 > test runs the same commands against the kit on every CI run; it does not read this page, so
 > a change here needs the test changed too.
 
-**When:** a secret marked `rotation: forbidden` must change on purpose, or a rotation must be
-rolled back (F83).
+**When:** a secret marked `rotation: forbidden` must change on purpose, or any rotation must be
+rolled back, for example because the new value broke the service on its host (F83). CI refuses
+an older file put back without an approval, `rotation: allowed` or not: a value replayed from the
+repository's history looks exactly like a rollback (F46).
 
-1. Make the change (re-mint the secret, or restore the older file) on a branch.
+1. Make the change on a branch: re-mint the secret, or restore the older file and its receipt
+   (`git checkout <commit> -- <file> <file>.mint`, from a commit before the rotation).
 2. Approve exactly that change:
 
    ```bash
@@ -1074,7 +1077,7 @@ rolled back (F83).
 3. Commit the `.accept` file with the change.
 
 **How CI reacts:** the change is listed first, as `ROTATED (rotation: forbidden, approved:
-<reason>)`. An approval matches only its exact old and new content, so it cannot be reused. **How
+<reason>)` (or `rotation: allowed` for a rollback of an allowed secret). An approval matches only its exact old and new content, so it cannot be reused. **How
 the hosts react** (milestone 6): `render` checks the approval against your pinned key before
 deploying the new value.
 

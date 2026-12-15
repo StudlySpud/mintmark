@@ -10,6 +10,10 @@ Applied to `docs/reference/verify.md` and `operator-commands.md`.
   (deletion-approval.md); a receipt replaced by a minted-file seal is reported, not refused
   (minted-file-seal.md). The Change table gains `approved deletion` and `vouched (receipt
   replaced)`; the JSON `changes[].kind` gains `deleted_approved` and `vouched`.
+- **Check 7 (with `--base`)**, any rotation: new content whose receipt's `minted_at` is before
+  the replaced receipt's fails, unless `<file>.accept` approves exactly that change (F83), which
+  `mintmark accept` already writes for a rollback; the summary then shows it as an approved
+  rotation (FR-038).
 - **Summary**: approved deletions first, with reason and operator; unapproved deleted forbidden
   secrets are now a failure rather than a summary line.
 - **`accept`** gains the deletion form; **`seal`** gains `--minted`; **`sign`** re-signs

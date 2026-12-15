@@ -55,7 +55,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 | `recipients` | Recipient set equals the `.sops.yaml` rule for the path; post-quantum only unless allowed. When check 8 verified a policy, a file anywhere under a host's directory (the template up to `{host}/`) must also have exactly that host's recipients (those of its sample path), whichever rule the path matches first | F14 check 4, F66, F29, F28 |
 | `names` | A minted file holds exactly one variable, the receipt's `name`; a sealed dotenv file's names equal its seal's `names` | F14 check 6 |
 | `duplicates` | No variable name in two dotenv secret files with the same recipient set | F14 check 9 |
-| `rotation` | With `--base`: no forbidden secret given new content without a matching approval signed by a base operator key, and none made `rotation: allowed` even with one; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67, F83 |
+| `rotation` | With `--base`: no forbidden secret given new content without a matching approval signed by a base operator key, and none made `rotation: allowed` even with one; no secret given a receipt minted before the one it replaces (a rollback, or a value replayed from history) without such an approval; no recipient lines rewritten for an unchanged set; no two files with the same `minted_for` and `name` | F14 check 7, F46, F67, F83 |
 
 When `.sops.yaml` changes under the `trust-files` exception, `recipients` uses the **changed**
 `.sops.yaml`, and F82's "previous `.sops.yaml`" hint compares against the base's.

@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Fields are a receipt's fields. Mint fills any left empty with a valid default; tests set them,
@@ -24,12 +26,19 @@ type Fields struct {
 	RequesterID   string // default "tok_7Q2mX4pLr9WcK3vN8sYd1B"
 	MintedBy      string // default "mint-01"
 	RequestID     string // default: a random version 4 UUID
-	MintedAt      string // default "2026-12-03T04:05:06Z"
+	MintedAt      string // default: 2026-12-03T04:05:06Z plus one second per receipt made so far, so a later receipt is newer, as a later mint's is
 	Comment       string // default: no comment line
 
 	Namespace string              // signature namespace, default "mintmark/v1"
 	HashAlg   string              // signature hash, default sha512 (ssh-keygen's own default)
 	Rewrite   func([]byte) []byte // if set, applied to the manifest before signing
+}
+
+// mintedAtCount makes each default minted_at one second after the previous one.
+var mintedAtCount atomic.Int64
+
+func nextMintedAt() string {
+	return time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC).Add(time.Duration(mintedAtCount.Add(1)-1) * time.Second).Format("2006-01-02T15:04:05Z")
 }
 
 // recipientLine is the F16 definition of a recipient line, kept separate from the product code's
@@ -82,7 +91,7 @@ func Manifest(f Fields, file []byte) []byte {
 	b.WriteString("requester_id: " + def(f.RequesterID, "tok_7Q2mX4pLr9WcK3vN8sYd1B") + "\n")
 	b.WriteString("minted_by: " + def(f.MintedBy, "mint-01") + "\n")
 	b.WriteString("request_id: " + def(f.RequestID, NewRequestID()) + "\n")
-	b.WriteString("minted_at: " + def(f.MintedAt, "2026-12-03T04:05:06Z") + "\n")
+	b.WriteString("minted_at: " + def(f.MintedAt, nextMintedAt()) + "\n")
 	if f.Comment != "" {
 		b.WriteString("comment: " + f.Comment + "\n")
 	}

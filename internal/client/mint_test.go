@@ -41,12 +41,12 @@ func newMintFixture(t *testing.T) *mintFixture {
 	}
 	f.req = &MintRequest{Host: "app-host-02", Service: "myapp"}
 	f.resp = MintResponse{RequestID: testkit.NewRequestID(), Fingerprint: "SHA256:x"}
-	// The receipts carry testkit's fixed minted_at; the clock reads five minutes later.
+	// The receipts are minted at 04:05:06; the clock reads five minutes later.
 	setNow(t, time.Date(2026, 12, 3, 4, 10, 6, 0, time.UTC))
 	for _, n := range []string{"MYAPP_A", "MYAPP_B"} {
 		p := fxPath + n + ".env.sops"
 		testkit.Encrypt(t, f.src, p, n, testkit.Canary(n))
-		rc := testkit.Mint(t, f.src, p, key, testkit.Fields{MintedFor: "app-host-02", RequestID: f.resp.RequestID})
+		rc := testkit.Mint(t, f.src, p, key, testkit.Fields{MintedFor: "app-host-02", RequestID: f.resp.RequestID, MintedAt: "2026-12-03T04:05:06Z"})
 		f.key = key
 		f.req.Secrets = append(f.req.Secrets, SecretRequest{Name: n, Type: "uuid", Rotation: "allowed"})
 		f.resp.Files = append(f.resp.Files, MintedFile{Name: n, Rotation: "allowed", Path: p, File: string(f.src.ReadFile(p)),
