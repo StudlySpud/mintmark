@@ -10,6 +10,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/index"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/recipient"
@@ -33,6 +34,7 @@ Add these lines to .gitattributes so Git never converts secret files and receipt
   *.mint -text
   *.seal -text
   *.accept -text
+  mintmark.index -text
 then check the files out again.`
 
 // checker runs the checks over one tree.
@@ -136,7 +138,7 @@ func guarded(p string) bool {
 			return true
 		}
 	}
-	return base == ".env" || p == ".sops.yaml" || strings.HasPrefix(p, ".mintmark/")
+	return base == ".env" || base == index.FileName || p == ".sops.yaml" || strings.HasPrefix(p, ".mintmark/")
 }
 
 func (c *checker) run() *Failure {
@@ -173,6 +175,7 @@ func (c *checker) run() *Failure {
 		c.checkRecipients,
 		c.checkNames,
 		c.checkDuplicates,
+		c.checkIndex,
 		c.checkRotation,
 	} {
 		if f := check(); f != nil {
@@ -292,7 +295,73 @@ func lineChecked(p string) bool {
 			return true
 		}
 	}
-	return p == ".mintmark/policy.yaml" || p == ".mintmark/policy.yaml.sig" || p == ".sops.yaml.sig"
+	return p == ".mintmark/policy.yaml" || p == ".mintmark/policy.yaml.sig" || p == ".sops.yaml.sig" || path.Base(p) == index.FileName
+}
+
+// index: every secrets index lists exactly the secret files under its folder, with their
+// current content hashes, and no index's folder holds another (F14 check 11, F81, contract
+// index-format.md). An index is checked when it, or anything under its folder, is in scope. A
+// folder with secret files and no index is not a failure.
+func (c *checker) checkIndex() *Failure {
+	var indexes []string
+	var files []index.File
+	for _, p := range c.tree.paths {
+		e := c.tree.get(p)
+		switch {
+		case e == nil:
+		case path.Base(p) == index.FileName:
+			indexes = append(indexes, p)
+		case e.format != sopsfile.NotSOPS:
+			files = append(files, index.File{Path: p, Data: e.data})
+		}
+	}
+	if inner, outer := index.Nested(indexes); inner != "" {
+		return fail(CheckIndex, inner, "is inside the folder of %s: a secret file must belong to one index only.\nRemove one of them, then run mintmark index.", outer)
+	}
+	for _, ix := range indexes {
+		if !c.indexInScope(ix) {
+			continue
+		}
+		fix := "Run mintmark index " + displayDir(index.Dir(ix)) + " to rewrite it from the files, then commit it."
+		have, err := index.Parse(c.tree.get(ix).data)
+		if err != nil {
+			f := fail(CheckIndex, ix, "%v.", err)
+			f.Hint = fix
+			return f
+		}
+		want, err := index.Build(index.Dir(ix), files)
+		if err != nil {
+			return fail(CheckIndex, ix, "a file it should list could not be hashed: %v", err)
+		}
+		if probs := index.Diff(want, have); len(probs) > 0 {
+			f := fail(CheckIndex, ix, "does not match its folder:\n  %s", strings.Join(probs, "\n  "))
+			f.Hint = fix
+			return f
+		}
+	}
+	return nil
+}
+
+// indexInScope reports whether the index at ix, or anything under its folder, is in scope.
+func (c *checker) indexInScope(ix string) bool {
+	if len(c.scope) == 0 || c.inScope(ix) {
+		return true
+	}
+	d := index.Dir(ix)
+	for _, s := range c.scope {
+		if d == "" || s == d || strings.HasPrefix(s, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// displayDir is a folder for a command line: "." for the root.
+func displayDir(d string) string {
+	if d == "" {
+		return "."
+	}
+	return d
 }
 
 // seal: every seal parses strictly, and has names exactly when it seals a dotenv file (F72,

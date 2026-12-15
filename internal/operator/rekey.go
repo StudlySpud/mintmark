@@ -231,6 +231,13 @@ func Rekey(io *IO, o RekeyOptions) int {
 			return report(io, Failed("%s: %v. Run mintmark rekey again to finish; it carries on from here.", t.rel, err))
 		}
 	}
+	rekeyed := make([]string, 0, len(targets))
+	for _, t := range targets {
+		rekeyed = append(rekeyed, t.rel)
+	}
+	if err := refreshIndexes(io, repo, rekeyed, nil); err != nil {
+		return report(io, Failed("the files were re-keyed, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", err))
+	}
 	code := ClosingVerify(io, repo, true)
 	minterReminder(io, o.CheckMinter, policyPath, sopsPath)
 	fmt.Fprintln(io.Stdout, "Removed recipients can still decrypt the copies of these files in Git history (F67): if a key\n"+

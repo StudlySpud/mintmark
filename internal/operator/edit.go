@@ -99,6 +99,9 @@ func Edit(io *IO, o EditOptions) int {
 		return report(io, Failed("%s was written by sops but its seal was not: %v", rel, err))
 	}
 	fmt.Fprintf(io.Stdout, "sealed %s\n", rel)
+	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {
+		return report(io, Failed("%s was written and sealed, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", rel, err))
+	}
 	return ClosingVerify(io, repo, true)
 }
 

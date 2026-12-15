@@ -37,7 +37,10 @@ const (
 	CheckRecipients         = "recipients"
 	CheckNames              = "names"
 	CheckDuplicates         = "duplicates"
-	CheckRotation           = "rotation"
+	// CheckIndex is check 11: every secrets index lists exactly the secret files under its
+	// folder, with their current content hashes (F81).
+	CheckIndex    = "index"
+	CheckRotation = "rotation"
 )
 
 // Results.

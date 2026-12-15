@@ -70,15 +70,15 @@ contract [index-format.md](contracts/index-format.md).
 
 ### Tests
 
-- [ ] T007 [P] [US5] Index format tests: line grammar, sorting, empty file, size limit, nearest-ancestor lookup, nesting refused, content hashes for dotenv (F65) and whole-file for other formats (data-model.md `Secrets index`), plus a fuzz test of the parser, in `internal/index/index_test.go`
-- [ ] T008 [P] [US5] Check 11 tests in `verify`: missing, extra, stale, unsorted, malformed and nested index each fail with the `mintmark index <folder>` hint; a folder with no index passes, in `internal/verify/index_test.go`
-- [ ] T009 [P] [US5] Command tests: `mintmark index` with and without folders; `move` updates both hosts' indexes; `edit` updates the hand-written file's line; `rekey` leaves every index byte-for-byte unchanged (US5 AC1-AC4), in `cmd/mintmark/index_test.go`, `cmd/mintmark/move_test.go`, `cmd/mintmark/edit_test.go`, `cmd/mintmark/rekey_test.go`
+- [X] T007 [P] [US5] Index format tests: line grammar, sorting, empty file, size limit, nearest-ancestor lookup, nesting refused, content hashes for dotenv (F65) and whole-file for other formats (data-model.md `Secrets index`), plus a fuzz test of the parser, in `internal/index/index_test.go`
+- [X] T008 [P] [US5] Check 11 tests in `verify`: missing, extra, stale, unsorted, malformed and nested index each fail with the `mintmark index <folder>` hint; a folder with no index passes, in `internal/verify/index_test.go`
+- [X] T009 [P] [US5] Command tests: `mintmark index` with and without folders; `move` updates both hosts' indexes; `edit` updates the hand-written file's line; `rekey` leaves every index byte-for-byte unchanged (US5 AC1-AC4), in `cmd/mintmark/index_test.go` (built: all four there, plus `seal` adding a newly sealed file)
 
 ### Implementation
 
-- [ ] T010 [US5] Implement `internal/index`: parse, compute from a set of files, write atomically, find a file's index (research R6), in `internal/index/index.go`
-- [ ] T011 [US5] Add check 11 to `verify` (text and JSON), after check 10, in `internal/verify/checks.go`, `internal/verify/output.go`, `internal/verify/json.go`
-- [ ] T012 [US5] Add `mintmark index [<folder>...]` with `--help`, and index upkeep to `move`, `edit` and `rekey`, in `cmd/mintmark/index.go`, `internal/operator/move.go`, `internal/operator/edit.go`, `internal/operator/rekey.go`
+- [X] T010 [US5] Implement `internal/index`: parse, compute from a set of files, write atomically, find a file's index (research R6), in `internal/index/index.go`
+- [X] T011 [US5] Add check 11 to `verify` (text and JSON), after check 10, in `internal/verify/checks.go`, `internal/verify/output.go`, `internal/verify/json.go`
+- [X] T012 [US5] Add `mintmark index [<folder>...]` with `--help`, and index upkeep to `move`, `edit`, `seal` and `rekey`, in `cmd/mintmark/index.go`, `internal/operator/index.go`, `internal/operator/indexes.go`, `internal/operator/move.go`, `internal/operator/edit.go`, `internal/operator/seal.go`, `internal/operator/rekey.go`
 
 **Checkpoint**: quickstart part 7 works. Stop for review.
 

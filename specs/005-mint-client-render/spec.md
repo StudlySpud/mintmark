@@ -218,7 +218,8 @@ when content changes; corrupt it and confirm `verify` fails and `mintmark index`
 1. **Given** a mint, a `--replace`, a `move` or an `edit`, **When** it writes files, **Then**
    every affected index lists exactly the secret files under its folder with their content
    hashes, sorted.
-2. **Given** a `rekey`, **When** it rewrites recipients, **Then** the index is unchanged.
+2. **Given** a `rekey`, **When** it rewrites recipients, **Then** every dotenv file's index line is
+   unchanged (its hash leaves out recipients), so a host of dotenv secrets does not redeploy.
 3. **Given** an index that does not match its folder, **When** `verify` runs, **Then** it fails
    (check 11), naming the missing, extra or stale line and saying to run `mintmark index`.
 4. **Given** a merge conflict in an index, **When** the requester runs `mintmark index`, **Then**
@@ -453,7 +454,7 @@ address and prints the warning; without it, each refuses.
   the folder, one space, content hash (F65 for dotenv; whole-file SHA-256 otherwise), sorted
   bytewise, LF endings, no other content. Its folder is the one the path template puts a host's
   services in.
-- **FR-025**: `mint`, `move`, `edit` and `rekey` MUST keep every affected index current (F81).
+- **FR-025**: `mint`, `move`, `edit`, `seal` and `rekey` MUST keep every affected index current (F81).
   `mintmark index [folder...]` MUST rewrite indexes from the files, creating one where asked.
 - **FR-026**: `verify` MUST fail when any index does not list exactly the secret files under its
   folder with their current content hashes (check 11), naming each difference and the

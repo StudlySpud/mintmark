@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/index"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
@@ -185,6 +186,16 @@ func Move(io *IO, o MoveOptions) int {
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
 		return code
 	}
+	indexes := indexesIn(working)
+	var touched, create []string
+	for _, it := range items {
+		touched = append(touched, it.src.rel, it.dstRel)
+		if index.Owner(it.dstRel, indexes) == "" {
+			if ix := mirrorIndex(index.Owner(it.src.rel, indexes), it.src.rel, it.dstRel); ix != "" && !slices.Contains(create, ix) {
+				create = append(create, ix)
+			}
+		}
+	}
 	for _, it := range items {
 		if err := moveOne(repo, pending, op, it); err != nil {
 			return report(io, Failed("%s: %v. Run mintmark move again to finish; it carries on from here.", it.src.rel, err))
@@ -192,6 +203,9 @@ func Move(io *IO, o MoveOptions) int {
 		if err := stepDone(it.src.rel); err != nil {
 			return report(io, Failed("%s: %v. Run mintmark move again to finish; it carries on from here.", it.src.rel, err))
 		}
+	}
+	if err := refreshIndexes(io, repo, touched, create); err != nil {
+		return report(io, Failed("the files were moved, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", err))
 	}
 	return ClosingVerify(io, repo, true)
 }

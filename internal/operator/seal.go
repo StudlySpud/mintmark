@@ -226,6 +226,15 @@ func Seal(io *IO, o SealOptions) int {
 		}
 		fmt.Fprintf(io.Stdout, "wrote %s.seal\n", c.rel)
 	}
+	if len(todo) > 0 {
+		sealed := make([]string, 0, len(todo))
+		for _, c := range todo {
+			sealed = append(sealed, c.rel)
+		}
+		if err := refreshIndexes(io, repo, sealed, nil); err != nil {
+			return report(io, Failed("the seals were written, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", err))
+		}
+	}
 	return ClosingVerify(io, repo, len(todo) > 0)
 }
 

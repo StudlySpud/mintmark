@@ -41,7 +41,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `usage: mintmark <command> [arguments]
 
 The minter:      serve, healthcheck, minter-status, signing-key show, operator-key, token
-CI and hosts:    verify, trust
+CI and hosts:    verify, trust, index
 The operator:    policy check, sign, seal, accept, edit, rekey, move
 
 Run mintmark <command> --help for a command's flags. With no command, nothing starts (N23).`)

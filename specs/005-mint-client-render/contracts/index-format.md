@@ -26,5 +26,9 @@ is not a failure.
 
 ## Commands that keep it current
 
-`mint` (creating it where none exists, R6), `move` (both hosts), `edit`, `rekey` (hashes do
-not change, so the file is rewritten identically), `seal --minted` (no change: same content).
+`mint` (creating it where none exists, R6), `move` (both hosts; where the destination has no
+index, one is made in the same place relative to the files as the source's), `edit`, `seal`
+(a newly sealed file joins its index), `rekey` (a dotenv file's hash leaves out its recipients,
+so its line does not change; a re-keyed file of another format has a new whole-file hash, so its
+line does), `seal --minted` (no change: same content). Each prints `updated <index>` for an index
+it changed.

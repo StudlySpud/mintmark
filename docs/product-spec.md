@@ -1366,9 +1366,10 @@ shell script would make the boundary only as good as the weakest script. So the 
   myapp/MYAPP_JWT_SECRET.env.sops 41d0...7be2
   ```
 
-  `mintmark mint`, `move`, `edit` and `rekey` update it as they write. A rotation changes a
-  content hash and so the index; a re-key does not, and needs no redeploy, since the values are
-  unchanged. `mintmark verify` fails when an index does not match its folder (F14, check 11),
+  `mintmark mint`, `move`, `edit`, `seal` and `rekey` update it as they write. A rotation
+  changes a content hash and so the index; a re-key of a dotenv file does not, and needs no
+  redeploy, since the values are unchanged (a re-keyed file of another format has a new
+  whole-file hash, F72, so its line changes). `mintmark verify` fails when an index does not match its folder (F14, check 11),
   so it cannot drift and silently stop deploys. It is unsigned and derived: two branches that
   mint for one host at once may conflict over it, and `mintmark index` rewrites it from the
   files. A deploy tool that watches folders can ignore it.
@@ -2764,6 +2765,8 @@ own changes are in `CHANGELOG.md`.
   issue #28). Decided while specifying milestone 6. The idle-memory budget is split into the
   minter's own working memory, held tight, and a looser total, since most of the total is the
   loaded code of SOPS's libraries and grows as the binary gains roles (N23, issue #33).
+  `seal` updates the secrets index too, and only a dotenv file's index line survives a re-key
+  unchanged; another format's whole-file hash changes (F81). Found while building milestone 6.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
