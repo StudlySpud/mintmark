@@ -358,7 +358,10 @@ address and prints the warning; without it, each refuses.
 - An index that lists a file outside its folder, a non-secret file, a line with LF errors, or an
   unsorted list: check 11 fails.
 - A secret file in a host folder with no index at all: not an error for `verify` (the index is
-  created by the first mint into that folder); `mintmark index <folder>` creates one.
+  created by the first mint into that folder); `mintmark index <folder>` creates one. But with
+  `--base`, a change that deletes an index the base has while its folder still holds secret files
+  fails check 11, since the deploy tool would stop hearing of changes; deleting the index with
+  every secret file under it passes (phase 2 review M2, Richard 2026-12-15).
 - `trust add` against a server that answers something that is not a single valid public key, or
   redirects: refused, nothing written.
 - The minter's idle memory exceeds 50 MB after this milestone's code is linked in (#33): allowed,
@@ -458,7 +461,8 @@ address and prints the warning; without it, each refuses.
   `mintmark index [folder...]` MUST rewrite indexes from the files, creating one where asked.
 - **FR-026**: `verify` MUST fail when any index does not list exactly the secret files under its
   folder with their current content hashes (check 11), naming each difference and the
-  `mintmark index` fix.
+  `mintmark index` fix; and, with `--base`, when the change deletes an index the base has while
+  its folder still holds secret files.
 
 **Pinning the minter's key**
 

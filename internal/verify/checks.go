@@ -315,6 +315,9 @@ func (c *checker) checkIndex() *Failure {
 			files = append(files, index.File{Path: p, Data: e.data})
 		}
 	}
+	if f := c.deletedIndex(files); f != nil {
+		return f
+	}
 	if inner, outer := index.Nested(indexes); inner != "" {
 		return fail(CheckIndex, inner, "is inside the folder of %s: a secret file must belong to one index only.\nRemove one of them, then run mintmark index.", outer)
 	}
@@ -341,6 +344,27 @@ func (c *checker) checkIndex() *Failure {
 			f := fail(CheckIndex, ix, "does not match its folder:\n  %s", strings.Join(probs, "\n  "))
 			f.Hint = fix
 			return f
+		}
+	}
+	return nil
+}
+
+// deletedIndex: with --base, an index the base has that the change deletes while its folder
+// still holds secret files fails, since the deploy tool watching it would stop hearing of
+// changes (F81). Removing an index together with every secret file under it is allowed.
+func (c *checker) deletedIndex(files []index.File) *Failure {
+	if c.base == nil {
+		return nil
+	}
+	for _, ix := range c.base.paths {
+		if path.Base(ix) != index.FileName || c.tree.files[ix] != nil || !c.indexInScope(ix) {
+			continue
+		}
+		d := index.Dir(ix)
+		for _, f := range files {
+			if d == "" || strings.HasPrefix(f.Path, d+"/") {
+				return fail(CheckIndex, ix, "is in %s but this change deletes it, while its folder still holds secret files such\nas %s. The deploy tool that watches it would stop redeploying when a secret changes (F81).\nRestore it, or run mintmark index %s, then commit it. To retire the folder, remove its\nsecret files with it.", c.baseRef, f.Path, displayDir(d))
+			}
 		}
 	}
 	return nil

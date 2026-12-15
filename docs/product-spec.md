@@ -1370,9 +1370,10 @@ shell script would make the boundary only as good as the weakest script. So the 
   changes a content hash and so the index; a re-key of a dotenv file does not, and needs no
   redeploy, since the values are unchanged (a re-keyed file of another format has a new
   whole-file hash, F72, so its line changes). `mintmark verify` fails when an index does not match its folder (F14, check 11),
-  so it cannot drift and silently stop deploys. It is unsigned and derived: two branches that
-  mint for one host at once may conflict over it, and `mintmark index` rewrites it from the
-  files. A deploy tool that watches folders can ignore it.
+  so it cannot drift and silently stop deploys; with `--base` that includes a change that
+  deletes an index while its folder still holds secret files. It is unsigned and derived: two
+  branches that mint for one host at once may conflict over it, and `mintmark index` rewrites
+  it from the files. A deploy tool that watches folders can ignore it.
 
 - **F82 (must). The minter shows which trust files it has loaded.** After a re-key, the minter
   keeps encrypting to the old recipients until it loads the new `.sops.yaml`, and every mint
@@ -2767,6 +2768,8 @@ own changes are in `CHANGELOG.md`.
   loaded code of SOPS's libraries and grows as the binary gains roles (N23, issue #33).
   `seal` updates the secrets index too, and only a dotenv file's index line survives a re-key
   unchanged; another format's whole-file hash changes (F81). Found while building milestone 6.
+  With `--base`, deleting an index whose folder still holds secret files fails check 11 (F81),
+  so the deploy tool cannot silently stop hearing of changes. Decided in milestone 6's phase 2 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

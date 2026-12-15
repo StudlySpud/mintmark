@@ -3,6 +3,7 @@ package verify
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"strings"
 	"testing"
 
@@ -119,5 +120,39 @@ func TestVerify_FR026_Check11_Index(t *testing.T) {
 		f.r.WriteFile("hosts/app-host-02/secrets/mintmark.index", []byte("bad\n"))
 		expectOK(t, f.verify(host1+"MYAPP_A.env.sops"), 1)
 		expectFail(t, f.verify(), CheckIndex, "hosts/app-host-02/secrets/mintmark.index")
+	})
+}
+
+// TestVerify_Review_M2_DeletedIndex: with --base, a change that deletes an index while its
+// folder still holds secret files fails check 11, naming the fix; deleting the index with every
+// secret file under it passes; without --base nothing is compared.
+func TestVerify_Review_M2_DeletedIndex(t *testing.T) {
+	setup := func(t *testing.T) *fixture {
+		f := newFixture(t)
+		f.mint("MYAPP_A", testkit.Fields{Rotation: "allowed"})
+		f.mint("MYAPP_B", testkit.Fields{Rotation: "allowed"})
+		f.writeIndex(f.indexLine("MYAPP_A"), f.indexLine("MYAPP_B"))
+		f.commitBase()
+		return f
+	}
+	rm := func(f *fixture, rels ...string) {
+		for _, p := range rels {
+			if err := os.Remove(f.r.Path(p)); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	t.Run("deleted while secrets remain", func(t *testing.T) {
+		f := setup(t)
+		rm(f, indexPath)
+		expectFail(t, f.verify("--base", "main"), CheckIndex, indexPath, "this change deletes it", "mintmark index hosts/app-host-01/secrets", "F81")
+		expectOK(t, f.verify(), 2)
+	})
+	t.Run("deleted with every secret under it", func(t *testing.T) {
+		f := setup(t)
+		rm(f, indexPath, host1+"MYAPP_A.env.sops", host1+"MYAPP_A.env.sops.mint", host1+"MYAPP_B.env.sops", host1+"MYAPP_B.env.sops.mint")
+		if res := f.verify("--base", "main"); res.Code != 0 {
+			t.Errorf("exit %d:\n%s", res.Code, res.Stdout)
+		}
 	})
 }
