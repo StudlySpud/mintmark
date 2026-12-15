@@ -147,6 +147,8 @@ func TestServe_US5_AC5_AuditUnwritableMintContinues(t *testing.T) {
 	mintOK(t, m, tok, oneSecret)
 	mintOK(t, m, tok, oneSecret)
 	m.WaitEvents("mint", 2)
+	// The failure line follows the mint line it belongs to, so wait for it too.
+	m.WaitEvents("audit_write_failed", 1)
 	if l := logLines(t, m, "audit_write_failed"); len(l) != 1 || l[0]["file"] != "audit.jsonl" || l[0]["error"] == nil {
 		t.Fatalf("audit_write_failed lines: %v\n%s", l, m.Output())
 	}
@@ -166,6 +168,7 @@ func TestServe_US5_AC5_AuditUnwritableMintContinues(t *testing.T) {
 	}
 	mintOK(t, m, tok, oneSecret)
 	m.WaitEvents("mint", 4)
+	m.WaitEvents("audit_write_failed", 2)
 	if l := logLines(t, m, "audit_write_failed"); len(l) != 2 {
 		t.Fatalf("a new failure after a success was not logged: %d lines", len(l))
 	}
