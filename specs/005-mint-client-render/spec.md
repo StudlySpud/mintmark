@@ -25,6 +25,20 @@ applies unchanged and is not repeated here. The feature specs of milestones 2 to
 (`docs/reference/`) describe what this milestone builds on; what they fix stays fixed unless a
 requirement below says otherwise.
 
+## Clarifications
+
+### Session 2026-12-15
+
+- Q: When a service with a `rotation: forbidden` secret is retired, how does each host learn the
+  name is free to reuse (#12)? → A: The operator's signed deletion approval (#27) is also the
+  retirement. Every host that deploys it marks that secret retired in its ledger, so a later
+  mint of the same name for that host deploys without a further approval. Deleting without the
+  approval never frees the name. Approvals are small (under 1 KB) and live together in one folder,
+  one file per retired secret, never beside other files. Only forbidden secrets need one. They
+  may be pruned once every host that held the secret has deployed the deletion: a host that
+  never held the secret (a new or rebuilt host) never needs one, and a host that missed it fails
+  safe, refusing a reuse until the operator approves it or accepts it at the host.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - An agent mints secrets with one command and never sees a value (Priority: P1)
@@ -226,9 +240,15 @@ the old one.
    by a key not in the base, **When** `verify --base` runs, **Then** it fails and names the
    mismatch.
 4. **Given** a retired forbidden secret, **When** a later change mints a new value under the same
-   name for a host that deployed the old one, **Then** the host's behaviour follows
-   [NEEDS CLARIFICATION: how a retirement reaches the host ledger, so reusing a retired
-   forbidden name is not refused months later, without making deletion alone a bypass (#12)].
+   name for a host that deployed the old one, **Then** a host that deployed the deletion approval accepts the new value
+   as a new secret, and a host that never saw the approval refuses it, naming the way out (a
+   signed approval or `mintmark ledger accept`).
+5. **Given** a forbidden secret deleted without an approval (CI bypassed), **When** a host that
+   held it deploys the deletion and later a new value under the same name, **Then** the new value
+   is refused: deletion alone never frees the name.
+6. **Given** retirement approvals that every host has deployed, **When** the operator deletes
+   them from the repository, **Then** `verify` and `render` pass, and reusing those names on
+   those hosts still works.
 
 ---
 
@@ -437,17 +457,24 @@ address and prints the warning; without it, each refuses.
 - **FR-028**: `mintmark accept` MUST gain a deletion form: an approval that binds the deleted
   secret's `minted_for`, `name` and content hash, with a reason, signed by the operator. Its
   plan MUST show what is deleted and, for a forbidden secret, that the data it protects becomes
-  unreadable. Where the approval lives, and whether it is a new format version, the plan settles
-  (F61).
+  unreadable. Deletion approvals MUST all live in one folder of the repository, one file per
+  deleted secret at a path derived from its `minted_for` and `name`, each under 1 KB. Whether it
+  is a new format version the plan settles (F61).
 - **FR-029**: `verify --base` MUST refuse a change that deletes a forbidden secret without a
   matching deletion approval signed by an operator key from the base, and MUST list each approved
   deletion first, with its reason. A deletion approval is required only in the change that
   deletes the secret. A secret removed and replaced in the same change is judged as a rotation
   (F46), not a deletion.
-- **FR-030**: How a deletion reaches each host's ledger, and how a later reuse of a retired name
-  is treated, MUST follow the clarified answer to User Story 6, scenario 4. Deleting alone MUST
-  never be enough to let a new value of a forbidden secret through on a host that deployed the
-  old one.
+- **FR-030**: A deletion approval is also the retirement (#12). When `render` finds a valid
+  deletion approval, signed by a pinned operator key, whose `minted_for`, `name` and content hash
+  match a ledger entry for a secret no longer present, it MUST mark that entry retired; a later
+  secret under that name is then judged as new. Deleting alone MUST never be enough to let a new
+  value of a forbidden secret through on a host that deployed the old one. A deletion approval
+  that matches nothing in the ledger is inert, not an error. Removing deletion approvals from the
+  repository later MUST NOT fail `verify` or `render` and MUST NOT undo a retirement already
+  recorded. The operator guide says when pruning them is safe (every host that held the secret
+  has deployed the deletion) and what happens on a host that missed one (it refuses a reuse until
+  approved).
 
 **Vouching for a forbidden file after a copied key (#28)**
 
@@ -495,7 +522,7 @@ address and prints the warning; without it, each refuses.
 - **Ledger lock**: exclusive, held by one `render` or `ledger accept` at a time on a host.
 - **Secrets index**: per host secrets folder, the list of secret files and their content hashes.
 - **Deletion approval**: the operator's signed record that a named secret, with given content, is
-  deleted on purpose, with a reason.
+  deleted on purpose, with a reason; also retires the name on every host that deploys it.
 - **Operator vouching for a minted file**: the operator's signature standing in for a receipt
   whose key is no longer trusted, for unchanged content.
 - **Pinned key files**: `/etc/mintmark/allowed_signers` and `/etc/mintmark/operator_signers` on
@@ -533,4 +560,5 @@ address and prints the warning; without it, each refuses.
 - The agent skill (F56, F57) is milestone 7's; this milestone makes `--help` and errors complete
   enough for it.
 - A host cannot tell a secret moved away from one deleted; both leave a record in its ledger. A
-  later reuse of that name on that host is handled by the answer to User Story 6, scenario 4.
+  later reuse of a moved-away forbidden name on that host needs an approval or `ledger accept`,
+  since a move carries no deletion approval; the operator guide says so.
