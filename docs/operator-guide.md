@@ -1080,3 +1080,4 @@ deploying the new value.
 
 **If it fails halfway:** run `mintmark accept` again after any further change to the file; a
 mismatch names the field that differs.
+
