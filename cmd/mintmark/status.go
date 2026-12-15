@@ -56,6 +56,9 @@ func runMinterStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mintmark minter-status: %v\n", err)
 		return exitCannotRun
 	}
+	if w := status.HTTPWarning(u); w != "" {
+		fmt.Fprintln(stderr, w)
+	}
 	rep, err := checkMinter(u, policyPath, sopsPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "mintmark minter-status: %v\n", err)

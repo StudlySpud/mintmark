@@ -213,6 +213,9 @@ func TestRekey_US7_AC3_ServerCheck(t *testing.T) {
 	wantCode(t, res, exitOK, "rekey before the reload")
 	wantOut(t, res, "rekey before the reload", "The minter (--server):", ".sops.yaml:  OUT OF DATE", "policy:      OUT OF DATE",
 		"still encrypts to the old recipients", "F67")
+	if n := strings.Count(res.stdout, "Updating the minter after a re-key"); n != 1 {
+		t.Errorf("the runbook is named %d times, want once (the report's verdict and the reminder fold into one):\n%s", n, res.stdout)
+	}
 
 	// The minter loads the new files.
 	m.set(200, readyzBody(true, 2, fileSHA(t, r.Path(".mintmark/policy.yaml")), fileSHA(t, r.Path(".sops.yaml"))))

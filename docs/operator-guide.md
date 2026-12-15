@@ -67,6 +67,10 @@ You are trusted in three places, kept in step by the runbooks below:
 | Each deploy host | `/etc/mintmark/operator_signers`, pinned by hand (`mintmark trust add-operator`) | `render`, from milestone 6 |
 | The repository | `.mintmark/operator_signers` | `mintmark verify` in CI, read from the base branch |
 
+Each entry carries a name (`--name`). The minter shows the name of the key that signed its
+loaded policy and `.sops.yaml` to every token holder, in `GET /v1/hosts`, so use a role name such
+as `operator` or `alice`, not an email address.
+
 ### Where the policy lives
 
 The policy says which hosts exist and who can decrypt their files (F38). There are two ways to

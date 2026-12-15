@@ -172,6 +172,15 @@ func CheckServerURL(raw string, allowHTTP bool) (*url.URL, error) {
 	return u, nil
 }
 
+// HTTPWarning is the one line printed on every call that --allow-http lets go to another
+// machine over plain http:// (as F63's client does), or "" when there is nothing to warn of.
+func HTTPWarning(u *url.URL) string {
+	if u.Scheme != "http" || loopback(u.Hostname()) {
+		return ""
+	}
+	return "warning: --allow-http: checking " + u.Host + " over plain http://, so the answer is not authenticated and could be forged"
+}
+
 func loopback(host string) bool {
 	if host == "localhost" {
 		return true

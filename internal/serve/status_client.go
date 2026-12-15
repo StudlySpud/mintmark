@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/StudlySpud/mintmark/internal/status"
 )
@@ -90,7 +92,55 @@ func parseReadiness(body []byte) (*status.Readiness, error) {
 	if r.Policy != nil && r.Policy.Serial == nil {
 		return nil, errors.New("the policy has no serial")
 	}
+	for k, v := range r.Checks {
+		if !checkName(k) || (v != checkOK && v != checkFailing) {
+			return nil, errors.New("a check that is not a name with ok or failing")
+		}
+	}
+	// Every string the report holds may reach the operator's terminal: refuse control
+	// characters, so a forged answer cannot redraw the screen (review L1).
+	text := append([]string{r.Name}, r.Warnings...)
+	for _, l := range []*status.Loaded{r.Policy, r.SopsConfig} {
+		if l != nil {
+			text = append(text, l.Path, l.Signer)
+		}
+	}
+	if r.TLS != nil {
+		text = append(text, r.TLS.Subject, r.TLS.SHA256, r.TLS.NotAfter)
+	}
+	for _, t := range text {
+		if !printable(t) {
+			return nil, errors.New("a string with control or unprintable characters")
+		}
+	}
 	return &r, nil
+}
+
+// checkName is a /readyz check's name: lower-case letters and underscores.
+func checkName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// printable reports whether s is valid UTF-8 holding only printable characters (no control,
+// format or bidirectional-override characters; the only space allowed is U+0020).
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, c := range s {
+		if !unicode.IsPrint(c) {
+			return false
+		}
+	}
+	return true
 }
 
 func hexSHA256(s string) bool {

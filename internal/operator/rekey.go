@@ -245,7 +245,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 func minterReminder(io *IO, check func(policyPath, sopsPath string) (status.Report, error), policyPath, sopsPath string) {
 	remind := "\nThe minter still encrypts to the old recipients until it loads the new .sops.yaml (F82):\n" +
 		"deploy the merged files to the minter, which loads them within 30 seconds (or at once on\n" +
-		"SIGHUP), and check new receipts' recipients."
+		"SIGHUP), and check new receipts' recipients.\n" + status.Runbook
 	if check == nil {
 		fmt.Fprintln(io.Stdout, remind)
 		return
@@ -257,10 +257,15 @@ func minterReminder(io *IO, check func(policyPath, sopsPath string) (status.Repo
 		fmt.Fprintln(io.Stdout, remind)
 		return
 	}
-	rep.Write(io.Stdout)
-	if !rep.UpToDate {
-		fmt.Fprintln(io.Stdout, remind)
+	if rep.UpToDate {
+		rep.Write(io.Stdout)
+		return
 	}
+	// The reminder says what the report's verdict would, so print only the file lines (review N1).
+	for _, l := range rep.Lines {
+		fmt.Fprintln(io.Stdout, l)
+	}
+	fmt.Fprintln(io.Stdout, remind)
 }
 
 // rekeyOne re-keys one file, saving a pending copy first when it must be re-sealed after.

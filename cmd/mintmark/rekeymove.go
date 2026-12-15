@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"strings"
 
@@ -94,7 +95,12 @@ func runRekey(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return usageError(stderr, fs.Name(), rekeyUsage, "%v", err)
 		}
-		o.CheckMinter = func(policyPath, sopsPath string) (status.Report, error) { return checkMinter(u, policyPath, sopsPath) }
+		o.CheckMinter = func(policyPath, sopsPath string) (status.Report, error) {
+			if w := status.HTTPWarning(u); w != "" {
+				fmt.Fprintln(stderr, w)
+			}
+			return checkMinter(u, policyPath, sopsPath)
+		}
 	}
 	return operator.Rekey(operatorIO(stdout, stderr), o)
 }

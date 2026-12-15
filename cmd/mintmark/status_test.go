@@ -129,6 +129,39 @@ func TestMinterStatus_NotReady(t *testing.T) {
 	wantOut(t, res, "not ready", "policy:      the minter has none loaded", "NOT READY: failing policy", "mints nothing")
 }
 
+// TestMinterStatus_NotReadyFilesMatch: a minter can be not ready with both files loaded (its
+// signing key or token store failing): that is exit 1 too, not up to date (review L2).
+func TestMinterStatus_NotReadyFilesMatch(t *testing.T) {
+	r, pol, sops := statusRepo(t)
+	m := newFakeMinter(t)
+	body := strings.Replace(readyzBody(true, 7, pol, sops), `"ready":true`, `"ready":false`, 1)
+	body = strings.Replace(body, `"token_store":"ok"`, `"token_store":"failing"`, 1)
+	m.set(503, body)
+	res := r.status(t, "--server", m.srv.URL)
+	wantCode(t, res, exitFailed, "not ready, files match")
+	wantOut(t, res, "not ready, files match", "policy:      up to date", ".sops.yaml:  up to date", "NOT READY: failing token_store", "mints nothing")
+}
+
+// TestMinterStatus_RedirectRefused: a redirect is not followed, so the check cannot be sent to
+// another server; exit 2 (review L2).
+func TestMinterStatus_RedirectRefused(t *testing.T) {
+	r, pol, sops := statusRepo(t)
+	other := newFakeMinter(t)
+	other.set(200, readyzBody(true, 7, pol, sops))
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, other.srv.URL+"/readyz", http.StatusFound)
+	}))
+	t.Cleanup(redirect.Close)
+	res := r.status(t, "--server", redirect.URL)
+	wantCode(t, res, exitCannotRun, "redirect")
+	wantOut(t, res, "redirect", "redirect")
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	if other.hits != 0 {
+		t.Errorf("the redirect was followed: %d requests reached the other server", other.hits)
+	}
+}
+
 // TestMinterStatus_Unreachable: nothing answering, or something other than a minter, is exit 2.
 func TestMinterStatus_Unreachable(t *testing.T) {
 	r, _, _ := statusRepo(t)
@@ -162,11 +195,22 @@ func TestMinterStatus_StrictParse(t *testing.T) {
 		"trailing data":   good + `{}`,
 		"short hash":      strings.Replace(good, pol, pol[:40], 1),
 		"not JSON":        "ok\n",
+		// Review L1: text that reaches the terminal holds no control characters.
+		"escape in name":     strings.Replace(good, `"name":"mint-01"`, `"name":"mint\u001b[2J\u001b[32mFAKE"`, 1),
+		"newline in signer":  strings.Replace(good, `"signer":"alice"`, `"signer":"alice\nup to date"`, 1),
+		"bidi in path":       strings.Replace(good, `"/repo/.sops.yaml"`, `"/repo/\u202e.sops.yaml"`, 1),
+		"control in warning": strings.Replace(good, `"warnings":[]`, `"warnings":["x\u0007"]`, 1),
+		"tls subject escape": strings.Replace(good, `"tls":null`, `"tls":{"subject":"CN=a\u001b]0;x","sha256":"`+pol+`","not_after":"2027-01-01T00:00:00Z"}`, 1),
+		"check value":        strings.Replace(good, `"config":"ok"`, `"config":"fine"`, 1),
+		"check name":         strings.Replace(good, `"config":"ok"`, `"Config\u001b":"ok"`, 1),
 	} {
 		m.set(200, body)
 		res := r.status(t, "--server", m.srv.URL)
 		if res.code != exitCannotRun || !strings.Contains(res.stderr, "does not parse") {
 			t.Errorf("%s: exit %d\n%s", name, res.code, res.all())
+		}
+		if strings.ContainsAny(res.all(), "\x1b\x07\u202e") {
+			t.Errorf("%s: a control character reached the output: %q", name, res.all())
 		}
 	}
 }
@@ -195,5 +239,14 @@ func TestMinterStatus_US7_AC4_HTTPRefused(t *testing.T) {
 	}
 	if res := r.status(t, "--server", "http://localhost:1", "--allow-http"); res.code != exitCannotRun || !strings.Contains(res.stderr, "did not answer") {
 		t.Errorf("--allow-http to a closed port: %d %s", res.code, res.all())
+	}
+	// Review L3: --allow-http to another machine warns, in one line, on every call (as F63's
+	// client does); to this machine there is nothing to warn of.
+	res := r.status(t, "--server", "http://mint.invalid:1", "--allow-http")
+	if !strings.Contains(res.stderr, "warning: --allow-http: checking mint.invalid:1 over plain http://") {
+		t.Errorf("--allow-http to another machine gave no warning:\n%s", res.all())
+	}
+	if res := r.status(t, "--server", m.srv.URL, "--allow-http"); strings.Contains(res.stderr, "warning:") {
+		t.Errorf("--allow-http to loopback warned:\n%s", res.all())
 	}
 }
