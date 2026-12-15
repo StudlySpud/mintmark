@@ -56,7 +56,7 @@ func TestWorkflows_ActionsPinnedByCommit_FR022(t *testing.T) {
 	}
 }
 
-// TestWorkflows_CIRunsEverything_FR021: CI runs on every push and pull request and weekly, as
+// TestWorkflows_CIRunsEverything_FR021: CI runs on pushes, pull requests and weekly, as
 // four jobs: build (pinned Go, gofmt, build, vet), test (the pinned tools, the race-enabled
 // tests, with history for verify --base), vulncheck (govulncheck) and image (the Dockerfile,
 // research R9 of milestone 4; the image itself builds with the Go the Dockerfile pins, and the
@@ -76,7 +76,9 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 
 	var wf struct {
 		Jobs map[string]struct {
-			TimeoutMinutes int `yaml:"timeout-minutes"`
+			TimeoutMinutes int    `yaml:"timeout-minutes"`
+			Needs          string `yaml:"needs"`
+			If             string `yaml:"if"`
 			Steps          []struct {
 				Uses string            `yaml:"uses"`
 				Run  string            `yaml:"run"`
@@ -89,12 +91,13 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 	}
 	want := map[string][]string{
 		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./..."},
-		"test":      {"scripts/install-tools.sh", "go test -race ./..."},
+		"test":      {"scripts/install-tools.sh", "go test -race -count=1 ./..."},
 		"vulncheck": {"scripts/install-tools.sh", "govulncheck ./..."},
-		"image": {"docker build", "examples/local/setup.sh", "container.sh\" up", "mintmark verify --base",
+		"image": {"docker/build-push-action@", "examples/local/setup.sh", "container.sh\" up", "mintmark verify --base",
 			"memory.swap.max", "Max core file size"},
+		"changes": {"dorny/paths-filter@"},
 	}
-	noGo := map[string]bool{}
+	noGo := map[string]bool{"changes": true}
 	for name := range wf.Jobs {
 		if want[name] == nil {
 			t.Errorf("ci.yml has a job %q this test does not know: add what it must run", name)
@@ -111,8 +114,16 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		}
 		var all []string
 		setupGo, depth := false, ""
+		if name != "changes" {
+			// A skipped job reports success to the required checks, so each job may be skipped
+			// only on the changes job's word: if changes fails, the job must run, not skip.
+			cond := strings.Join(strings.Fields(job.If), " ")
+			if job.Needs != "changes" || !strings.HasPrefix(cond, "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.") {
+				t.Errorf("job %s needs %q if %q: it must need changes and run whenever changes did not succeed", name, job.Needs, job.If)
+			}
+		}
 		for _, st := range job.Steps {
-			all = append(all, st.Run)
+			all = append(all, st.Run, st.Uses)
 			if strings.HasPrefix(st.Uses, "actions/setup-go@") && st.With["go-version-file"] == "go.mod" {
 				setupGo = true
 			}
@@ -197,4 +208,157 @@ func TestGoMod_ToolchainPinned_FR022(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^toolchain go\d+\.\d+\.\d+$`).MatchString(readFile(t, "go.mod")) {
 		t.Error("go.mod has no exact toolchain line")
 	}
+}
+
+// TestWorkflows_CICancelsOnlyOffMain: a newer push cancels an older run on the same branch or
+// pull request, but never on main, so every commit on main is checked.
+func TestWorkflows_CICancelsOnlyOffMain(t *testing.T) {
+	var wf struct {
+		Concurrency struct {
+			Group  string `yaml:"group"`
+			Cancel string `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, ".github/workflows/ci.yml")), &wf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wf.Concurrency.Group, "github.event_name") || !strings.Contains(wf.Concurrency.Group, "github.ref") {
+		t.Errorf("concurrency group %q: want one group per event and ref", wf.Concurrency.Group)
+	}
+	if wf.Concurrency.Cancel != "${{ github.ref != 'refs/heads/main' }}" {
+		t.Errorf("cancel-in-progress is %q: runs on main must never be cancelled", wf.Concurrency.Cancel)
+	}
+}
+
+// TestWorkflows_CISkipsOnlyFilesNoTestReads: CI skips every job for a change to files that
+// match neither of the changes job's filters, so no test may read such a file. Each string
+// in a test file that names a file or directory in the repository must match the code or
+// testdocs filter; a new test that reads, say, CHANGELOG.md fails here until the filter
+// sends changes to it to the tests.
+func TestWorkflows_CISkipsOnlyFilesNoTestReads(t *testing.T) {
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string            `yaml:"uses"`
+				With map[string]string `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, ".github/workflows/ci.yml")), &wf); err != nil {
+		t.Fatal(err)
+	}
+	var filters map[string][]string
+	for _, st := range wf.Jobs["changes"].Steps {
+		if strings.HasPrefix(st.Uses, "dorny/paths-filter@") {
+			if q := st.With["predicate-quantifier"]; q != "some-with-excludes" {
+				t.Fatalf("paths-filter predicate-quantifier is %q; this test reads its filters as some-with-excludes", q)
+			}
+			if err := yaml.Unmarshal([]byte(st.With["filters"]), &filters); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(filters["code"]) == 0 || len(filters["testdocs"]) == 0 {
+		t.Fatalf("no code and testdocs filters in the changes job: %v", filters)
+	}
+	// some-with-excludes: a path matches when it matches a pattern and no negated one.
+	matches := func(filter []string, p string) bool {
+		in := false
+		for _, pat := range filter {
+			neg := strings.HasPrefix(pat, "!")
+			if globRE(strings.TrimPrefix(pat, "!")).MatchString(p) {
+				if neg {
+					return false
+				}
+				in = true
+			}
+		}
+		return in
+	}
+	// The matcher must agree with the filter on the files it is meant to tell apart.
+	for p, want := range map[string]string{
+		"internal/serve/serve.go": "code", "docs/operator-guide.md": "testdocs", "README.md": "testdocs",
+		"specs/003-serve-mint-tokens/quickstart.md": "testdocs", "specs/004-serve-hardening-ops/spec.md": "",
+		"CHANGELOG.md": "", ".github/workflows/ci.yml": "code", "examples/local/setup.sh": "code",
+	} {
+		got := ""
+		if matches(filters["code"], p) {
+			got = "code"
+		} else if matches(filters["testdocs"], p) {
+			got = "testdocs"
+		}
+		if got != want {
+			t.Errorf("%s classed as %q, want %q", p, got, want)
+		}
+	}
+
+	lit := regexp.MustCompile(`"([A-Za-z0-9_./-]+)"`)
+	checked := 0
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(root, p)
+		// This file names skipped paths on purpose, as the matcher's own examples.
+		if d.IsDir() || !strings.HasSuffix(p, "_test.go") || rel == "internal/archtest/workflows_test.go" {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, m := range lit.FindAllStringSubmatch(string(b), -1) {
+			name := m[1]
+			for strings.HasPrefix(name, "../") {
+				name = strings.TrimPrefix(name, "../")
+			}
+			if name == "" || name == "." || name == ".." {
+				continue
+			}
+			fi, err := os.Stat(filepath.Join(root, name))
+			if err != nil {
+				continue
+			}
+			probe := name
+			if fi.IsDir() {
+				probe = name + "/any-file"
+			}
+			checked++
+			if !matches(filters["code"], probe) && !matches(filters["testdocs"], probe) {
+				t.Errorf("%s names %q, but a change only to it skips CI: add it to the testdocs filter in ci.yml", rel, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked == 0 {
+		t.Error("found no repository paths in the tests: the test is not reading them")
+	}
+}
+
+// globRE turns a paths-filter glob (*, ** and literal text) into an anchored regexp.
+func globRE(g string) *regexp.Regexp {
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(g); i++ {
+		switch {
+		case strings.HasPrefix(g[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 2
+		case strings.HasPrefix(g[i:], "**"):
+			b.WriteString(".*")
+			i++
+		case g[i] == '*':
+			b.WriteString("[^/]*")
+		default:
+			b.WriteString(regexp.QuoteMeta(g[i : i+1]))
+		}
+	}
+	b.WriteString("$")
+	return regexp.MustCompile(b.String())
 }
