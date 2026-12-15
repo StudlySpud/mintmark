@@ -425,6 +425,26 @@ func TestRender_Review5_L4_LedgerFolder(t *testing.T) {
 	}
 }
 
+// TestRender_Rereview5_L2_Names: decrypted output whose names differ from the verified file's
+// (a stand-in sops here) is refused, exit 1, naming both lists, and nothing is written.
+func TestRender_Rereview5_L2_Names(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "sops"), []byte("#!/bin/sh\ncat >/dev/null\necho OTHER_NAME=abcdefgh\n"), 0o755)
+	e.h.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	res := e.render(t, "--init-ledger")
+	out := string(res.Stderr)
+	if res.Code != 1 || !strings.Contains(out, "defines OTHER_NAME") || !strings.Contains(out, "names MYAPP_JWT_SECRET") {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	for _, f := range []string{e.out, e.h.Ledger} {
+		if _, err := os.Stat(f); err == nil {
+			t.Errorf("%s written", f)
+		}
+	}
+}
+
 func keys(m map[string]string) []string {
 	var out []string
 	for k := range m {

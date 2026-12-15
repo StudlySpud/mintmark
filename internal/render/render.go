@@ -217,7 +217,7 @@ func Render(ctx context.Context, o Options) *Result {
 	if err := ledger.Write(o.Ledger, &next); err != nil {
 		return r.fail(ExitCannotRun, "ledger", o.Ledger, "", "cannot write the ledger %s: %v (nothing was written)", o.Ledger, err)
 	}
-	if err := writeEnv(o.Out, env); err != nil {
+	if err := writeEnvFn(o.Out, env); err != nil {
 		return r.fail(ExitCannotRun, "out", o.Out, "fix the cause and render again: the ledger already records this render, the .env is the previous one",
 			"cannot write %s: %v", o.Out, err)
 	}
@@ -418,6 +418,9 @@ func containsValue(msg string, b []byte) bool {
 	}
 	return false
 }
+
+// writeEnvFn is writeEnv; a test replaces it to make the .env write fail after the ledger's.
+var writeEnvFn = writeEnv
 
 // writeEnv writes the .env atomically, mode 0600: temporary file beside it, synced, renamed, the
 // folder synced. A failure leaves the previous .env and no temporary file.

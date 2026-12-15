@@ -182,8 +182,10 @@ Numbered R1, R2, ... and referred to from the plan, the contracts and the tasks.
 
 ## R12. Decrypting with `sops` and writing the `.env`
 
-- **Decision**: `render` runs `sops decrypt --input-type dotenv --output-type dotenv <file>` once
-  per file, with the environment passed through (so `SOPS_AGE_KEY_FILE` reaches it) and no
+- **Decision**: `render` runs `sops decrypt --input-type dotenv --output-type dotenv
+  --filename-override=<file>` once per file, giving it the bytes verify checked on standard input
+  (so a file changed on disk after verify never reaches the `.env`, and the path is never a bare
+  argument; phase 5 review M1, L3), with the environment passed through (so `SOPS_AGE_KEY_FILE` reaches it) and no
   arguments naming a key. Output is parsed with the same strict dotenv rules as check 5 and must
   hold exactly the names the receipt or seal names. The `.env` is the files' lines, in order of
   file path then as in each file, LF, written to a temporary file in `--out`'s folder (mode 0600),
