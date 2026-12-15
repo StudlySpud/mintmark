@@ -116,11 +116,11 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
-- [ ] T020 [P] [US4] Tests against `testkit.StartServe` and fake servers: correct `--fingerprint` adds one line with the minter's name as principal (US4 AC1); wrong one refused showing both (AC2); already present, name clash (AC3); no fingerprint and no terminal refused; a terminal `yes` through `testkit.RunPTY`; malformed or inconsistent `/v1/signing-key` answers, a redirect, plain HTTP; `--dry-run`, in `cmd/mintmark/trust_test.go`
+- [X] T020 [P] [US4] Tests against `testkit.StartServe` and fake servers: correct `--fingerprint` adds one line with the minter's name as principal (US4 AC1); wrong one refused showing both (AC2); already present, name clash (AC3); no fingerprint and no terminal refused; a terminal `yes` through `testkit.RunPTY`; malformed or inconsistent `/v1/signing-key` answers, a redirect, plain HTTP; `--dry-run`, in `cmd/mintmark/trust_test.go`
 
 ### Implementation
 
-- [ ] T021 [US4] Implement the strict signing-key fetch in `internal/client/signingkey.go` and `mintmark trust add` (research R13) in `cmd/mintmark/trust.go`
+- [X] T021 [US4] Implement the strict signing-key fetch in `internal/client/signingkey.go` and `mintmark trust add` (research R13) in `cmd/mintmark/trust.go`
 
 **Checkpoint**: quickstart part 2 works. Stop for review.
 
