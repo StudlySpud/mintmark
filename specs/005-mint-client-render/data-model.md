@@ -6,6 +6,7 @@ Files and records this milestone adds or changes. Exact grammars are in [contrac
 
 - **Entry**: `kind` (minted | sealed), identity (`name` for minted, `path` for sealed),
   `minted_for`, `service`, `rotation` (minted only), `path`, `content_sha256`, `signed_at`,
+  `newest_signed_at` (the newest `signed_at` ever deployed: the rollback high-water mark),
   `status`, `changed_at`, `how`. See [ledger-format.md](contracts/ledger-format.md).
 - **Pending acceptance by hand**: identity, `to_sha256`, `accepted_at`; consumed once.
 - **Entry states**:

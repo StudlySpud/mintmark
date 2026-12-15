@@ -45,7 +45,7 @@ minter (`examples/local/minter.sh start`). Expect `/readyz` ready.
    hashes shown. `mintmark accept` on the workstation, commit the `.accept`, render: passes,
    "rotated (approved)".
 2. Restore the previous `MYAPP_JWT_SECRET` from Git history and render: refused as a rollback.
-   `mintmark ledger accept MYAPP_JWT_SECRET --dir ...` then render: passes, "accepted by hand".
+   `mintmark ledger accept --dir ... MYAPP_JWT_SECRET` then render: passes, "accepted by hand".
 3. Move the service to `app-host-01` with `mintmark move`, re-mint `MYAPP_DATA_KEY` there, render
    for `app-host-01` with a ledger that saw it: refused (#26).
 

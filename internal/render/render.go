@@ -155,10 +155,13 @@ func Render(ctx context.Context, o Options) *Result {
 		return r
 	}
 
-	// 5. The ledger: what changes. The rules that refuse a change come with the ledger's rules.
+	// 5. The ledger's rules (research R9), on a copy written only at step 8.
 	next := ledger.Ledger{Entries: slices.Clone(l.Entries), AcceptedByHand: slices.Clone(l.AcceptedByHand)}
-	for _, s := range scope {
-		r.Files = append(r.Files, File{Path: s.Path, Variables: s.Variables, Status: record(&next, s, r.at)})
+	refusal := Judge(&next, scope, r.at, func(s verify.HostSecret, status string) {
+		r.Files = append(r.Files, File{Path: s.Path, Variables: s.Variables, Status: status})
+	})
+	if refusal != nil {
+		return r.fail(ExitRefused, "ledger", refusal.Path, refusal.Hint(), "%s", refusal.Detail)
 	}
 	r.Absent = markAbsent(&next, scope, o, r.at)
 
@@ -314,36 +317,37 @@ func selectScope(all []verify.HostSecret, o Options) ([]verify.HostSecret, *Fail
 	return out, nil
 }
 
-// record puts s into the ledger as deployed now, and says how it differs from what was there.
-func record(l *ledger.Ledger, s verify.HostSecret, at time.Time) string {
-	e := ledger.Entry{Path: s.Path, ContentSHA256: s.ContentSHA256, SignedAt: s.SignedAt, Status: ledger.StatusPresent,
-		ChangedAt: at, How: ledger.HowDeployed}
-	var old *ledger.Entry
-	if s.Kind == verify.KindMintedSecret {
-		e.Kind, e.Name, e.MintedFor, e.Service, e.Rotation = ledger.KindMinted, s.Name, s.MintedFor, s.Service, s.Rotation
-		old = l.Minted(s.Name)
-	} else {
-		e.Kind = ledger.KindSealed
-		old = l.Sealed(s.Path)
+// Judge applies the ledger's rules to every secret in scope, in order, reporting each one's status
+// to each, and stops at the first refusal.
+func Judge(l *ledger.Ledger, scope []verify.HostSecret, at time.Time, each func(s verify.HostSecret, status string)) *ledger.Refusal {
+	in := map[string]bool{}
+	for _, s := range scope {
+		ls := LedgerSecret(s)
+		in[ls.Kind+"\x00"+ls.Identity()] = true
 	}
-	status := "new"
-	switch {
-	case old == nil || old.Status == ledger.StatusRetired:
-	case old.ContentSHA256 == s.ContentSHA256 && old.Path == s.Path && old.Status == ledger.StatusPresent &&
-		old.MintedFor == e.MintedFor && old.Service == e.Service && old.Rotation == e.Rotation:
-		e = *old
-		status = "unchanged"
-	case old.ContentSHA256 == s.ContentSHA256:
-		e.How = old.How
-		status = "unchanged"
-		if old.Path != s.Path {
-			status = "moved"
+	inScope := func(kind, id string) bool { return in[kind+"\x00"+id] }
+	for _, s := range scope {
+		status, refusal := l.Judge(LedgerSecret(s), at, inScope)
+		if refusal != nil {
+			return refusal
 		}
-	default:
-		status = "rotated"
+		each(s, status)
 	}
-	l.Put(e)
-	return status
+	return nil
+}
+
+// LedgerSecret is s as the ledger rules see it.
+func LedgerSecret(s verify.HostSecret) ledger.Secret {
+	ls := ledger.Secret{Kind: ledger.KindSealed, Path: s.Path, ContentSHA256: s.ContentSHA256, SignedAt: s.SignedAt,
+		Variables: s.Variables}
+	if s.Kind == verify.KindMintedSecret {
+		ls.Kind, ls.Name, ls.MintedFor, ls.Service, ls.Rotation = ledger.KindMinted, s.Name, s.MintedFor, s.Service, s.Rotation
+	}
+	if a := s.ApprovalFields; a != nil {
+		ls.Approval = &ledger.Approval{File: s.Approval, MintedFor: a.MintedFor, Name: a.Name, Path: a.Path,
+			FromSHA256: a.FromSHA256, ToSHA256: a.ToSHA256, Reason: a.Reason}
+	}
+	return ls
 }
 
 // markAbsent marks absent every present entry this render covers whose secret is gone: an entry

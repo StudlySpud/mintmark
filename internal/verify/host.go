@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"github.com/StudlySpud/mintmark/internal/approval"
 	"slices"
 	"strings"
 	"time"
@@ -25,8 +26,10 @@ type HostSecret struct {
 	SignedAt      time.Time
 	ContentSHA256 string
 	Variables     []string // dotenv: the names the file defines, in order
-	// Approval is the path of a verified approval beside the file, "" when none.
-	Approval string
+	// Approval is the path of a verified approval beside the file, "" when none, and
+	// ApprovalFields what it says (signed by a pinned operator key: checked).
+	Approval       string
+	ApprovalFields *approval.Fields
 	// Data is the file exactly as verified, so that render decrypts these bytes and never reads
 	// the file a second time (a file changed in between would otherwise reach the .env).
 	Data []byte
@@ -68,8 +71,10 @@ func (c *checker) hostSecrets() []HostSecret {
 		out = append(out, hs)
 	}
 	for i := range out {
-		if _, ok := c.approvals[out[i].Path+acceptSuffix]; ok {
+		if a, ok := c.approvals[out[i].Path+acceptSuffix]; ok {
 			out[i].Approval = out[i].Path + acceptSuffix
+			f := a.Fields
+			out[i].ApprovalFields = &f
 		}
 	}
 	slices.SortFunc(out, func(a, b HostSecret) int { return strings.Compare(a.Path, b.Path) })

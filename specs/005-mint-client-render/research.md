@@ -135,6 +135,15 @@ Numbered R1, R2, ... and referred to from the plan, the contracts and the tasks.
   the entry's identity (for a minted secret, the entry's recorded `minted_for` and the name; for
   a sealed file, its path), with `from_sha256` the entry's hash and `to_sha256` the new hash. A
   pending `ledger accept` for the identity and the new hash passes it the same way, once.
+- **Added in the build (phase 4 review I1, phase 5 review I1)**: the rollback test compares with
+  the entry's `newest_signed_at`, the newest `signed_at` ever deployed for the identity, not only
+  the current one, so a value rolled away from cannot return unasked; a secret strictly older than
+  it is a rollback (the same second passes, as in CI's J1 rule). Same content whose receipt turns
+  forbidden into allowed is refused like a new value. A sealed dotenv file defining a name that a
+  forbidden minted entry still holds (present or absent, not retired), while that minted secret
+  is not deployed in the same render, is refused (`forbidden-name`): otherwise deleting the
+  minted file and moving the name into a hand-written one would replace the value unasked. A
+  forbidden-to-allowed refusal passes by hand only: no signed approval passes it (US3 AC3).
 - **Rationale**: issue #26: names are unique per host (check 9), so the name is a stable identity
   across a move and a re-mint, where `minted_for` is not. Using the entry's own `minted_for` for
   the approval match keeps F83's approval format unchanged.

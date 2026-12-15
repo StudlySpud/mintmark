@@ -19,9 +19,9 @@ var (
 func sample() *Ledger {
 	return &Ledger{
 		Entries: []Entry{
-			{Kind: KindSealed, Path: "hosts/app-host-02/.env.sops", ContentSHA256: h2, SignedAt: t0, Status: StatusPresent, ChangedAt: t1, How: HowDeployed},
+			{Kind: KindSealed, Path: "hosts/app-host-02/.env.sops", ContentSHA256: h2, SignedAt: t0, NewestSignedAt: t0, Status: StatusPresent, ChangedAt: t1, How: HowDeployed},
 			{Kind: KindMinted, Name: "MYAPP_DATA_KEY", MintedFor: "app-host-01", Service: "myapp", Rotation: "forbidden",
-				Path: "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops", ContentSHA256: h1, SignedAt: t0, Status: StatusPresent, ChangedAt: t1, How: HowApproval},
+				Path: "hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops", ContentSHA256: h1, SignedAt: t0, NewestSignedAt: t0, Status: StatusPresent, ChangedAt: t1, How: HowApproval},
 		},
 		AcceptedByHand: []Pending{{Identity: "MYAPP_DATA_KEY", ToSHA256: h2, AcceptedAt: t1}},
 	}

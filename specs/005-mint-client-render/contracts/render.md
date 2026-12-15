@@ -63,7 +63,7 @@ The `.env` is owned by the user running `render`, so run it as the user that run
 
 ## Output
 
-Text: one line per file rendered (path, names, "new", "unchanged", "moved", "rotated (approved)",
+Text: one line per file rendered (path, names, "new", "unchanged", "moved", "re-signed" (same content, other receipt or seal details), "rotated", "rotated (approved)",
 "accepted by hand", "retired" for entries retired in this run), one line per ledger entry this
 render marked absent ("gone from the repository (kept in the ledger as absent)"), then
 `wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
@@ -79,7 +79,10 @@ mintmark ledger accept --dir <folder> [--repo <dir>] [--ledger <file>]
 ```
 
 Takes the lock, runs `render`'s steps 2 to 5 for that one secret, and refuses unless step 5
-refused it (nothing to accept). Shows the identity, the ledger's and the new content hash and
+refused it (nothing to accept: exit 1). A NAME also finds a sealed dotenv file that defines it,
+for the forbidden-name rule. Flags come before the NAME or path. Every refusal can be accepted by
+hand, including a forbidden secret whose receipt now says `allowed`, which no signed approval
+can pass. Shows the identity, the ledger's and the new content hash and
 times, and the receipt's or seal's details; asks `Proceed? [y/N]` on a terminal (`--yes` skips;
 neither and no terminal refuses). Records `{identity, to_sha256, accepted_at}` in the ledger's
 `accepted_by_hand` list; the next `render` that sees that exact content passes it, records it

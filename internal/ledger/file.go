@@ -59,9 +59,12 @@ type Entry struct {
 	Path          string
 	ContentSHA256 string
 	SignedAt      time.Time
-	Status        string
-	ChangedAt     time.Time
-	How           string
+	// NewestSignedAt is the newest signed_at ever deployed for this identity (high-water mark): a
+	// value rolled away from cannot come back unasked, even after a newer one was rolled back.
+	NewestSignedAt time.Time
+	Status         string
+	ChangedAt      time.Time
+	How            string
 }
 
 // Identity is the entry's key: its name for a minted secret, its path for a sealed file.
@@ -108,6 +111,7 @@ type jsonEntry struct {
 	ContentSHA256 string `json:"content_sha256"`
 	Rotation      string `json:"rotation,omitempty"`
 	SignedAt      string `json:"signed_at"`
+	NewestSigned  string `json:"newest_signed_at"`
 	Status        string `json:"status"`
 	ChangedAt     string `json:"changed_at"`
 	How           string `json:"how"`
@@ -222,6 +226,12 @@ func parseEntry(je jsonEntry) (Entry, error) {
 	if e.SignedAt, err = parseTime("signed_at", je.SignedAt); err != nil {
 		return e, err
 	}
+	if e.NewestSignedAt, err = parseTime("newest_signed_at", je.NewestSigned); err != nil {
+		return e, err
+	}
+	if e.NewestSignedAt.Before(e.SignedAt) {
+		return e, bad("has a newest_signed_at before its signed_at")
+	}
 	if e.ChangedAt, err = parseTime("changed_at", je.ChangedAt); err != nil {
 		return e, err
 	}
@@ -250,7 +260,7 @@ func (l *Ledger) Marshal() []byte {
 	for _, e := range es {
 		j.Entries = append(j.Entries, jsonEntry{Kind: e.Kind, Name: e.Name, MintedFor: e.MintedFor, Service: e.Service,
 			Path: e.Path, ContentSHA256: e.ContentSHA256, Rotation: e.Rotation, SignedAt: e.SignedAt.UTC().Format(timeLayout),
-			Status: e.Status, ChangedAt: e.ChangedAt.UTC().Format(timeLayout), How: e.How})
+			NewestSigned: e.NewestSignedAt.UTC().Format(timeLayout), Status: e.Status, ChangedAt: e.ChangedAt.UTC().Format(timeLayout), How: e.How})
 	}
 	for _, p := range l.AcceptedByHand {
 		j.AcceptedByHand = append(j.AcceptedByHand, jsonPending{Identity: p.Identity, ToSHA256: p.ToSHA256,

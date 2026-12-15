@@ -15,6 +15,7 @@ Becomes `docs/reference/ledger-format.md`. Replaceable state, like the minter's 
       "content_sha256": "9f2c...e41a",
       "rotation": "forbidden",
       "signed_at": "2026-12-06T09:10:11Z",
+      "newest_signed_at": "2026-12-06T09:10:11Z",
       "status": "present",
       "changed_at": "2026-12-15T10:00:00Z",
       "how": "deployed"
@@ -24,6 +25,7 @@ Becomes `docs/reference/ledger-format.md`. Replaceable state, like the minter's 
       "path": "hosts/app-host-02/.env.sops",
       "content_sha256": "41d0...7be2",
       "signed_at": "2026-12-06T09:10:11Z",
+      "newest_signed_at": "2026-12-06T09:10:11Z",
       "status": "present",
       "changed_at": "2026-12-15T10:00:00Z",
       "how": "deployed"
@@ -44,6 +46,7 @@ Becomes `docs/reference/ledger-format.md`. Replaceable state, like the minter's 
 | `path` | repository path where it was last deployed |
 | `content_sha256` | 64 lowercase hex |
 | `signed_at` | the receipt's `minted_at` (kept by a minted-file seal) or the seal's `sealed_at` |
+| `newest_signed_at` | the newest `signed_at` ever deployed for this identity, never before `signed_at`: anything older than it, other than the current content, is a rollback and needs an approval (phase 4 review I1) |
 | `status` | `present`, `absent` (no longer in the repository, still constraining) or `retired` (a deletion approval was deployed: no longer constrains) |
 | `changed_at` | when this entry last changed, UTC |
 | `how` | how the current content was accepted: `deployed` (new or unchanged), `approval` (a signed approval), `by_hand` (`ledger accept`) |
