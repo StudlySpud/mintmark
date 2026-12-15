@@ -1,26 +1,85 @@
 # The minter's HTTP API
 
-What `mintmark serve` answers, exactly (product spec sections 5.1 to 5.4). Milestone 4 routes
-the two endpoints below; milestone 5 adds the others of 5.1, and rate limits.
+What `mintmark serve` answers, exactly (product spec sections 4.7 and 5.1 to 5.4, N5, N6, N9).
+The health endpoints, `/healthz` and `/readyz`, are in [health-and-status.md](health-and-status.md);
+the log and audit lines each request produces in [audit-log.md](audit-log.md).
 
 ## Routes
 
-| Method and path | Auth | Routed |
-|---|---|---|
-| `POST /v1/mint` | Bearer token | yes |
-| `GET /v1/signing-key` | none | yes |
-| anything else | | `404`, empty body; a routed path with another method: `405`, empty body, `Allow` set |
+| Method and path | Auth | Request slot | Notes |
+|---|---|---|---|
+| `POST /v1/mint` | Bearer token | yes | below |
+| `GET /v1/hosts` | Bearer token | yes | F35 |
+| `GET /v1/types` | Bearer token | yes | F36 |
+| `GET /v1/signing-key` | none | yes | |
+| `GET /v1/openapi.json` | none | yes | F37 |
+| `GET /healthz` | none | no | N13, [health-and-status.md](health-and-status.md) |
+| `GET /readyz` | none | no | N14, [health-and-status.md](health-and-status.md) |
+| anything else | | | `404`, empty body; a routed path with another method: `405`, empty body, `Allow` set |
+
+A deployment facing the internet forwards only `/v1/*`: `/healthz` and `/readyz` show the loaded
+policy's hashes and signers and the audit file's size, and are for the minter's own network.
 
 Every response: `Cache-Control: no-store`; no `Server` header; JSON bodies are
 `application/json; charset=utf-8` and end with one `\n`. One exception: a request that is not
 valid HTTP (a malformed header line, headers over 8 KiB, an unknown `Transfer-Encoding`, an
 unsupported HTTP version) is answered by Go's HTTP server before Mintmark sees it, with fixed
 plain text (`400`, `431`, `501` or `505`) and without these headers. That answer never holds
-anything from the request, and is not logged; milestone 5's connection limits cover it.
+anything from the request, and is not logged; the connection cap and timeouts below bound it.
+
+## Limits
+
+| Limit | Value | Over it |
+|---|---|---|
+| Header read | 5 s | connection closed |
+| Request read (headers and body) | 15 s | connection closed |
+| Mint deadline | 25 s from the end of the body read | `500 internal` |
+| Response write | 50 s from the end of the headers, so a completed mint's response is never cut off | connection closed |
+| Idle keep-alive | 60 s | connection closed |
+| Header size | 8 KiB | Go's `431` |
+| Requests in progress | 32 | `429 rate_limited`, `Retry-After: 1`, at once |
+| Open connections | 256, shared by every client | new connections wait to be accepted |
+| Per token | `limits.per_token_per_minute` (30) | `429 rate_limited` |
+| All valid tokens together | `limits.global_per_minute` (120) | `429 rate_limited` |
+| Failed authentications per address | `limits.auth_failures_per_ip_per_minute` (10) | `429 rate_limited` before the token is looked at |
+
+The rate limits are token buckets refilled at N a minute with a burst of N
+([mintmark-config.md](mintmark-config.md) sets them). `Retry-After` is the wait in whole seconds,
+at least 1. The global limit is checked before the per-token one and both reserve together, so a
+token over its own limit does not use up the global budget. An address is blocked only by its own
+failed authentications; IPv6 addresses count by /64. Failures that pass the gate together put the
+address's bucket into debt, capped at 32, so a blocked address is let in again within about 3.4
+minutes at the default limit. At most 10,000 addresses are tracked; a new one past that is not
+limited per address until room frees. Limits live in memory: a restart resets them.
+
+The client address is the peer's, unless the peer is in `trusted_proxies`: then it is the
+rightmost address in `X-Forwarded-For` that is not itself a trusted proxy. A malformed
+`X-Forwarded-For` or `X-Forwarded-Proto` from a trusted proxy is `400 invalid_request`.
+
+## Request order
+
+Every request, each step answering with the first failure:
+
+1. Route: an unknown path `404`, another method `405`. `/healthz` and `/readyz` are answered here.
+2. Request slot: the cap of 32 full → `429`, `Retry-After: 1`, recorded as an `attempt` on a
+   token route. `/v1/signing-key` and `/v1/openapi.json` are answered here.
+3. Client address (above): malformed forwarded headers → `400 invalid_request`, an `attempt`.
+4. Address gate, when an `Authorization` header is present: the address has used up its failed
+   authentications → `429`, an `attempt`.
+5. Authenticate (step 1 of `POST /v1/mint` below) → `401`, an `attempt`, drawing on the
+   address's failure bucket.
+6. Global, then per-token limit → `429`. On `/v1/mint` a `mint` event with `error:
+   rate_limited`, past the first `per_token_per_minute` in a minute counted into one
+   `mint_rate_limited_summary`; not audited on `/v1/hosts` and `/v1/types`.
+7. Not ready → `503 not_ready`.
+8. The route's own steps: `POST /v1/mint` steps 3 to 8 below.
+
+Every `429` has the detail `"too many requests; retry later"`.
 
 ## `POST /v1/mint`
 
-Processing order, each step answering with the first failure:
+Processing order, each step answering with the first failure (steps 1 and 2 sit inside the
+request order above, at its steps 5 and 7):
 
 1. `Authorization: Bearer <token>`: exactly one header, exactly that scheme and one space; token
    grammar `^mmk_tok_[A-Za-z0-9]{22}_[A-Za-z0-9_-]{43}$`. Missing, malformed, unknown, expired or
@@ -84,3 +143,46 @@ No auth; answers even when not ready, once the key is loaded (else `503 not_read
 ```
 
 The same four values, as `key: value` lines, are what `mintmark signing-key show` prints.
+
+## `GET /v1/hosts`
+
+The hosts the token may mint for **and** the loaded policy names, sorted by name, so a token never
+learns another host. A host a reload drops disappears at once.
+
+```json
+{
+  "hosts": [
+    {"name": "app-host-01",
+     "path_template": "hosts/app-host-01/secrets/{service}/{name}.env.sops"}
+  ],
+  "policy": {"serial": 7, "sha256": "…64 hex…", "signer": "alice"},
+  "sops_config": {"sha256": "…64 hex…", "signer": "alice"}
+}
+```
+
+`path_template` is the policy's template with `{host}` filled in. `policy` and `sops_config` are
+the loaded files' SHA-256 and the names of the operator keys that signed them (F82);
+`sops_config` is `null` when no host takes its recipients from it. Every token holder sees the
+signer names, so name operator keys by role, not by email address.
+
+## `GET /v1/types`
+
+```json
+{"types": [
+  {"type": "base64", "parameter": "bytes", "min": 16, "max": 128,
+   "output": "standard base64 with padding"},
+  {"type": "uuid", "parameter": null, "min": null, "max": null, "output": "UUID version 4"}
+]}
+```
+
+One entry per type of F3, in F3's order (`base64`, `base64url`, `hex`, `alphanumeric`, `uuid`).
+It is the same table `POST /v1/mint` validates against, so the two cannot disagree. `parameter`
+is `bytes`, `length` or `null`.
+
+## `GET /v1/openapi.json`
+
+An OpenAPI 3.1 description of every route above, `application/json; charset=utf-8`, built into
+the binary: the same file on every install, with relative paths only (no `servers` URL), so it
+holds nothing about a deployment. Its source is
+[internal/serve/openapi.json](../../internal/serve/openapi.json); a test fails if it differs from
+the router, the error codes of 5.4, or the request rules.

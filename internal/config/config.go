@@ -1,6 +1,6 @@
 // Package config parses mintmark.yaml, the minter's operational configuration (product spec 6.1
-// and 6.2), exactly as specs/003-serve-mint-tokens/contracts/mintmark-config.md fixes it: as
-// strictly as the policy (N3), every key validated now, even those that act only from milestone 5.
+// and 6.2), exactly as docs/reference/mintmark-config.md fixes it: as strictly as the policy
+// (N3).
 // The file is not signed (F38); nothing in it chooses recipients.
 package config
 
@@ -44,7 +44,7 @@ type Config struct {
 	Listen         string // default ":8080"
 	SigningKeyFile string // empty: generated in the data directory
 	TrustedProxies []netip.Prefix
-	TLS            *TLS // parsed so serve can refuse it until milestone 5
+	TLS            *TLS // native TLS (N22); nil: plain HTTP behind a reverse proxy
 	Limits         Limits
 	LogLevel       string
 }
@@ -55,7 +55,7 @@ type TLS struct {
 	KeyFile  string
 }
 
-// Limits are the rate limits of N19, parsed now and enforced from milestone 5.
+// Limits are the rate limits of N19 (docs/reference/mint-api.md, Limits).
 type Limits struct {
 	PerTokenPerMinute          int
 	GlobalPerMinute            int

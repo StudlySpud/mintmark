@@ -1,12 +1,13 @@
 # Local test kit (`examples/local/`)
 
-What the kit's script makes (product spec section 14), as of milestone 4: keys, a signed
-repository, and a minter to mint into it, as a local process or in its hardened container.
+What the kit's script makes (product spec section 14), as of milestone 5: keys, a signed
+repository, and a minter to mint into it, as a local process (optionally with native TLS) or in
+its hardened container.
 
 ## Command
 
 ```text
-examples/local/setup.sh [--fresh] <dir>
+examples/local/setup.sh [--fresh] [--tls] <dir>
 ```
 
 - `<dir>` must not be inside an existing Git checkout. The script writes nothing outside it.
@@ -14,7 +15,13 @@ examples/local/setup.sh [--fresh] <dir>
   `<dir>` and starts again. It never deletes a directory that does not hold its marker file.
 - Needs on `PATH`: `age-keygen` (age 1.4.0 or later), `ssh-keygen`, `sops`, `git`, `mintmark`,
   `curl`. The container also needs Docker with compose; the local process does not.
-  A missing or too old tool fails before anything is written, naming it.
+  A missing or too old tool fails before anything is written, naming it. `--tls` also needs
+  `openssl`.
+- `--tls` makes a throwaway certificate authority and a server certificate and key for
+  `localhost` and `127.0.0.1` in `minter/tls/` (`ca.crt`, `server.crt`, `server.key` mode 0600),
+  adds `tls:` to `minter/mintmark.yaml` so the local process serves HTTPS only, and prints
+  `curl --cacert <dir>/minter/tls/ca.crt https://127.0.0.1:8787/readyz`. Without it the local
+  process serves plain HTTP on loopback, as before.
 
 ## What it makes
 
@@ -29,10 +36,11 @@ examples/local/setup.sh [--fresh] <dir>
 ├── minter/                      mode 0700
 │   ├── mintmark.yaml            the local process: name mint-01, 127.0.0.1:8787, signing_key_file keys/minter-signing
 │   ├── mintmark.compose.yaml    the container: name mint-02, ":8080", key generated in its volume
-│   ├── data/                    the local process's data directory: operator_signers, tokens.json
+│   ├── data/                    the local process's data directory: operator_signers, tokens.json, audit.jsonl
+│   ├── tls/                     with --tls only: ca.crt, ca.key, server.crt, server.key
 │   ├── token                    agent-local's token (all three hosts), mode 0600
 │   └── container-token          agent-container's token, made by container.sh up, mode 0600
-├── minter.sh                    start | stop | status | logs for the local process
+├── minter.sh                    start | stop | status | reload | renew | logs for the local process
 ├── container.sh                 up | down | reset | status | logs for the container
 ├── compose.yaml                 the hardened container entry of section 7.4, built from the source
 ├── hosts/<host>/operator_signers  what each host would pin (trust add-operator)
@@ -61,10 +69,14 @@ examples/local/setup.sh [--fresh] <dir>
 
 `start` runs `mintmark serve --config minter/mintmark.yaml --policy repo/.mintmark/policy.yaml
 --sops-config repo/.sops.yaml --data-dir minter/data` in the background, logging to
-`minter/serve.log`, and waits until `GET /v1/signing-key` answers (at most 5 s), then says
-whether it is ready. It refuses to start if something already answers on 127.0.0.1:8787 (an
+`minter/serve.log`, and waits until `GET /healthz` answers (at most 5 s), then says whether it is
+ready from `GET /readyz`. It refuses to start if something already listens on 127.0.0.1:8787 (an
 older kit's minter, say), which would otherwise answer in its place. `stop` sends `SIGTERM` and
-waits for in-flight requests. `status` exits 3 when it is not running.
+waits for in-flight requests. `status` reports `/readyz` and exits 3 when the minter is not
+running. `reload` sends `SIGHUP`, so the minter checks its files at once. With a `--tls` kit,
+`renew` makes a new key and certificate from the kit's CA, writes both and renames them over the
+old ones, as renewal tools do; the running minter serves them from its next check, or at once
+after `reload`. Without `--tls`, `renew` says so and exits 1.
 
 ```bash
 <dir>/minter.sh start
@@ -76,8 +88,9 @@ curl -sS -H "Authorization: Bearer $(cat <dir>/minter/token)" -H 'Content-Type: 
 ## The container: `container.sh` and `compose.yaml`
 
 `compose.yaml` is section 7.4's hardened entry: user 65532, `read_only`, `cap_drop: [ALL]`,
-`no-new-privileges`, `ulimits.core: 0`, `mem_limit` equal to `memswap_limit` (256m, no swap) and
-a small `tmpfs` at `/tmp`. For the kit only, it builds the image from the source, maps
+`no-new-privileges`, `ulimits.core: 0`, `mem_limit` equal to `memswap_limit` (256m, no swap), a
+small `tmpfs` at `/tmp`, and a `healthcheck` running `mintmark healthcheck` every 60 s (every 2 s
+while starting). For the kit only, it builds the image from the source, maps
 `127.0.0.1:8788:8080` (8787 is the local process), and mounts the kit repository read-only at
 `/repo`.
 
@@ -104,9 +117,10 @@ keys, tokens and serial record.
 
 `mintmark verify` passes in `<dir>/repo`, and `mintmark policy check --data-dir <dir>/minter/data`
 passes with both signatures checked. Go tests run the script in a temporary directory, start
-the local minter, mint, and check that the files pass `verify --base`; they also follow the
+the local minter, mint, and check that the files pass `verify --base`; with `--tls`, they renew
+the certificate and see the running minter serve the new one; they also follow the
 operator guide's "Moving a service", "Approving a forbidden rotation" and "Replacing the
 minter's signing key" against minted files (the last one reads its `valid-before` example from
 the guide). CI's image job runs `container.sh up`, mints through the container and verifies the
-files, then reads inside it its core limit, `memory.swap.max`, `memory.max`, user, and the
+files, waits for the container to turn healthy, then reads inside it its core limit, `memory.swap.max`, `memory.max`, user, and the
 mounts of `/` (read-only) and `/tmp` (tmpfs, 16m, `noexec,nosuid,nodev`).
