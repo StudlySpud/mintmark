@@ -4,8 +4,9 @@
 # the container's token and pins its signing key.
 #
 # Differences from section 7.4's reference entry, for the kit only: the image is built here,
-# the port is 8788 on loopback (8787 is the local process), and the whole kit repository is
-# mounted read-only at /repo, so a re-signed policy is seen on restart.
+# the port is 8788 on loopback (8787 is the local process), the configuration is one file, and
+# the data directory is a named volume. As in 7.4, the kit repository is mounted read-only at
+# /repo, so a re-signed policy is loaded at the next check (within 30 s) or on SIGHUP.
 # Each kit has its own project name, so its data volume is its own: two kits never share one,
 # and setup.sh --fresh deletes the old kit's volume with it.
 name: "@NAME@"

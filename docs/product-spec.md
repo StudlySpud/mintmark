@@ -1939,14 +1939,13 @@ services:
     mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
     memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
     tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]  # the private copy of .sops.yaml
+    command: ["serve", "--policy", "/repo/.mintmark/policy.yaml"]
     ports:
       - "8080:8080"
-    volumes:
-      - ./config/mintmark/mintmark.yaml:/config/mintmark.yaml:ro
-      - ../../.mintmark/policy.yaml:/config/policy.yaml:ro
-      - ../../.mintmark/policy.yaml.sig:/config/policy.yaml.sig:ro
-      - ../../.sops.yaml:/repo/.sops.yaml:ro
-      - ../../.sops.yaml.sig:/repo/.sops.yaml.sig:ro
+    volumes:                                    # directories, not single files: a file replaced
+                                                #   under a single-file mount is never seen (F30)
+      - ./config/mintmark:/config:ro            # mintmark.yaml, and the TLS pair for native TLS
+      - ../..:/repo:ro                          # the repository: signed policy and .sops.yaml
       - ./data/mintmark:/data
     healthcheck:                                # mintmark healthcheck (N15)
       test: ["CMD", "/mintmark", "healthcheck"]
@@ -2725,7 +2724,9 @@ own changes are in `CHANGELOG.md`.
   in `/readyz`'s warnings until a write succeeds (N20). Found in milestone 5's phase 4 review.
   A token's rate-limit refusals past its first few a minute are summarised per token per minute
   in the audit file (N18), and an address is blocked only by its own failed logins (N5). Found in
-  milestone 5's phase 5 review.
+  milestone 5's phase 5 review. The reference compose entry (7.4) mounts directories, the repository
+  read-only at `/repo` with the policy read from there, since a file replaced under a single-file
+  mount is never seen by a reload (F30). Found while documenting milestone 5.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
