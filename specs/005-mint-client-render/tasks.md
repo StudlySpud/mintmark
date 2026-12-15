@@ -100,6 +100,7 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Implementation
 
+- [ ] T016a [US1] Add `testkit.Mint` (runs `mintmark mint` through `RunEnv` with the leak scan), in `internal/testkit/mint.go`
 - [ ] T017 [US1] Add `verify`'s in-memory single-file entry point for the client (checks 1 to 6 and 10 on files at their target paths; check 2 only with signers) (research R4), in `internal/verify/single.go`
 - [ ] T018 [US1] Implement the mint request, the API call and error mapping, the response checks and the all-or-nothing write with index upkeep and creation from `GET /v1/hosts`'s template (research R4 to R6), in `internal/client/mint.go`, `internal/client/write.go`
 - [ ] T019 [US1] Implement `mintmark mint` (flags, `--list-hosts`, `--list-types`, text and JSON output, exit codes, terminal-safe printing of server text, `--help` complete enough to use alone, F55), in `cmd/mintmark/mint.go`
@@ -131,6 +132,7 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
+- [ ] T021a [US2] Add `testkit.HostKeys` (throwaway host age key, recipient, pinned files) and `testkit.Render` (runs `mintmark render` with them and `SOPS_AGE_KEY_FILE`, leak-scanning output, ledger and folder; the `.env` is the one file allowed to hold values), in `internal/testkit/render.go`
 - [ ] T022 [P] [US2] Ledger file tests: the format of [ledger-format.md](contracts/ledger-format.md) (data-model.md `Host ledger.Entry` fields), strict parsing, atomic write with mode 0600, a fuzz test, in `internal/ledger/file_test.go`
 - [ ] T023 [P] [US2] Lock tests: exclusive, bounded wait with the lock file and PID named, released when the holder process is killed (data-model.md `Host ledger.Lock`), in `internal/ledger/lock_test.go`
 - [ ] T024 [P] [US2] `sops` decrypt tests: no key, wrong key, output with names differing from the receipt; the error text is filtered and capped (research R12), in `internal/sopsrun/decrypt_test.go`
@@ -213,7 +215,7 @@ mistake is caught locally; every bad response writes nothing.
 **Goal**: the kit's loop (research R14, [test-kit-changes.md](contracts/test-kit-changes.md)),
 then the as-built documentation and the milestone's finish.
 
-- [ ] T049 [US8] Add `testkit.Mint`, `testkit.Render` and `testkit.HostKeys` if not already added in earlier phases, and a Go test running the kit's loop up to `render`, in `internal/testkit/render.go` and `internal/testkit/kit_test.go`
+- [ ] T049 [US8] Add a Go test running the kit's loop up to `render`, in `internal/testkit/kit_test.go`
 - [ ] T050 [US8] Write `examples/local/loop.sh`, `examples/local/loop-compose.yaml` (busybox pinned by digest; prints names only) and `setup.sh --loop`; without Docker stop after `render` and say so
 - [ ] T051 [US8] Run the loop with `compose up` in CI's `image` job, in `.github/workflows/ci.yml` (keeping the required check names and the `changes` filter rules; archtest's filter check passes)
 - [ ] T052 [P] Extend the leak tests to every new output: `mint` (all exit paths and `--json`), `render`, `ledger accept`, `ledger show`, `trust add`, `index`, `seal --minted`, `accept`'s deletion form; and the ledger and index files, in `internal/operator/leak_test.go`, `internal/verify/leak_test.go` and a new `internal/render/leak_test.go`

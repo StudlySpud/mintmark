@@ -574,6 +574,8 @@ address and prints the warning; without it, each refuses.
   no endpoint. `trust add` uses `GET /v1/signing-key`, which the public route forwards (`/v1/*`).
 - `render` runs on Linux hosts, as the Komodo reference setup does (section 8). The ledger lock
   uses the operating system's file locking.
+- `render` and `ledger accept` need `git` and `sops` on the host, as `verify` needs `git`: the
+  repository is read as Git would commit it, so a rendered `.env` is never read as input.
 - The host's age key is found by `sops` itself (`SOPS_AGE_KEY_FILE` or its default location).
 - Mintmark has never been deployed, so no existing ledger, index or approval needs migrating.
 - The agent skill (F56, F57) is milestone 7's; this milestone makes `--help` and errors complete
