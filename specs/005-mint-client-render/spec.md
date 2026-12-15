@@ -44,6 +44,11 @@ requirement below says otherwise.
   it replaces), signed with the operator key. CI, the host ledger and the change summary keep
   treating the file as the same forbidden secret. Not an ordinary seal, which would drop the
   "never rotate" label.
+- Q: What if the minter's idle memory goes over 50 MB once this milestone's code is linked in
+  (#33)? → A: Don't stop the build. Most of the figure is library code the binary loads, so the
+  total may grow somewhat. The test keeps measuring and reports the figure at each phase; the
+  budget is split into the minter's own working memory (held tight) and a looser total, set by the
+  plan from the measured figure. Product spec N23 changed.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -353,8 +358,8 @@ address and prints the warning; without it, each refuses.
   created by the first mint into that folder); `mintmark index <folder>` creates one.
 - `trust add` against a server that answers something that is not a single valid public key, or
   redirects: refused, nothing written.
-- The minter's idle memory exceeds 50 MB after this milestone's code is linked in (#33): the
-  measurement is reported to the operator with the figures before any budget changes.
+- The minter's idle memory exceeds 50 MB after this milestone's code is linked in (#33): allowed,
+  within the plan's looser total; the figure is reported.
 
 ## Requirements *(mandatory)*
 
@@ -499,9 +504,10 @@ address and prints the warning; without it, each refuses.
 
 - **FR-033**: `minter-status`, `rekey --server` and `trust add` MUST honour `MINTMARK_ALLOW_HTTP=1`
   as `mint` does, printing the warning on every call (#31).
-- **FR-034**: The minter's idle-memory test (N23) MUST still run. If the total goes over 50 MB,
-  the work MUST stop at that point and bring the figures to the operator before any budget or
-  measurement changes (#33).
+- **FR-034**: The minter's idle-memory test (N23) MUST still run and print its figures. It MUST
+  hold the minter's own working memory to a tight limit and the total to a looser one, both set by
+  the plan from the measured figures (#33). The figures MUST be reported at the end of each
+  build phase; going over 50 MB in total does not stop the build.
 
 **Test kit and documentation**
 
@@ -556,8 +562,8 @@ address and prints the warning; without it, each refuses.
   seconds on an ordinary host; the figure is measured and recorded.
 - **SC-006**: From a clean checkout, the test kit's loop (mint, verify, render, compose up)
   completes with one command and no hand edits.
-- **SC-007**: The minter's idle memory stays within the 50 MB budget (N23), or the operator has
-  decided, with the measured figures in front of them, what changes.
+- **SC-007**: The minter's idle working memory and total stay within the limits the plan sets
+  (N23), and the measured figures are reported to the operator.
 
 ## Assumptions
 

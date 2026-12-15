@@ -1936,8 +1936,9 @@ Two kinds of problem, handled differently:
 - **N23 (must).** One static binary for every role: the service (`mintmark serve`), the client
   (`mintmark mint`), the verifier (`mintmark verify`), the deploy step (`mintmark render`), the
   operator's commands (`sign`, `seal`, `edit`, `rekey`, `move`, `policy check`, `trust`) and the
-  admin commands. Idle memory under
-  50 MB; starts in under a second. The image's start command is `mintmark serve`, so nobody types
+  admin commands. Idle memory small: the minter's own working memory is held tight, and the
+  total, most of which is library code the one binary loads, is measured and reported (the
+  test's limits are in the feature spec that last set them); starts in under a second. The image's start command is `mintmark serve`, so nobody types
   it. Running `mintmark` with no subcommand prints help and starts nothing, so the binary never
   starts a server by accident in CI or on a workstation.
 - **N24 (must).** State is four things in `/data`: the token store, the trusted operator public
@@ -1960,7 +1961,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ulimits: { core: 0 }                        # no crash dumps (N8)
-    mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
+    mem_limit: 256m                             # idle is about 50 MB (N23); raise for many
     memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
     tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]  # the private copy of .sops.yaml
     command: ["serve", "--policy", "/repo/.mintmark/policy.yaml"]
@@ -2760,7 +2761,9 @@ own changes are in `CHANGELOG.md`.
   #12). The host ledger knows a minted secret by its variable name on the host, so a move then a
   re-mint does not escape it (F73, issue #26). A forbidden file whose minter key may have been
   copied is vouched for with a minted-file seal that keeps its identity and protection (F34, F72,
-  issue #28). Decided while specifying milestone 6.
+  issue #28). Decided while specifying milestone 6. The idle-memory budget is split into the
+  minter's own working memory, held tight, and a looser total, since most of the total is the
+  loaded code of SOPS's libraries and grows as the binary gains roles (N23, issue #33).
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
