@@ -34,7 +34,9 @@ Milestone 4's `policy.Loaded` plus a reference count. States: **none** (not read
 - Per token id: bucket of `per_token_per_minute`.
 - Global: bucket of `global_per_minute`.
 - Per client key (IPv4 address, or IPv6 /64): bucket of `auth_failures_per_ip_per_minute`; at most
-  10,000 keys plus one shared overflow bucket.
+  10,000 keys; a further key has none until room frees, and is not limited per address.
+- Rate-limit refusals per token per minute: the first `per_token_per_minute` are `mint` events,
+  the rest counted into one `mint_rate_limited_summary` (a summariser keyed by token id).
 
 ## Client address
 

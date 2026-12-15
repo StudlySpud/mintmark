@@ -58,6 +58,8 @@ requirement below says otherwise.
   container healthy and never restart it for one. The operator guide shows a second Gatus check on
   `/readyz` with the condition `len([BODY].warnings) == 0`, which alerts on any warning, beside the
   usual `[STATUS] == 200` check for readiness.
+- Q: When the minter is already tracking failed logins from 10,000 addresses, can failures from further addresses block clients that never failed? → A: No. An address is blocked only by its own failures; addresses past the tracking limit are not limited per address (the global and per-token limits still apply), since guessing a 32-byte token secret is hopeless at any rate (FR-005; phase 5 review M1, operator, 2026-12-15).
+- Q: Does a valid token that keeps retrying past its rate limit add one `audit.jsonl` line per refusal? → A: No. In each minute its first `per_token_per_minute` rate-limit refusals are `mint` events, and the rest are counted into one `mint_rate_limited_summary` audit event per token per minute, so the file grows only as fast as the limits allow (FR-016, N18; phase 5 review M3, operator, 2026-12-15).
 - Q: When the minter cannot write `/data/audit.jsonl` (disk full, permissions), does it stop minting? → A: No. It keeps minting, the events still reach stdout, and `/readyz` carries the warning `audit_write_failing` from the failed write until a write succeeds, so the operator's warnings monitor alerts (FR-018; phase 4 review M1, operator, 2026-12-15).
 - Q: When the operator removes or expires the key that signed the policy in force, does a running minter keep that policy? → A: No. It drops it and is not ready until a policy signed by a trusted key loads; other bad reloads still keep the last good policy (FR-009, F41; phase 3 review H1).
 
@@ -426,7 +428,9 @@ each too-broad range.
 - **FR-005**: The three rate limits of `limits` (6.2) MUST act: per token, globally across tokens,
   and for authentication failures per client address, each answering `429 rate_limited` with
   `Retry-After` in whole seconds. The authentication-failure limit MUST be checked before a token
-  is, so it slows guessing. Requests without a token on the open endpoints count against none of
+  is, so it slows guessing. An address MUST be blocked only by its own failures: while the
+  minter's memory of addresses (10,000) is full, a further address is not limited per address,
+  never blocked by others' failures. Requests without a token on the open endpoints count against none of
   them.
 - **FR-006**: The minter MUST bound header read time, total request time, idle connection time,
   the number of concurrent requests (the request cap) and the number of open connections, at fixed values the plan
@@ -486,7 +490,9 @@ each too-broad range.
 - **FR-015**: Every log line MUST be one JSON object on stdout (N17), and no line, at any level,
   may carry a generated value, a token, a token hash, a request body or a private key (N2).
 - **FR-016**: Every mint request made with a valid token MUST produce exactly one `mint` audit
-  event in the shape of N18. A request on a token route refused before a valid token is accepted
+  event in the shape of N18, except that a token's `429` refusals from the per-token or global
+  limit past its first `per_token_per_minute` in a minute MUST instead be counted into one
+  `mint_rate_limited_summary` audit event per token per minute, with the count and the minute. A request on a token route refused before a valid token is accepted
   MUST be a refused-attempt event instead: one by one up to the address's
   `auth_failures_per_ip_per_minute` in a minute, then one summary event per address per minute with
   the count, the minute and the outcome codes; the same applies on stdout (N18).

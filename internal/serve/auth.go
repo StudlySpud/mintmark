@@ -177,6 +177,19 @@ func (s *Server) writeSummaries(sums []audit.Summary) {
 	}
 }
 
+// writeLimitedSummaries writes one mint_rate_limited_summary audit event per token for minutes
+// that have ended (FR-016).
+func (s *Server) writeLimitedSummaries(sums []audit.Summary) {
+	for _, m := range sums {
+		fields := []Field{F("token_id", m.Client)}
+		if name, ok := s.limitedNames.Load(m.Client); ok {
+			fields = append(fields, F("token_name", name))
+		}
+		s.log.Audit(config.LevelWarn, "mint_rate_limited_summary", append(fields, F("minute", m.Minute.Format(time.RFC3339)),
+			F("count", m.Count))...)
+	}
+}
+
 // runSummaries writes ended minutes' summaries every second until ctx ends, then the last
 // minute's, so none is lost at shutdown.
 func (s *Server) runSummaries(ctx context.Context) {
@@ -186,12 +199,14 @@ func (s *Server) runSummaries(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			s.writeSummaries(s.attempts.Flush(s.clock.Now().Add(time.Minute)))
+			s.writeLimitedSummaries(s.limited.Flush(s.clock.Now().Add(time.Minute)))
 			if s.httpErr != nil {
 				s.httpErr.flush(true)
 			}
 			return
 		case <-t.C():
 			s.writeSummaries(s.attempts.Flush(s.clock.Now()))
+			s.writeLimitedSummaries(s.limited.Flush(s.clock.Now()))
 			if s.httpErr != nil {
 				s.httpErr.flush(false)
 			}

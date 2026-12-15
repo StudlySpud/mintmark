@@ -9,6 +9,7 @@ request body, header value or private key, at any level (N2).
 | Event | stdout | `audit.jsonl` | `attempts.jsonl` |
 |---|---|---|---|
 | `mint` (request with a valid token, every outcome) | yes | yes | |
+| `mint_rate_limited_summary` (a token's rate-limit refusals past the first in a minute) | yes | yes | |
 | `token_created`, `token_rotated`, `token_revoked`, `tokens_revoked_all` | minter's echo, `source: seen_by_minter` | the command's own | |
 | `operator_key_added`, `operator_key_removed` | minter's echo | the command's own | |
 | `config_reload`, `policy_rejected`, `tls_reloaded`, `tls_reload_refused` | yes | yes | |
@@ -19,6 +20,16 @@ request body, header value or private key, at any level (N2).
 ## Shapes
 
 `mint`: N18's fields, plus `scheme` when a trusted proxy sent `X-Forwarded-Proto`.
+
+`mint_rate_limited_summary` (level `warn`), once per token per minute when more than
+`per_token_per_minute` of its requests got `429` from the per-token or global limit; the first
+that many are `mint` events with `outcome: refused`, `error: rate_limited`, the rest are counted
+here, so a token retrying in a loop grows `audit.jsonl` only as fast as the limits allow:
+
+```json
+{"ts":"…","level":"warn","event":"mint_rate_limited_summary","token_id":"tok_…",
+ "token_name":"agent-cloud","minute":"2026-12-15T10:04:00Z","count":5821}
+```
 
 `attempt`:
 

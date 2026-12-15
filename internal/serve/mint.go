@@ -110,7 +110,17 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	}
 	ev.add(F("token_id", t.ID), F("token_name", t.Name))
 	if retry, ok := s.limits.tokenAllowed(t.ID, cfg.Limits, s.clock.Now()); !ok {
-		ev.done("refused", "rate_limited")
+		// The token's first per_token_per_minute refusals in a minute are mint events; the rest
+		// are counted into one summary per token per minute, so a retry loop cannot grow
+		// audit.jsonl faster than the limits allow (FR-016, phase 5 review M3).
+		s.limitedNames.Store(t.ID, t.Name)
+		single, ended := s.limited.Note(s.clock.Now(), t.ID, "rate_limited", cfg.Limits.PerTokenPerMinute)
+		s.writeLimitedSummaries(ended)
+		if single {
+			ev.done("refused", "rate_limited")
+		} else {
+			ev.logged = true
+		}
 		tooMany(w, retry, rid)
 		return
 	}

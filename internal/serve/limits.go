@@ -13,7 +13,7 @@ import (
 
 // Bounds of the limiters' memory (research R2).
 const (
-	maxAddrLimiters = 10000            // client keys with a failure bucket; past it they share one
+	maxAddrLimiters = 10000            // client keys with a failure bucket; past it, none for new keys
 	limiterSweep    = time.Minute      // how often full address buckets and idle tokens are dropped
 	tokenIdle       = 10 * time.Minute // a token limiter unused this long is dropped
 )
@@ -26,7 +26,6 @@ type limiters struct {
 	global    *rate.Limiter
 	tokens    map[string]*tokenLimiter
 	addrs     map[string]*rate.Limiter
-	overflow  *rate.Limiter // shared by new client keys while addrs is full
 	lastSweep time.Time
 }
 
@@ -85,18 +84,14 @@ func (ls *limiters) sweep(now time.Time) {
 	}
 }
 
-// addrBucket is key's failure bucket: its own, or the shared overflow one while the map is full.
-// With create false, a key without a bucket while there is room has none (nil): it has not
-// failed recently.
+// addrBucket is key's own failure bucket, made when create is set and there is room, or nil.
+// While the map is full a new key gets none and is not limited per address: an address is
+// blocked only by its own failures, never by a bucket others drained (phase 5 review M1).
 func (ls *limiters) addrBucket(key string, n int, now time.Time, create bool) *rate.Limiter {
 	if l, ok := ls.addrs[key]; ok {
 		return perMinute(l, n, now)
 	}
-	if len(ls.addrs) >= maxAddrLimiters {
-		ls.overflow = perMinute(ls.overflow, n, now)
-		return ls.overflow
-	}
-	if !create {
+	if !create || len(ls.addrs) >= maxAddrLimiters {
 		return nil
 	}
 	l := perMinute(nil, n, now)
@@ -125,7 +120,9 @@ func (ls *limiters) authFailed(client string, lim config.Limits, now time.Time) 
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	ls.sweep(now)
-	ls.addrBucket(audit.ClientKey(client), lim.AuthFailuresPerIPPerMinute, now, true).ReserveN(now, 1)
+	if l := ls.addrBucket(audit.ClientKey(client), lim.AuthFailuresPerIPPerMinute, now, true); l != nil {
+		l.ReserveN(now, 1)
+	}
 }
 
 // tokenAllowed takes one request from both the global and the token's bucket, or neither: a

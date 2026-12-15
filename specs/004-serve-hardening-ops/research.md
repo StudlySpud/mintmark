@@ -54,8 +54,11 @@ home or server connection usually holds a whole /64, so counting single IPv6 add
 one client pick a fresh address per guess. IPv4 addresses count singly.
 
 **Bounded memory**: the address map holds at most 10,000 entries and drops any entry whose bucket
-is full again (idle for a minute) on a sweep every minute. When full, a new address shares one
-overflow bucket, so a spray of addresses is limited together rather than growing memory. Token
+is full again (idle for a minute) on a sweep every minute. When full, a new address gets no
+bucket and is not limited per address until room frees: an address is blocked only by its own
+failures (phase 5 review M1, operator, 2026-12-15). A shared overflow bucket was dropped because
+a spray of addresses could drain it and lock out every client that had never failed, while
+guessing a 32-byte token secret is hopeless at any rate. Token
 limiters are dropped when the token is revoked or idle for 10 minutes.
 
 Limits live in memory: a restart resets them (spec Assumptions). They use the monotonic clock.

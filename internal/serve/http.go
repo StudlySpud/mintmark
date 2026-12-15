@@ -45,12 +45,15 @@ type Server struct {
 	limits   *limiters         // the three rate limits (limits.go)
 	slots    chan struct{}     // the request cap: one entry per request in progress
 	httpErr  *httpErrorLog     // net/http's error reports, throttled; set by httpServer
+
+	limited      *audit.Summariser // a token's rate-limit refusals per minute, keyed by token id (mint.go)
+	limitedNames sync.Map          // token id -> name, for those summaries
 }
 
 // newServer is a Server with its limits and request cap made; the caller fills in the rest.
 func newServer(log *Logger) *Server {
 	return &Server{log: log, clock: clock.Real{}, attempts: audit.NewSummariser(), limits: newLimiters(),
-		slots: make(chan struct{}, maxRequests)}
+		slots: make(chan struct{}, maxRequests), limited: audit.NewSummariser()}
 }
 
 // The fixed HTTP limits of research R3, one budget: WriteTimeout runs from the end of the

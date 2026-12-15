@@ -238,8 +238,9 @@ func TestLimits_R2_IPv6GroupedBy64(t *testing.T) {
 }
 
 // TestLimits_R2_AddressMapBounded: a spray of addresses never holds more than maxAddrLimiters
-// buckets; past it, new addresses share one overflow bucket; full buckets are swept after a
-// minute, and idle token limiters after ten.
+// buckets; past it, a new address gets none and is never blocked, however many fail (phase 5
+// review M1), while a known address is still blocked by its own failures; full buckets are swept
+// after a minute, and idle token limiters after ten.
 func TestLimits_R2_AddressMapBounded(t *testing.T) {
 	ls := newLimiters()
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
@@ -250,13 +251,22 @@ func TestLimits_R2_AddressMapBounded(t *testing.T) {
 	if a, _ := ls.sizes(); a != maxAddrLimiters {
 		t.Fatalf("%d address buckets, want %d", a, maxAddrLimiters)
 	}
-	// The 500 past the bound drew from the overflow bucket, which is empty, so any new address
-	// is gated, while a known one with tokens left is not.
-	if _, blocked := ls.addressBlocked("192.0.2.1", lim, now); !blocked {
-		t.Error("a new address past the bound was not gated by the shared overflow bucket")
+	// The 500 past the bound, and a new address failing many times, are not limited per address,
+	// and above all a client that never failed is not blocked by them.
+	for i := 0; i < 50; i++ {
+		ls.authFailed("192.0.2.9", lim, now)
+	}
+	for _, a := range []string{"192.0.2.1", "192.0.2.9", "10.0.39.15"} {
+		if _, blocked := ls.addressBlocked(a, lim, now); blocked {
+			t.Errorf("%s, with no bucket of its own, was blocked", a)
+		}
 	}
 	if _, blocked := ls.addressBlocked("10.0.0.0", lim, now); blocked {
 		t.Error("a known address with a token left was gated")
+	}
+	ls.authFailed("10.0.0.0", lim, now)
+	if _, blocked := ls.addressBlocked("10.0.0.0", lim, now); !blocked {
+		t.Error("a known address was not blocked by its own failures while the map was full")
 	}
 	ls.tokenAllowed("tok-1", lim, now)
 	now = now.Add(2 * time.Minute) // every bucket full again
@@ -377,5 +387,36 @@ func TestLimits_M2_InFlightFailuresCounted(t *testing.T) {
 	}
 	if checked > lim.AuthFailuresPerIPPerMinute+maxRequests {
 		t.Errorf("%d tokens checked in a minute, want at most %d", checked, lim.AuthFailuresPerIPPerMinute+maxRequests)
+	}
+}
+
+// TestLimits_M3_RefusalsSummarised: a valid token retrying past its limit writes its first
+// per_token_per_minute refusals as mint events, and the rest as one mint_rate_limited_summary
+// per token per minute, in audit.jsonl and on stdout (FR-016, phase 5 review M3).
+func TestLimits_M3_RefusalsSummarised(t *testing.T) {
+	l := newLimited(t, config.Limits{PerTokenPerMinute: 2, GlobalPerMinute: 120, AuthFailuresPerIPPerMinute: 10})
+	dir := l.s.opts.DataDir
+	l.s.log.SetRecordDir(dir)
+	for i := 0; i < 2; i++ {
+		wantOK(t, l.do(l.tok, "192.0.2.1:1"), "within the limit")
+	}
+	const retries = 500
+	for i := 0; i < retries; i++ {
+		want429(t, l.do(l.tok, "192.0.2.1:1"), "retry")
+	}
+	l.s.writeLimitedSummaries(l.s.limited.Flush(l.fc.Now().Add(time.Minute)))
+	var refused int
+	for _, e := range logEvents(t, l.logs.String(), "mint") {
+		if e["error"] == "rate_limited" {
+			refused++
+		}
+	}
+	sums := logEvents(t, l.logs.String(), "mint_rate_limited_summary")
+	if refused != 2 || len(sums) != 1 || sums[0]["count"] != float64(retries-2) || sums[0]["token_name"] != "agent" ||
+		sums[0]["minute"] != "2026-12-15T10:00:00Z" {
+		t.Fatalf("%d refused mint lines and summaries %v; want 2 and one counting %d", refused, sums, retries-2)
+	}
+	if lines, _, _ := recordFiles(t, dir); lines != 2+2+1 {
+		t.Errorf("%d lines in audit.jsonl, want 2 validated, 2 refused and 1 summary", lines)
 	}
 }

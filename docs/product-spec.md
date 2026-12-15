@@ -1719,7 +1719,7 @@ Two kinds of problem, handled differently:
 - **N4 (must).** Token comparison in constant time, against hashes.
 - **N5 (must). Rate limits** per token, globally, and for authentication failures per client
   address (the real address from `X-Forwarded-For` only when the request came from a trusted
-  proxy).
+  proxy). An address is blocked only by its own failures, never by other addresses'.
 - **N6 (must).** Request read timeout, total timeout, and a cap on concurrent requests.
 - **N7 (must). No outbound network access needed.** The minter never calls out. It can and
   should run on a network with no egress, which also rules out server-side request forgery by
@@ -1866,7 +1866,10 @@ Two kinds of problem, handled differently:
   ```
 
   `outcome` is one of `minted`, `validated` (dry run), `refused` (with the error code) or
-  `failed`.
+  `failed`. A token that keeps retrying past its rate limit is the one exception to one event
+  per request: its first `per_token_per_minute` refusals in a minute are recorded one by one,
+  and the rest are counted into one summary audit event per token per minute, so a retry loop
+  cannot grow the never-rotated audit file faster than the limits allow.
 
   A request refused **before a valid token is accepted** (`401`, or a `429` from the
   per-address or concurrency limits) is a **refused attempt**, recorded separately so that
@@ -2720,6 +2723,9 @@ own changes are in `CHANGELOG.md`.
   it, so the running minter matches a restarted one (F41). Found in milestone 5's phase 3 review.
   A minter that cannot write `/data/audit.jsonl` keeps minting and shows `audit_write_failing`
   in `/readyz`'s warnings until a write succeeds (N20). Found in milestone 5's phase 4 review.
+  A token's rate-limit refusals past its first few a minute are summarised per token per minute
+  in the audit file (N18), and an address is blocked only by its own failed logins (N5). Found in
+  milestone 5's phase 5 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
