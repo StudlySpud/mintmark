@@ -42,7 +42,8 @@ USER 65532:65532
 # No VOLUME for /data: run read-only without a /data mount and the minter fails loudly at
 # startup, rather than writing to an anonymous volume that the next container loses.
 EXPOSE 8080
-# Docker and Komodo show the minter's readiness; warnings do not make it unhealthy (N15).
-HEALTHCHECK --interval=60s --timeout=5s --retries=3 CMD ["/mintmark", "healthcheck"]
+# Docker and Komodo show the minter's readiness; warnings do not make it unhealthy (N15). Checked
+# every 2 s while starting (Docker 25 and later; older engines use the interval), then every 60 s.
+HEALTHCHECK --interval=60s --timeout=5s --retries=3 --start-period=30s --start-interval=2s CMD ["/mintmark", "healthcheck"]
 ENTRYPOINT ["/mintmark"]
 CMD ["serve"]

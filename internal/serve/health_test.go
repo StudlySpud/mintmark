@@ -192,11 +192,13 @@ func TestHealth_N16_Cheap(t *testing.T) {
 }
 
 // TestHealthcheck_AllInterfaces: a minter listening on all interfaces is asked on loopback,
-// IPv4 or IPv6 as the listen address says.
+// IPv4 or IPv6 as the listen address says; one bound to a specific address is asked there
+// (phase 6 review L1).
 func TestHealthcheck_AllInterfaces(t *testing.T) {
 	for listen, want := range map[string]string{
 		":8080": "127.0.0.1:8080", "0.0.0.0:8080": "127.0.0.1:8080", "[::]:8080": "[::1]:8080",
-		"[2001:db8::1]:9": "[::1]:9", "192.0.2.4:9": "127.0.0.1:9", "mint.example.com:9": "127.0.0.1:9",
+		"[2001:db8::1]:9": "[2001:db8::1]:9", "192.0.2.4:9": "192.0.2.4:9", "mint.example.com:9": "127.0.0.1:9",
+		"127.0.0.2:9": "127.0.0.2:9", "[::ffff:192.0.2.4]:9": "[::ffff:192.0.2.4]:9",
 	} {
 		if got, err := loopbackAddr(listen); err != nil || got != want {
 			t.Errorf("listen %s: %s %v, want %s", listen, got, err, want)
@@ -211,6 +213,17 @@ func TestHealthcheck_AllInterfaces(t *testing.T) {
 	}
 	if ready, line := Healthcheck(context.Background(), cfg, 5*time.Second); !ready || line != "ready" {
 		t.Fatalf("all interfaces: %v %q\n%s", ready, line, ip.logs.String())
+	}
+
+	// Bound to one specific address, 127.0.0.2 (on Linux the whole of 127/8 is loopback): it does
+	// not answer on 127.0.0.1, so the healthcheck must ask 127.0.0.2.
+	ip2, addr2 := servedOn(t, "127.0.0.2:0")
+	cfg2 := filepath.Join(t.TempDir(), "mintmark.yaml")
+	if err := os.WriteFile(cfg2, []byte("name: mint-01\nrepository: acme/infra\nlisten: \""+addr2+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ready, line := Healthcheck(context.Background(), cfg2, 5*time.Second); !ready || line != "ready" {
+		t.Fatalf("specific address %s: %v %q\n%s", addr2, ready, line, ip2.logs.String())
 	}
 }
 

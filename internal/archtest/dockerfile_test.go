@@ -58,7 +58,7 @@ func TestDockerfile_FinalStage_N8(t *testing.T) {
 		"rm -f /usr/lib/openssh/ssh-keysign", "find / -xdev -perm /6000 -type f -exec chmod a-s {} +",
 		"install -d -o 65532 -g 65532 -m 0700 /data",
 		`ENTRYPOINT ["/mintmark"]`, `CMD ["serve"]`,
-		`HEALTHCHECK --interval=60s --timeout=5s --retries=3 CMD ["/mintmark", "healthcheck"]`, // N15, no shell
+		`HEALTHCHECK --interval=60s --timeout=5s --retries=3 --start-period=30s --start-interval=2s CMD ["/mintmark", "healthcheck"]`, // N15, no shell
 	} {
 		if !strings.Contains(final, want) {
 			t.Errorf("final stage lacks %q", want)

@@ -46,15 +46,23 @@ func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) 
 	return true, "ready"
 }
 
-// loopbackAddr is the listen address's port on the loopback interface: ::1 when listen names an
-// IPv6 address, else 127.0.0.1, so a minter listening on all interfaces is reached locally.
+// loopbackAddr is where the healthcheck asks: a specific IP address in listen is used as it is,
+// since a minter bound only to it does not answer anywhere else (Linux carries a connection to
+// the machine's own address over the loopback interface anyway); a wildcard (empty, 0.0.0.0, ::)
+// or a hostname becomes loopback, ::1 for ::, else 127.0.0.1 (phase 6 review L1).
 func loopbackAddr(listen string) (string, error) {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "", fmt.Errorf("listen %q is not host:port", listen)
 	}
-	if a, err := netip.ParseAddr(host); err == nil && a.Is6() && !a.Is4In6() {
+	a, err := netip.ParseAddr(host)
+	switch {
+	case err != nil: // empty or a hostname
+		return net.JoinHostPort("127.0.0.1", port), nil
+	case a.IsUnspecified() && a.Is6() && !a.Is4In6():
 		return net.JoinHostPort("::1", port), nil
+	case a.IsUnspecified():
+		return net.JoinHostPort("127.0.0.1", port), nil
 	}
-	return net.JoinHostPort("127.0.0.1", port), nil
+	return net.JoinHostPort(a.String(), port), nil
 }

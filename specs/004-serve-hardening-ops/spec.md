@@ -397,7 +397,8 @@ each too-broad range.
 - A summary event must still say which address flooded, how many attempts, and over which minute,
   so a flood is visible without one line per attempt.
 - `mintmark healthcheck` in a container whose minter listens on all interfaces calls the loopback
-  address; with TLS it checks the configured certificate, not a name, so a certificate for
+  address; one bound to a specific address is called on that address (phase 6 review L1); with
+  TLS it checks the configured certificate, not a name, so a certificate for
   `mint.example.com` still passes.
 - No value appears in any new log line, audit event, `/readyz` body, discovery response or
   `minter-status` output, at any log level (N2).
@@ -480,7 +481,7 @@ each too-broad range.
   `/readyz` fail or `mintmark healthcheck` exit non-zero. Both endpoints MUST need no token and
   count against no rate limit.
 - **FR-014**: `mintmark healthcheck` MUST read the minter's configuration, call `/readyz` on its
-  listen address through the loopback interface (over TLS trusting exactly the configured
+  listen address, through the loopback interface when it listens on all interfaces (over TLS trusting exactly the configured
   certificate, when `tls` is set), and exit `0` or `1` within 5 seconds (N15). The image MUST
   declare it as its `HEALTHCHECK`, and the reference compose entry's `healthcheck` stops being
   marked as future (7.4).

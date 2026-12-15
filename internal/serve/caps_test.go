@@ -28,11 +28,17 @@ func setVar[T any](t *testing.T, p *T, v T) {
 // ends, with generous rate limits so only the caps under test act.
 func served(t *testing.T) (*inProcess, string) {
 	t.Helper()
+	return servedOn(t, "127.0.0.1:0")
+}
+
+// servedOn is served listening on listen.
+func servedOn(t *testing.T, listen string) (*inProcess, string) {
+	t.Helper()
 	ip := newInProcess(t)
 	cfg := *ip.s.config()
 	cfg.Limits = config.Limits{PerTokenPerMinute: 10000, GlobalPerMinute: 10000, AuthFailuresPerIPPerMinute: 10000}
 	ip.s.cfg.Store(&cfg)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := net.Listen("tcp", listen)
 	if err != nil {
 		t.Fatal(err)
 	}

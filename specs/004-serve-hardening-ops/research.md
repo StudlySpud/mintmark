@@ -199,14 +199,16 @@ same reader.
 - `mintmark healthcheck [--config <file>] [--timeout 5s]`: its client lives in `internal/serve`
   (`serve.Healthcheck`), because `internal/archtest` confines `net` and `net/http` to that
   package; `cmd/mintmark` only parses flags and prints. It parses the config, connects to
-  the listen port on `127.0.0.1` (or `::1` when listen names an IPv6 address), and requests
-  `/readyz`. With TLS it reads `cert_file` (public), and accepts the server only if its leaf
+  the listen address when it is a specific IP (a minter bound only to it answers nowhere else),
+  else, for a wildcard or a hostname, the listen port on `127.0.0.1` (`::1` for `::`), and requests
+  `/readyz` (phase 6 review L1). With TLS it reads `cert_file` (public), and accepts the server only if its leaf
   certificate's bytes equal that file's leaf: it trusts exactly the configured certificate, so a
   certificate for `mint.example.com` passes on loopback, and the client reads no key. Exit `0` on
   `200`, `1` on anything else (including a connection failure), `2` on usage. Warnings do not
   change the exit code. It prints one line.
-- The `Dockerfile` gains `HEALTHCHECK --interval=60s --timeout=5s --retries=3 CMD ["/mintmark",
-  "healthcheck"]`; section 7.4's compose entry keeps its own `healthcheck`, no longer marked as
+- The `Dockerfile` gains `HEALTHCHECK --interval=60s --timeout=5s --retries=3 --start-period=30s
+  --start-interval=2s CMD ["/mintmark", "healthcheck"]` (start interval from Docker 25, phase 6
+  review N1); section 7.4's compose entry keeps its own `healthcheck`, no longer marked as
   future.
 
 ## R9. Discovery and OpenAPI

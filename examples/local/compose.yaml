@@ -29,6 +29,8 @@ services:
       interval: 60s
       timeout: 5s
       retries: 3
+      start_period: 30s                      # checked every 2 s while starting (Docker 25+)
+      start_interval: 2s
     ports:
       - "127.0.0.1:8788:8080"
     volumes:
