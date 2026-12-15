@@ -175,3 +175,22 @@ func TestWriteMinted_M2_RenameFails(t *testing.T) {
 		t.Errorf("folder after a failed rename: %s", got)
 	}
 }
+
+// TestWriteMinted_L5_FirstRenameFails: when the first rename fails nothing is in place, so the
+// error is a plain one (the command's exit 2, nothing written), naming the checkout-relative path.
+func TestWriteMinted_L5_FirstRenameFails(t *testing.T) {
+	f := newMintFixture(t)
+	injectBeforeRename = func(i int) error { return errors.New("injected") }
+	_, err := WriteMinted(f.co.Root, f.resp.Files, false)
+	injectBeforeRename = nil
+	var inc *Incomplete
+	if err == nil || errors.As(err, &inc) {
+		t.Fatalf("got %v (%T), want a plain error", err, err)
+	}
+	if want := "cannot rename into " + f.resp.Files[0].ReceiptPath + ":"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not name %s", err, f.resp.Files[0].ReceiptPath)
+	}
+	if got := listDir(t, f.checkout.Path(fxPath)); len(got) != 0 {
+		t.Errorf("a failed first rename left %v", got)
+	}
+}

@@ -132,7 +132,11 @@ func WriteMinted(root string, files []MintedFile, replace bool) ([]Written, erro
 				err = os.Rename(p.tmp, p.final)
 			}
 			if err != nil {
-				return nil, incomplete(out, temps[i].final, renamed, func(j int) string { return temps[j].tmp }, err)
+				rel, rerr := filepath.Rel(root, temps[i].final)
+				if rerr != nil {
+					rel = temps[i].final
+				}
+				return nil, incomplete(out, filepath.ToSlash(rel), renamed, func(j int) string { return temps[j].tmp }, err)
 			}
 			renamed[i] = true
 		}
@@ -143,8 +147,9 @@ func WriteMinted(root string, files []MintedFile, replace bool) ([]Written, erro
 	return out, nil
 }
 
-// incomplete removes the temporary files not yet renamed and reports which files are in place.
-func incomplete(out []Written, failed string, renamed []bool, tmp func(int) string, err error) *Incomplete {
+// incomplete removes the temporary files not yet renamed and reports which files are in place:
+// an *Incomplete, or a plain error when none is (the first rename failed, so nothing was written).
+func incomplete(out []Written, failed string, renamed []bool, tmp func(int) string, err error) error {
 	e := &Incomplete{Err: fmt.Errorf("cannot rename into %s: %v", failed, err)}
 	for i := range renamed {
 		if !renamed[i] {
@@ -162,6 +167,9 @@ func incomplete(out []Written, failed string, renamed []bool, tmp func(int) stri
 		if r || f {
 			e.Files = append(e.Files, w)
 		}
+	}
+	if len(e.Placed) == 0 {
+		return e.Err
 	}
 	return e
 }
