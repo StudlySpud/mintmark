@@ -315,7 +315,7 @@ func (c *checker) checkIndex() *Failure {
 			files = append(files, index.File{Path: p, Data: e.data})
 		}
 	}
-	if f := c.deletedIndex(files); f != nil {
+	if f := c.deletedIndex(files, indexes); f != nil {
 		return f
 	}
 	if inner, outer := index.Nested(indexes); inner != "" {
@@ -350,9 +350,10 @@ func (c *checker) checkIndex() *Failure {
 }
 
 // deletedIndex: with --base, an index the base has that the change deletes while its folder
-// still holds secret files fails, since the deploy tool watching it would stop hearing of
-// changes (F81). Removing an index together with every secret file under it is allowed.
-func (c *checker) deletedIndex(files []index.File) *Failure {
+// still holds a secret file no other index lists fails, since the deploy tool watching it would
+// stop hearing of changes (F81). Removing an index with every secret file under it, or moving it
+// to another folder level where an index in the change lists them all, passes.
+func (c *checker) deletedIndex(files []index.File, indexes []string) *Failure {
 	if c.base == nil {
 		return nil
 	}
@@ -362,8 +363,8 @@ func (c *checker) deletedIndex(files []index.File) *Failure {
 		}
 		d := index.Dir(ix)
 		for _, f := range files {
-			if d == "" || strings.HasPrefix(f.Path, d+"/") {
-				return fail(CheckIndex, ix, "is in %s but this change deletes it, while its folder still holds secret files such\nas %s. The deploy tool that watches it would stop redeploying when a secret changes (F81).\nRestore it, or run mintmark index %s, then commit it. To retire the folder, remove its\nsecret files with it.", c.baseRef, f.Path, displayDir(d))
+			if (d == "" || strings.HasPrefix(f.Path, d+"/")) && index.Owner(f.Path, indexes) == "" {
+				return fail(CheckIndex, ix, "is in %s but this change deletes it, while its folder still holds secret files that\nno other index lists, such as %s. The deploy tool that watches it would stop redeploying\nwhen a secret changes (F81). Restore it, or run mintmark index %s, then commit it. To\nretire the folder, remove its secret files with it. To move the index to another folder\nlevel, add the new one in the same change, and point the deploy tool at its new path.", c.baseRef, f.Path, displayDir(d))
 			}
 		}
 	}

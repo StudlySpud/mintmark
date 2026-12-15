@@ -361,7 +361,10 @@ address and prints the warning; without it, each refuses.
   created by the first mint into that folder); `mintmark index <folder>` creates one. But with
   `--base`, a change that deletes an index the base has while its folder still holds secret files
   fails check 11, since the deploy tool would stop hearing of changes; deleting the index with
-  every secret file under it passes (phase 2 review M2, Richard 2026-12-15).
+  every secret file under it passes (phase 2 review M2, Richard 2026-12-15), and so does moving
+  it to another folder level when an index in the same change lists every one of those files
+  (re-review F2, Richard 2026-12-15). Moving an index means pointing the deploy tool (Komodo's
+  `config_files`) at its new path.
 - `trust add` against a server that answers something that is not a single valid public key, or
   redirects: refused, nothing written.
 - The minter's idle memory exceeds 50 MB after this milestone's code is linked in (#33): allowed,
@@ -462,7 +465,7 @@ address and prints the warning; without it, each refuses.
 - **FR-026**: `verify` MUST fail when any index does not list exactly the secret files under its
   folder with their current content hashes (check 11), naming each difference and the
   `mintmark index` fix; and, with `--base`, when the change deletes an index the base has while
-  its folder still holds secret files.
+  its folder still holds secret files that no other index in the change lists.
 
 **Pinning the minter's key**
 

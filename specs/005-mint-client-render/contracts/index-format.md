@@ -23,8 +23,10 @@ Fails, naming each problem and the fix `mintmark index <folder>`, when an index:
 that is not a secret file under its folder; misses one; gives a stale hash; is unsorted or
 malformed; or is nested inside another index's folder. A folder with secret files and no index
 is not a failure, except with `--base` when the change deletes an index the base has while its
-folder still holds secret files (restore it or run `mintmark index <folder>`; removing the index
-with every secret file under it passes). A secret file whose path an index cannot list (a space,
+folder still holds secret files that no other index in the change lists (restore it or run
+`mintmark index <folder>`). Removing the index with every secret file under it passes, and so
+does moving it to another folder level, with the new index added in the same change; then point
+the deploy tool (for Komodo, the stack's `config_files`) at the new path. A secret file whose path an index cannot list (a space,
 a backslash, a control or non-ASCII character) fails, naming the file and saying to rename it.
 
 ## Commands that keep it current

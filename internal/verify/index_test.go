@@ -148,6 +148,27 @@ func TestVerify_Review_M2_DeletedIndex(t *testing.T) {
 		expectFail(t, f.verify("--base", "main"), CheckIndex, indexPath, "this change deletes it", "mintmark index hosts/app-host-01/secrets", "F81")
 		expectOK(t, f.verify(), 2)
 	})
+	t.Run("moved up a level in the same change", func(t *testing.T) {
+		f := setup(t)
+		rm(f, indexPath)
+		up := "hosts/app-host-01/mintmark.index"
+		lines := "secrets/" + f.indexLine("MYAPP_A") + "\nsecrets/" + f.indexLine("MYAPP_B") + "\n"
+		f.r.WriteFile(up, []byte(lines))
+		if res := f.verify("--base", "main"); res.Code != 0 {
+			t.Errorf("exit %d:\n%s", res.Code, res.Stdout)
+		}
+		// The new index must still be right: a wrong one fails as any index would.
+		f.r.WriteFile(up, []byte("secrets/"+f.indexLine("MYAPP_A")+"\n"))
+		expectFail(t, f.verify("--base", "main"), CheckIndex, up, "myapp/MYAPP_B.env.sops: missing from the index")
+	})
+	t.Run("moved down, but one file left unlisted", func(t *testing.T) {
+		f := setup(t)
+		rm(f, indexPath)
+		f.r.WriteFile("hosts/app-host-01/secrets/myapp/mintmark.index", []byte("MYAPP_A.env.sops "+strings.Fields(f.indexLine("MYAPP_A"))[1]+"\nMYAPP_B.env.sops "+strings.Fields(f.indexLine("MYAPP_B"))[1]+"\n"))
+		testkit.Encrypt(t, f.r, "hosts/app-host-01/secrets/other/MYAPP_C.env.sops", "MYAPP_C", testkit.Canary("c"))
+		f.receipt("hosts/app-host-01/secrets/other/MYAPP_C.env.sops", testkit.Fields{})
+		expectFail(t, f.verify("--base", "main"), CheckIndex, indexPath, "this change deletes it", "other/MYAPP_C.env.sops")
+	})
 	t.Run("deleted with every secret under it", func(t *testing.T) {
 		f := setup(t)
 		rm(f, indexPath, host1+"MYAPP_A.env.sops", host1+"MYAPP_A.env.sops.mint", host1+"MYAPP_B.env.sops", host1+"MYAPP_B.env.sops.mint")
