@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"crypto/tls"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
+	"github.com/StudlySpud/mintmark/internal/tlskey"
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
@@ -49,6 +51,8 @@ type Server struct {
 
 	limited      *audit.Summariser // a token's rate-limit refusals per minute, keyed by token id (mint.go)
 	limitedNames sync.Map          // token id -> name, for those summaries
+
+	pair atomic.Pointer[tlskey.Pair] // the serving TLS pair; nil without native TLS (tls.go)
 
 	auditBytes    atomic.Int64 // audit.jsonl's size at the reload loop's last look (health.go)
 	opKeysFailing atomic.Bool  // with no trust in force: the operator keys are the trouble
@@ -156,6 +160,10 @@ func (s *Server) serve(ctx context.Context, l net.Listener, hup <-chan os.Signal
 	// The connection cap: past it Accept waits, so no goroutine is spent on an extra connection,
 	// and Go's own fixed-text answers are bounded too (research R3, issue #25).
 	l = netutil.LimitListener(l, maxConnections)
+	if s.pair.Load() != nil {
+		// TLS only: plain HTTP fails the handshake and reaches no handler (FR-001, US1 AC6).
+		l = tls.NewListener(l, s.tlsConfig())
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	uctx, stopUsage := context.WithCancel(ctx)

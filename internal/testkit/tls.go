@@ -35,6 +35,9 @@ type TLSOptions struct {
 	KeyMode       os.FileMode // zero: 0600
 	MismatchedKey bool        // write a key that does not match the certificate
 	NoKey         bool        // write the certificate only
+	// Atomic writes each file under a temporary name and renames it into place, as renewal
+	// tools that swap files do; without it the files are rewritten in place, keeping their inode.
+	Atomic bool
 }
 
 // TLSPair holds the files of an issued leaf.
@@ -70,7 +73,7 @@ func NewTestCA(t testing.TB) *TestCA {
 		t.Fatal(err)
 	}
 	p := filepath.Join(t.TempDir(), "ca.crt")
-	writePEM(t, p, "CERTIFICATE", der, 0o644)
+	writePEM(t, p, "CERTIFICATE", der, 0o644, false)
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
 	return &TestCA{CertFile: p, Pool: pool, cert: cert, key: key}
@@ -114,7 +117,7 @@ func (ca *TestCA) Issue(t testing.TB, dir string, o TLSOptions) TLSPair {
 	pair := TLSPair{CertFile: filepath.Join(dir, "server.crt"), KeyFile: filepath.Join(dir, "server.key"), NotAfter: notAfter}
 	sum := sha256.Sum256(der)
 	pair.SHA256 = hex.EncodeToString(sum[:])
-	writePEM(t, pair.CertFile, "CERTIFICATE", der, 0o644)
+	writePEM(t, pair.CertFile, "CERTIFICATE", der, 0o644, o.Atomic)
 	if o.NoKey {
 		return pair
 	}
@@ -131,7 +134,7 @@ func (ca *TestCA) Issue(t testing.TB, dir string, o TLSOptions) TLSPair {
 	if mode == 0 {
 		mode = 0o600
 	}
-	writePEM(t, pair.KeyFile, "PRIVATE KEY", kder, mode)
+	writePEM(t, pair.KeyFile, "PRIVATE KEY", kder, mode, o.Atomic)
 	return pair
 }
 
@@ -152,14 +155,24 @@ func serial(t testing.TB) *big.Int {
 	return n
 }
 
-// writePEM writes one PEM block to p in place (truncating), then sets mode, so a renewal keeps
-// the file's inode as some renewal tools do; a test that wants a replaced file removes it first.
-func writePEM(t testing.TB, p, typ string, der []byte, mode os.FileMode) {
+// writePEM writes one PEM block to p, then sets mode: in place (truncating), so a renewal keeps
+// the file's inode as some renewal tools do, or, when atomic, to a temporary file renamed over p.
+func writePEM(t testing.TB, p, typ string, der []byte, mode os.FileMode, atomic bool) {
 	t.Helper()
-	if err := os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}), 0o600); err != nil {
+	dst := p
+	if atomic {
+		dst = p + ".new"
+		os.Remove(dst)
+	}
+	if err := os.WriteFile(dst, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(p, mode); err != nil {
+	if err := os.Chmod(dst, mode); err != nil {
 		t.Fatal(err)
+	}
+	if atomic {
+		if err := os.Rename(dst, p); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

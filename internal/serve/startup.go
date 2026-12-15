@@ -142,6 +142,11 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	if err != nil {
 		return nil, nil, err
 	}
+	// 5a. The TLS pair, when tls is set (N22).
+	pair, err := loadTLS(cfg, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
 	// 6. Listen.
 	l, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -153,6 +158,11 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	s.tokens, s.usage = tokens.NewCache(o.DataDir), newUsageRecorder(o.DataDir, log)
 	s.cfg.Store(cfg)
 	s.rl.cfgSeen = contentHash(cfgData)
+	if pair != nil {
+		s.pair.Store(pair)
+		s.log.Info("tls_loaded", tlsFields(pair)...)
+		s.warnTLSExpiry(true)
+	}
 	// 7. Trust. Not being ready is logged and leaves the process up; the reload loop tries again.
 	s.loadTrust()
 	// 8. The token store: unreadable is logged now, and checked again on every request.
@@ -165,7 +175,7 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	return s, l, nil
 }
 
-// readConfig reads and parses mintmark.yaml, refusing tls until milestone 5.
+// readConfig reads and parses mintmark.yaml.
 func readConfig(path string) (*config.Config, error) {
 	data, err := readConfigData(path)
 	if err != nil {
@@ -197,9 +207,6 @@ func parseConfig(path string, data []byte) (*config.Config, error) {
 	cfg, err := config.Parse(data)
 	if err != nil {
 		return nil, fatalf("%s: %v", path, err)
-	}
-	if cfg.TLS != nil {
-		return nil, fatalf("%s: tls: native TLS arrives in milestone 5; use a reverse proxy", path)
 	}
 	return cfg, nil
 }

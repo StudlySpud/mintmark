@@ -38,6 +38,9 @@ type reloadMemory struct {
 	admin       adminSnapshot // the token store and operator keys as last seen (adminecho.go)
 	auditLarge  int64         // audit.jsonl's size when past the warning size, else 0
 	auditWarned time.Time     // when audit_file_large was last logged
+
+	tlsFailed string    // the TLS files (paths and stamps) whose load was refused and logged
+	tlsWarned time.Time // when tls_certificate_expiring was last logged
 }
 
 // keptTrust names the trust in force in a policy_rejected line (phase 3 review L2).
@@ -74,6 +77,8 @@ func (s *Server) reloadPass() {
 		}
 	}()
 	s.reloadConfig()
+	s.reloadTLS()
+	s.warnTLSExpiry(false)
 	s.reloadTrust()
 	s.checkVouched() // also when no file changed: a valid-before date can pass on its own
 	s.echoAdmin()
