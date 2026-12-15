@@ -33,9 +33,9 @@ func TestServe_6_3_Fatal(t *testing.T) {
 		{"bad name", func(t *testing.T, f *fixture) {
 			f.config = strings.Replace(f.config, "name: mint-01", "name: Mint_01", 1)
 		}, "name"},
-		{"tls present", func(t *testing.T, f *fixture) {
+		{"tls files missing", func(t *testing.T, f *fixture) {
 			f.config += "tls:\n  cert_file: /config/tls.crt\n  key_file: /config/tls.key\n"
-		}, "native TLS arrives in milestone 5; use a reverse proxy"},
+		}, "tls: /config/tls.key does not exist"},
 		{"supplied key group-readable", func(t *testing.T, f *fixture) {
 			if err := os.Chmod(supplied(t, f), 0o640); err != nil {
 				t.Fatal(err)

@@ -35,6 +35,7 @@ type TLSOptions struct {
 	KeyMode       os.FileMode // zero: 0600
 	MismatchedKey bool        // write a key that does not match the certificate
 	NoKey         bool        // write the certificate only
+	NoIPs         bool        // no IP addresses in the certificate: names only
 	// Atomic writes each file under a temporary name and renames it into place, as renewal
 	// tools that swap files do; without it the files are rewritten in place, keeping their inode.
 	Atomic bool
@@ -104,11 +105,13 @@ func (ca *TestCA) Issue(t testing.TB, dir string, o TLSOptions) TLSPair {
 		SerialNumber: serial(t),
 		Subject:      pkix.Name{CommonName: names[0]},
 		DNSNames:     names,
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
 		NotBefore:    notBefore,
 		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if !o.NoIPs {
+		tmpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {

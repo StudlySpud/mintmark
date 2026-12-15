@@ -1,12 +1,17 @@
 package serve
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"time"
 )
 
@@ -26,15 +31,28 @@ func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) 
 	if err != nil {
 		return false, fmt.Sprintf("not ready: %v", err)
 	}
+	// No proxy from the environment, no keep-alive: one request to the local minter.
+	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}
+	scheme := "http://"
+	if cfg.TLS != nil {
+		leaf, err := servingLeaf(cfg.TLS.CertFile)
+		if err != nil {
+			return false, fmt.Sprintf("not ready: %v", err)
+		}
+		tr.TLSClientConfig = pinnedTo(leaf)
+		scheme = "https://"
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/readyz", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+addr+"/readyz", nil)
 	if err != nil {
 		return false, "not ready: cannot make the request"
 	}
-	// No proxy from the environment, no keep-alive: one request to the local minter.
-	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	client := &http.Client{Transport: tr}
 	resp, err := client.Do(req)
+	if errors.Is(err, errOtherCert) {
+		return false, fmt.Sprintf("not ready: %v (a renewal not yet picked up clears within 30 s)", errOtherCert)
+	}
 	if err != nil {
 		return false, fmt.Sprintf("not ready: %s did not answer within %s or refused the connection", addr, timeout)
 	}
@@ -44,6 +62,43 @@ func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) 
 		return false, fmt.Sprintf("not ready: /readyz answered %d; the minter's log says why", resp.StatusCode)
 	}
 	return true, "ready"
+}
+
+// servingLeaf reads the configured certificate file (public; the key is never read) and returns
+// its first certificate's DER, the leaf the minter serves.
+func servingLeaf(certFile string) ([]byte, error) {
+	data, err := os.ReadFile(certFile)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the TLS certificate %s", certFile)
+	}
+	for {
+		var b *pem.Block
+		if b, data = pem.Decode(data); b == nil {
+			return nil, fmt.Errorf("the TLS certificate %s has no PEM certificate in it", certFile)
+		}
+		if b.Type == "CERTIFICATE" {
+			return b.Bytes, nil
+		}
+	}
+}
+
+var errOtherCert = errors.New("the minter serves a certificate other than the configured cert_file")
+
+// pinnedTo trusts exactly one certificate, whatever names it carries and whoever issued it: the
+// one the configuration says the minter serves, so a certificate for mint.example.com passes on
+// loopback, and nothing else does (research R8). Right after a renewal, until the minter's next
+// check picks the new files up (at most 30 s), the two differ and the check fails; the image's
+// HEALTHCHECK retries before Docker marks the container unhealthy.
+func pinnedTo(leaf []byte) *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, // replaced by the exact comparison below
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || !bytes.Equal(cs.PeerCertificates[0].Raw, leaf) {
+				return errOtherCert
+			}
+			return nil
+		},
+	}
 }
 
 // loopbackAddr is where the healthcheck asks: a specific IP address in listen is used as it is,

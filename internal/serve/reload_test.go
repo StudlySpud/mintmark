@@ -257,7 +257,7 @@ func TestReload_US3_AC3_InvalidConfigKept(t *testing.T) {
 
 // TestReload_FR010_FixedFieldNeedsRestart: a change to a setting a running minter cannot change
 // keeps the whole configuration in force, even the parts that could change, and says which
-// setting needs a restart. Turning tls on or off is added with native TLS (T043).
+// setting needs a restart, turning tls on included.
 func TestReload_FR010_FixedFieldNeedsRestart(t *testing.T) {
 	key, _ := testkit.NewSigningKey(t)
 	cases := []struct{ field, from, to string }{
@@ -265,6 +265,7 @@ func TestReload_FR010_FixedFieldNeedsRestart(t *testing.T) {
 		{"repository", "repository: " + testkit.TestRepository + "\n", "repository: acme/other\n"},
 		{"listen", "listen: \"{{listen}}\"\n", "listen: \"127.0.0.1:1\"\n"},
 		{"signing_key_file", "", "signing_key_file: " + key + "\n"},
+		{"tls", "", "tls:\n  cert_file: /config/tls.crt\n  key_file: /config/tls.key\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.field, func(t *testing.T) {

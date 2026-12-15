@@ -18,8 +18,9 @@ const healthcheckUsage = `usage: mintmark healthcheck [--config <file>] [--timeo
 
 Asks the minter on this machine whether it is ready (GET /readyz on its own listen port, through
 the loopback interface) and exits 0 when it is, 1 when it is not or does not answer. Warnings do
-not change the exit status. Made for the image's HEALTHCHECK, so no shell or curl is needed
-(N15). --config defaults to $MINTMARK_CONFIG, else /config/mintmark.yaml; --timeout to 5s.`
+not change the exit status. With tls set it speaks HTTPS and trusts exactly the certificate in
+cert_file, whatever its names (it never reads the key). Made for the image's HEALTHCHECK, so no
+shell or curl is needed. --config defaults to $MINTMARK_CONFIG, else /config/mintmark.yaml; --timeout to 5s.`
 
 func runHealthcheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark healthcheck", flag.ContinueOnError)

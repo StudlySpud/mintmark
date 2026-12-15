@@ -3,6 +3,7 @@ package serve
 import (
 	"net/http"
 	"sort"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -41,7 +42,7 @@ type sopsStatus struct {
 	Signer string `json:"signer"`
 }
 
-// tlsStatus is the serving certificate's public summary; null until native TLS (phase 7).
+// tlsStatus is the serving certificate's public summary; null without native TLS.
 type tlsStatus struct {
 	Subject  string `json:"subject"`
 	SHA256   string `json:"sha256"`
@@ -105,6 +106,12 @@ func (s *Server) readyz(w http.ResponseWriter) {
 	}
 	if s.log.AuditFailing() {
 		body.Warnings = append(body.Warnings, warnAuditWriteFailed)
+	}
+	if p := s.pair.Load(); p != nil {
+		body.TLS = &tlsStatus{Subject: p.Summary.Subject, SHA256: p.Summary.SHA256, NotAfter: p.Summary.NotAfter.Format(time.RFC3339)}
+		if s.tlsExpiring(s.clock.Now()) {
+			body.Warnings = append(body.Warnings, warnTLSExpiring)
+		}
 	}
 	sort.Strings(body.Warnings)
 	status := http.StatusOK

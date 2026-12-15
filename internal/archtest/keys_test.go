@@ -19,7 +19,25 @@ var forbidden = []string{
 	"GenerateHybridIdentity", "GenerateX25519Identity", "ParseIdentities", "ParseHybridIdentity",
 	"ParseX25519Identity", "ParsePrivateKey", "ParseRawPrivateKey", "ParsePrivateKeyWithPassphrase",
 	"ParseRawPrivateKeyWithPassphrase", "NewSignerFromKey", "NewSignerFromSigner",
+	"ParsePKCS1PrivateKey", "ParsePKCS8PrivateKey", "ParseECPrivateKey",
 	"SOPS_AGE_KEY", "SOPS_AGE_KEY_FILE", "SOPS_AGE_KEY_CMD", "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
+}
+
+// tlsKeyLoaders load a TLS private key: the one named exception to invariant 2 (product spec
+// N22), allowed only in internal/tlskey, through Go's standard TLS library (FR-001, research R1).
+var tlsKeyLoaders = map[string]string{"LoadX509KeyPair": "internal/tlskey/", "X509KeyPair": "internal/tlskey/"}
+
+// keyNameViolation says why the name found in the file at r is not allowed there, or "".
+func keyNameViolation(r, name string) string {
+	for _, bad := range forbidden {
+		if name == bad || strings.HasPrefix(name, bad+"=") {
+			return "names " + bad + ": product code never handles a private key"
+		}
+	}
+	if dir, ok := tlsKeyLoaders[name]; ok && !strings.HasPrefix(r, dir) {
+		return "names " + name + ": only " + dir + " loads the TLS key"
+	}
+	return ""
 }
 
 // productFiles lists every non-test Go file under cmd/ and internal/, except the test kit.
@@ -71,10 +89,8 @@ func TestNoPrivateKeyHandling(t *testing.T) {
 			default:
 				return true
 			}
-			for _, bad := range forbidden {
-				if name == bad || strings.HasPrefix(name, bad+"=") {
-					t.Errorf("%s: names %s: product code never handles a private key", fset.Position(n.Pos()), bad)
-				}
+			if why := keyNameViolation(rel(p), name); why != "" {
+				t.Errorf("%s: %s", fset.Position(n.Pos()), why)
 			}
 			return true
 		})
@@ -118,6 +134,31 @@ func TestForbiddenListIsLive(t *testing.T) {
 	})
 	if !found["SOPS_AGE_KEY_FILE"] || !found["ParsePrivateKey"] {
 		t.Errorf("the scan missed a forbidden name: %v", found)
+	}
+}
+
+// TestTLSKeyRuleIsLive: the TLS-key loaders pass in internal/tlskey and are refused elsewhere,
+// and the private-key parsers are refused everywhere, internal/tlskey included.
+func TestTLSKeyRuleIsLive(t *testing.T) {
+	for _, c := range []struct {
+		file, name string
+		bad        bool
+	}{
+		{"internal/tlskey/tlskey.go", "LoadX509KeyPair", false},
+		{"internal/tlskey/tlskey.go", "X509KeyPair", false},
+		{"internal/serve/tls.go", "LoadX509KeyPair", true},
+		{"internal/serve/healthcheck.go", "X509KeyPair", true},
+		{"cmd/mintmark/main.go", "LoadX509KeyPair", true},
+		{"internal/tlskey/tlskey.go", "ParsePKCS8PrivateKey", true},
+		{"internal/tlskey/tlskey.go", "ParsePKCS1PrivateKey", true},
+		{"internal/tlskey/tlskey.go", "ParseECPrivateKey", true},
+		{"internal/tlskey/tlskey.go", "ParseRawPrivateKey", true},
+		{"internal/serve/tls.go", "ParsePKCS8PrivateKey", true},
+		{"internal/serve/tls.go", "LoadX509KeyPairs", false},
+	} {
+		if got := keyNameViolation(c.file, c.name) != ""; got != c.bad {
+			t.Errorf("%s naming %s: refused %v, want %v", c.file, c.name, got, c.bad)
+		}
 	}
 }
 
