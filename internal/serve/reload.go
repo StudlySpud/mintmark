@@ -210,10 +210,12 @@ func (s *Server) reloadTrust() {
 	s.log.Audit(config.LevelInfo, "config_reload", F("outcome", "applied"), F("files", nonNil(changed)),
 		F("serial", loaded.Policy.Serial), F("policy_sha256", loaded.PolicyAt.SHA256), F("sops_config_sha256", loaded.SopsAt.SHA256),
 		F("policy_signer", loaded.PolicyAt.Signer), F("sops_config_signer", loaded.SopsAt.Signer))
+	// In force first, then logged: "ready" in the log is never ahead of readiness (phase 5 final
+	// check F3).
+	s.putInForce(loaded)
 	if !wasReady {
 		s.logReady(loaded)
 	}
-	s.putInForce(loaded)
 	s.rl.trustLoaded = true
 }
 

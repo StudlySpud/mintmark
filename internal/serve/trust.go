@@ -33,8 +33,8 @@ func (s *Server) loadTrust() {
 		s.log.Warn("not_ready", F("reasons", reasons), F("action", notReadyAction))
 		return
 	}
+	s.putInForce(loaded) // before the log line, so "ready" is never ahead of readiness (F3)
 	s.logReady(loaded)
-	s.putInForce(loaded)
 	s.rl.trustLoaded = true
 }
 

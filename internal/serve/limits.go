@@ -117,7 +117,8 @@ func (ls *limiters) addressBlocked(client string, lim config.Limits, now time.Ti
 // the request cap, are all counted, and the gate stays shut until the debt is paid (phase 5 review
 // M2). The debt stops at one request cap's worth: requests without a token are not gated, so
 // without a floor a flood of them from a shared address would lock its valid tokens out for as
-// long as the flood lasted, plus hours (phase 5 re-review M4). At most maxRequests+1 refills.
+// long as the flood lasted, plus hours (phase 5 re-review M4). At most maxRequests+2 refills: the
+// last failure may be counted just above the floor (phase 5 final check L1).
 func (ls *limiters) authFailed(client string, lim config.Limits, now time.Time) {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()

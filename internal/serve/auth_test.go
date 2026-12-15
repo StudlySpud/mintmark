@@ -17,11 +17,13 @@ import (
 func authenticated(t *testing.T, m *testkit.Minter, tok string) bool {
 	t.Helper()
 	r := m.Mint(tok, []byte(`{}`))
-	if r.Status == http.StatusUnauthorized {
+	switch r.Status {
+	case http.StatusUnauthorized:
 		return false
-	}
-	if r.Status == http.StatusServiceUnavailable {
+	case http.StatusServiceUnavailable:
 		t.Fatalf("mint: 503, the minter is not ready:\n%s", m.Output())
+	case http.StatusTooManyRequests:
+		t.Fatalf("mint: 429, a limit refused the request before its token was judged:\n%s", m.Output())
 	}
 	return true
 }
@@ -116,6 +118,9 @@ func TestServe_F23_Expired(t *testing.T) {
 // says why, and never holds a token.
 func TestServe_5_4_OneUnauthorizedForAll(t *testing.T) {
 	f := newFixture(t)
+	// More failures allowed than the cases below, so the address gate never shuts and the good
+	// token is judged on its own (phase 5 final check F1).
+	f.config += "limits:\n  auth_failures_per_ip_per_minute: 100\n"
 	good := f.storeToken("agent-good", nil)
 	revoked := f.storeToken("agent-revoked", func(t *tokens.Token) { r := t.Created.Add(time.Minute); t.Revoked = &r })
 	expired := f.storeToken("agent-expired", func(t *tokens.Token) { e := t.Created.Add(time.Minute); t.Expires = &e })
@@ -172,8 +177,8 @@ func TestServe_5_4_OneUnauthorizedForAll(t *testing.T) {
 	if want != `{"detail":"missing or invalid token","error":"unauthorized"}` {
 		t.Errorf("401 body %s", want)
 	}
-	if !authenticated(t, m, good) {
-		t.Fatal("the good token was refused")
+	if r := m.Mint(good, []byte(oneSecret)); r.Status != http.StatusCreated {
+		t.Fatalf("the good token did not mint: %d %s", r.Status, r.Body)
 	}
 	m.WaitEvents("mint", 1)
 	m.WaitEvents("attempt", len(cases))

@@ -57,7 +57,9 @@ func newInProcess(t *testing.T) *inProcess {
 	if err := os.WriteFile(filepath.Join(data, operatorSignersFile), []byte(testkit.OperatorSigner(op.PublicKey)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfgText := "name: mint-01\nrepository: " + testkit.TestRepository + "\nlisten: \"127.0.0.1:1\"\n"
+	// Limits far above what any test sends, so only a test that sets its own meets one (F2).
+	cfgText := "name: mint-01\nrepository: " + testkit.TestRepository + "\nlisten: \"127.0.0.1:1\"\n" +
+		"limits:\n  per_token_per_minute: 100000\n  global_per_minute: 100000\n  auth_failures_per_ip_per_minute: 100000\n"
 	cfgPath := filepath.Join(t.TempDir(), "mintmark.yaml")
 	writeCfg := func(level string) {
 		if err := os.WriteFile(cfgPath+".new", []byte(cfgText+"log:\n  level: "+level+"\n"), 0o600); err != nil {
