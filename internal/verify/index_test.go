@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -85,13 +87,31 @@ func TestVerify_FR026_Check11_Index(t *testing.T) {
 		expectFail(t, f.verify(), CheckLineEndings, indexPath, "mintmark.index -text")
 	})
 	t.Run("sealed and other formats are listed", func(t *testing.T) {
-		f := newFixture(t)
+		f := newSealFixture(t)
 		f.mint("MYAPP_A", testkit.Fields{})
-		testkit.EncryptAs(t, f.r, "hosts/app-host-01/secrets/myapp/config.sops.yaml", "yaml", []byte("k: "+testkit.Canary("y")+"\n"))
+		yml := "hosts/app-host-01/secrets/myapp/config.sops.yaml"
+		testkit.EncryptAs(t, f.r, yml, "yaml", []byte("k: "+testkit.Canary("y")+"\n"))
+		f.seal(yml, testkit.SealFields{})
 		f.writeIndex(f.indexLine("MYAPP_A"))
-		// Unsealed, it fails pairing first; the index check is reached only for a sound tree, so
-		// here it is enough that the index does not hide the missing seal.
-		expectFail(t, f.verify(), CheckPairing, "hosts/app-host-01/secrets/myapp/config.sops.yaml")
+		expectFail(t, f.verify(), CheckIndex, indexPath, "myapp/config.sops.yaml: missing from the index", "mintmark index hosts/app-host-01/secrets")
+		sum := sha256.Sum256(f.r.ReadFile(yml))
+		f.writeIndex(f.indexLine("MYAPP_A"), "myapp/config.sops.yaml "+hex.EncodeToString(sum[:]))
+		if res := f.verify(); res.Code != 0 || !strings.Contains(string(res.Stdout), "verified: 2 secret files, 1 receipt, 1 seal") {
+			t.Errorf("exit %d:\n%s", res.Code, res.Stdout)
+		}
+	})
+	t.Run("a path the index cannot list", func(t *testing.T) {
+		f := newSealFixture(t)
+		f.mint("MYAPP_A", testkit.Fields{})
+		odd := "hosts/app-host-01/secrets/my app/config.sops.yaml"
+		testkit.EncryptAs(t, f.r, odd, "yaml", []byte("k: "+testkit.Canary("y")+"\n"))
+		f.seal(odd, testkit.SealFields{})
+		f.writeIndex(f.indexLine("MYAPP_A"))
+		res := f.verify()
+		expectFail(t, res, CheckIndex, odd, "Rename it", "then run mintmark index hosts/app-host-01/secrets")
+		if strings.Contains(string(res.Stdout), "hint: Run mintmark index") {
+			t.Errorf("the hint offers mintmark index alone, which cannot fix this:\n%s", res.Stdout)
+		}
 	})
 	t.Run("index outside scope is not read", func(t *testing.T) {
 		f := newFixture(t)

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -172,12 +173,31 @@ type File struct {
 	Data []byte
 }
 
+// Listable reports whether the index at indexPath can list the secret file at p: its path
+// below the index's folder is one Parse accepts.
+func Listable(p, indexPath string) bool {
+	return validPath(rel(p, Dir(indexPath)))
+}
+
+// PathError is a secret file whose path an index cannot list: Build refuses it rather than
+// write a line Parse would reject (N3).
+type PathError struct{ Path string }
+
+func (e *PathError) Error() string {
+	return e.Path + ": its path holds a space, a backslash, a control character or a non-ASCII character,\n" +
+		"which a secrets index cannot list. Rename it using letters, digits and . _ - /"
+}
+
 // Build is the index of folder dir ("" for the root) for the repository's secret files files.
+// A file whose path the index cannot hold is a *PathError.
 func Build(dir string, files []File) ([]Line, error) {
 	var lines []Line
 	for _, f := range files {
 		if !under(f.Path, dir) {
 			continue
+		}
+		if !validPath(rel(f.Path, dir)) {
+			return nil, &PathError{Path: f.Path}
 		}
 		h, err := Hash(f.Path, f.Data)
 		if err != nil {
@@ -284,7 +304,11 @@ func (r *Repo) Write(indexPath string) (bool, error) {
 	}
 	data := Format(lines)
 	abs := filepath.Join(r.Root, filepath.FromSlash(indexPath))
-	if old, err := os.ReadFile(abs); err == nil && bytes.Equal(old, data) {
+	old, err := readExisting(abs)
+	if err != nil {
+		return false, fmt.Errorf("%s %v", indexPath, err)
+	}
+	if old != nil && bytes.Equal(old, data) {
 		return false, nil
 	}
 	return true, writeAtomic(abs, data)
@@ -318,6 +342,35 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(s)
 	return s
+}
+
+// readExisting reads the index at abs, nil if there is none. It refuses anything but a regular
+// file (a symlink, a FIFO, a device) and reads at most MaxSize+1 bytes, so a hostile checkout
+// cannot make it hang or exhaust memory.
+func readExisting(abs string) ([]byte, error) {
+	fi, err := os.Lstat(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot be read: %v", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("is not a regular file (a symlink or a special file): remove it, then run mintmark index again")
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return nil, fmt.Errorf("cannot be read: %v", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("cannot be read: %v", err)
+	}
+	if len(data) == 0 {
+		return []byte{}, nil
+	}
+	return data, nil
 }
 
 // writeAtomic writes data to a temporary file beside p, syncs it and renames it into place.

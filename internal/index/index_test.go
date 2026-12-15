@@ -172,3 +172,57 @@ func TestRepo_FR025_WriteAndRefresh(t *testing.T) {
 		t.Errorf("nested index: %v", err)
 	}
 }
+
+// TestBuild_Review_M1_UnlistablePath: a secret file whose path an index cannot hold (a space, a
+// non-ASCII letter) is refused by name, so nothing writes a line Parse would reject; every path
+// Build does accept round-trips through Format and Parse.
+func TestBuild_Review_M1_UnlistablePath(t *testing.T) {
+	for _, p := range []string{"hosts/a/secrets/my app/config.sops.yaml", "hosts/a/secrets/café/X.env.sops", "hosts/a/secrets/x\\y.sops.yaml"} {
+		_, err := Build("hosts/a/secrets", []File{{Path: p, Data: []byte("x")}})
+		pe, ok := err.(*PathError)
+		if !ok || pe.Path != p || !strings.Contains(err.Error(), "Rename it") {
+			t.Errorf("%q: %v", p, err)
+		}
+		if Listable(p, "hosts/a/secrets/mintmark.index") {
+			t.Errorf("%q is listable", p)
+		}
+	}
+	ok := "hosts/a/secrets/my-app_1/config.sops.yaml"
+	lines, err := Build("hosts/a/secrets", []File{{Path: ok, Data: []byte("x")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(Format(lines)); err != nil || !Listable(ok, "hosts/a/secrets/mintmark.index") {
+		t.Errorf("a valid path does not round-trip: %v", err)
+	}
+}
+
+// TestWrite_Review_L1_NotRegular: an existing index that is a symlink (here to an endless device)
+// is refused without being read.
+func TestWrite_Review_L1_NotRegular(t *testing.T) {
+	r := testkit.NewRepo(t)
+	if err := os.MkdirAll(r.Path("hosts/a/secrets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/zero", r.Path("hosts/a/secrets/mintmark.index")); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Load(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Write("hosts/a/secrets/mintmark.index"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("symlinked index: %v", err)
+	}
+	// An oversized regular index is read only up to the bound, then rewritten.
+	big := r.Path("hosts/b/mintmark.index")
+	if err := os.MkdirAll(r.Path("hosts/b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(big, make([]byte, 3*MaxSize), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := readExisting(big); err != nil || len(d) != MaxSize+1 {
+		t.Errorf("bounded read: %d bytes, %v", len(d), err)
+	}
+}

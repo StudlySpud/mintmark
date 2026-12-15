@@ -157,6 +157,27 @@ func Move(io *IO, o MoveOptions) int {
 		items = append(items, it)
 	}
 	checkMoveNames(repo, working, items, destSet, refuse)
+	// The secrets indexes after the move, checked before anything moves (F81): a destination
+	// index to create must not nest with another, and each index must be able to list its file.
+	indexes := indexesIn(working)
+	var touched, create []string
+	for _, it := range items {
+		touched = append(touched, it.src.rel, it.dstRel)
+		if index.Owner(it.dstRel, indexes) == "" {
+			if ix := mirrorIndex(index.Owner(it.src.rel, indexes), it.src.rel, it.dstRel); ix != "" && !slices.Contains(create, ix) {
+				create = append(create, ix)
+			}
+		}
+	}
+	after := append(slices.Clone(indexes), create...)
+	if inner, outer := index.Nested(after); inner != "" {
+		refusals = append(refusals, fmt.Sprintf("the move would leave the secrets index %s inside the folder of %s, and an index's\n  folder holds no other index: remove or move one of them first", inner, outer))
+	}
+	for _, it := range items {
+		if ix := index.Owner(it.dstRel, after); ix != "" && !index.Listable(it.dstRel, ix) {
+			refuse(it.src.rel, "its destination %s has a path the secrets index %s cannot list (a space, a backslash,\n  a control or non-ASCII character)", clip(it.dstRel), ix)
+		}
+	}
 	if len(refusals) > 0 {
 		for _, r := range refusals {
 			fmt.Fprintf(io.Stderr, "refused: %s\n", r)
@@ -185,16 +206,6 @@ func Move(io *IO, o MoveOptions) int {
 	}
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
 		return code
-	}
-	indexes := indexesIn(working)
-	var touched, create []string
-	for _, it := range items {
-		touched = append(touched, it.src.rel, it.dstRel)
-		if index.Owner(it.dstRel, indexes) == "" {
-			if ix := mirrorIndex(index.Owner(it.src.rel, indexes), it.src.rel, it.dstRel); ix != "" && !slices.Contains(create, ix) {
-				create = append(create, ix)
-			}
-		}
 	}
 	for _, it := range items {
 		if err := moveOne(repo, pending, op, it); err != nil {

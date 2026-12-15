@@ -202,3 +202,34 @@ func TestIndex_US5_AC1_EditAndSeal(t *testing.T) {
 		t.Error("an index was made where none was asked for")
 	}
 }
+
+// TestIndex_Review_L2_MoveRefusesNesting: a move whose destination index would hold another
+// index is refused before anything moves.
+func TestIndex_Review_L2_MoveRefusesNesting(t *testing.T) {
+	r := moveRepo(t)
+	wantCode(t, r.index(t, "hosts/app-host-01/secrets"), exitOK, "index")
+	r.WriteFile("hosts/app-host-02/secrets/other/mintmark.index", nil)
+	res := r.move(t, "--yes", r.Path(strings.TrimSuffix(svc1, "/")), "--to", "app-host-02")
+	wantCode(t, res, exitFailed, "move")
+	wantOut(t, res, "nesting refusal", "hosts/app-host-02/secrets/other/mintmark.index inside the folder of hosts/app-host-02/secrets/mintmark.index", "Nothing was moved.")
+	if !r.exists(svc1+"MYAPP_DATA_KEY.env.sops") || r.exists("hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops") ||
+		r.exists("hosts/app-host-02/secrets/mintmark.index") {
+		t.Error("files moved or an index was made before the refusal")
+	}
+}
+
+// TestIndex_Review_M1_UnlistablePath: mintmark index refuses a folder holding a secret file whose
+// path it cannot list, naming the file and how to rename it, and writes nothing.
+func TestIndex_Review_M1_UnlistablePath(t *testing.T) {
+	r := newSealRepo(t)
+	t.Setenv("SOPS_AGE_KEY_FILE", r.opAge)
+	odd := "hosts/app-host-01/hand/my app/config.yaml"
+	testkit.EncryptAs(t, r.Repo, odd, "yaml", []byte("k: "+testkit.Canary("y")+"\n"))
+	testkit.Seal(t, r.Repo, odd, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	res := r.index(t, "hosts/app-host-01")
+	wantCode(t, res, exitFailed, "index")
+	wantOut(t, res, "rename hint", odd, "Rename it")
+	if r.exists(host1Index) {
+		t.Error("an index was written")
+	}
+}

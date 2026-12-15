@@ -323,15 +323,19 @@ func (c *checker) checkIndex() *Failure {
 			continue
 		}
 		fix := "Run mintmark index " + displayDir(index.Dir(ix)) + " to rewrite it from the files, then commit it."
+		want, err := index.Build(index.Dir(ix), files)
+		var pe *index.PathError
+		if errors.As(err, &pe) {
+			return fail(CheckIndex, pe.Path, "has a path that holds a space, a backslash, a control character or a non-ASCII\ncharacter, which the secrets index %s cannot list. Rename it using letters, digits\nand . _ - /, then run mintmark index %s.", ix, displayDir(index.Dir(ix)))
+		}
+		if err != nil {
+			return fail(CheckIndex, ix, "a file it should list could not be hashed: %v", err)
+		}
 		have, err := index.Parse(c.tree.get(ix).data)
 		if err != nil {
 			f := fail(CheckIndex, ix, "%v.", err)
 			f.Hint = fix
 			return f
-		}
-		want, err := index.Build(index.Dir(ix), files)
-		if err != nil {
-			return fail(CheckIndex, ix, "a file it should list could not be hashed: %v", err)
 		}
 		if probs := index.Diff(want, have); len(probs) > 0 {
 			f := fail(CheckIndex, ix, "does not match its folder:\n  %s", strings.Join(probs, "\n  "))
