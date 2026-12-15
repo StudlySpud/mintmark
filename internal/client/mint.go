@@ -280,7 +280,7 @@ func (c *Caller) call(ctx context.Context, method, path string, body []byte, wan
 		if errors.Is(err, ErrRedirect) {
 			return nil, &Unreachable{Msg: ErrRedirect.Error()}
 		}
-		return nil, &Unreachable{Msg: fmt.Sprintf("%s did not answer: %v", c.server.Host, err)}
+		return nil, &Unreachable{Msg: fmt.Sprintf("%s did not answer: %v", c.server.Host, clean(err.Error(), 300))}
 	}
 	defer resp.Body.Close()
 	data, err := readBounded(resp.Body, maxResponse)

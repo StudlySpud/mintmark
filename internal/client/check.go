@@ -7,7 +7,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/StudlySpud/mintmark/internal/mint"
+	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/verify"
@@ -15,7 +18,10 @@ import (
 
 // Checkout is what the response checks need from the checkout the files go into.
 type Checkout struct {
-	Root           string // the top of the Git checkout, absolute with symlinks resolved
+	Root string // the top of the Git checkout, absolute with symlinks resolved
+	// Policy is the checkout's own policy, when it has one: each path must then be the one its
+	// template gives (defence in depth; CI's check 4 also catches a misplaced file).
+	Policy         *policy.Policy
 	SopsYAML       []byte // its .sops.yaml
 	AllowedSigners []byte // an allowed_signers file; nil: receipt signatures are not checked
 }
@@ -42,7 +48,7 @@ func CheckMint(co Checkout, req *MintRequest, resp *MintResponse) error {
 		case !ok || seen[f.Name]:
 			return badResponse("response", "", "file %d of the answer is for a secret that was not asked for, or twice", i+1)
 		case f.Rotation != s.Rotation:
-			return badResponse("response", f.Path, "the answer says rotation %q for %s, the request %q", clean(f.Rotation, 16), f.Name, s.Rotation)
+			return badResponse("response", clean(f.Path, 200), "the answer says rotation %q for %s, the request %q", clean(f.Rotation, 16), f.Name, s.Rotation)
 		}
 		seen[f.Name] = true
 		if err := CheckTarget(co.Root, f.Path); err != nil {
@@ -55,6 +61,8 @@ func CheckMint(co Checkout, req *MintRequest, resp *MintResponse) error {
 			return badResponse("path", clean(f.Path, 200), "its receipt_path is not the file's path with .mint added")
 		case paths[f.Path]:
 			return badResponse("path", f.Path, "the answer names this path twice")
+		case co.Policy != nil && f.Path != mint.Path(co.Policy, req.Host, req.Service, f.Name):
+			return badResponse("path", f.Path, "is not where this checkout's policy puts %s (%s): the minter's policy differs\nfrom this checkout's", f.Name, mint.Path(co.Policy, req.Host, req.Service, f.Name))
 		}
 		paths[f.Path] = true
 		if req.DryRun {
@@ -69,6 +77,15 @@ func CheckMint(co Checkout, req *MintRequest, resp *MintResponse) error {
 		rc, err := receipt.Parse([]byte(f.Receipt))
 		if err != nil {
 			return badResponse("receipt", f.ReceiptPath, "is not a valid %s receipt: %v", receipt.Version, err)
+		}
+		// The receipt must be from this answer and fresh: an older genuine file and receipt for
+		// the same secret, replayed from Git history by something between client and minter,
+		// carries another request id and an old minted_at (phase 3 review M1).
+		if rc.RequestID != resp.RequestID {
+			return badResponse("receipt", f.ReceiptPath, "its request_id is not this answer's: it is not from this mint")
+		}
+		if d := now().Sub(rc.MintedAt); d > MaxSkew || d < -MaxSkew {
+			return badResponse("receipt", f.ReceiptPath, "its minted_at is %s, more than %s from this machine's clock: it is not from this\nmint, or a clock is wrong", rc.MintedAt.Format(receipt.TimeLayout), MaxSkew)
 		}
 		for _, d := range []struct{ what, got, want string }{
 			{"name", rc.Name, s.Name}, {"service", rc.Service, req.Service}, {"minted_for", rc.MintedFor, req.Host},
@@ -93,6 +110,12 @@ func CheckMint(co Checkout, req *MintRequest, resp *MintResponse) error {
 	return nil
 }
 
+// MaxSkew is how far a receipt's minted_at may be from the local clock.
+const MaxSkew = 15 * time.Minute
+
+// now is the local clock; tests replace it.
+var now = time.Now
+
 // CheckTarget checks that rel is a clean relative path that stays inside root: no absolute
 // path, no "." or ".." segment, no backslash or control character, and no symlinked folder on
 // the way that leads out of root. An existing file at rel must be a regular file.
@@ -104,6 +127,14 @@ func CheckTarget(root, rel string) error {
 	for _, seg := range strings.Split(rel, "/") {
 		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, " \t") {
 			return badResponse("path", shown, "is not a clean relative path inside the checkout")
+		}
+		if l := strings.ToLower(seg); l == ".git" || l == ".mintmark" {
+			return badResponse("path", shown, "is inside %s, where no secret file belongs", seg)
+		}
+	}
+	for i := 0; i < len(rel); i++ {
+		if rel[i] > '~' {
+			return badResponse("path", shown, "has a character that is not ASCII, which the secrets index cannot list")
 		}
 	}
 	// Resolve the part of the path that exists: a symlinked folder must not lead outside.

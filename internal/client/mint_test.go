@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/testkit"
 )
 
@@ -23,6 +25,7 @@ type mintFixture struct {
 	req      *MintRequest
 	resp     MintResponse
 	signers  string // allowed_signers with the right minter key
+	key      string // the minter's signing key
 }
 
 const fxPath = "hosts/app-host-02/secrets/myapp/"
@@ -38,10 +41,13 @@ func newMintFixture(t *testing.T) *mintFixture {
 	}
 	f.req = &MintRequest{Host: "app-host-02", Service: "myapp"}
 	f.resp = MintResponse{RequestID: testkit.NewRequestID(), Fingerprint: "SHA256:x"}
+	// The receipts carry testkit's fixed minted_at; the clock reads five minutes later.
+	setNow(t, time.Date(2026, 12, 3, 4, 10, 6, 0, time.UTC))
 	for _, n := range []string{"MYAPP_A", "MYAPP_B"} {
 		p := fxPath + n + ".env.sops"
 		testkit.Encrypt(t, f.src, p, n, testkit.Canary(n))
-		rc := testkit.Mint(t, f.src, p, key, testkit.Fields{MintedFor: "app-host-02"})
+		rc := testkit.Mint(t, f.src, p, key, testkit.Fields{MintedFor: "app-host-02", RequestID: f.resp.RequestID})
+		f.key = key
 		f.req.Secrets = append(f.req.Secrets, SecretRequest{Name: n, Type: "uuid", Rotation: "allowed"})
 		f.resp.Files = append(f.resp.Files, MintedFile{Name: n, Rotation: "allowed", Path: p, File: string(f.src.ReadFile(p)),
 			ReceiptPath: p + ".mint", Receipt: string(rc)})
@@ -53,6 +59,13 @@ func newMintFixture(t *testing.T) *mintFixture {
 	}
 	f.co = Checkout{Root: root, SopsYAML: f.checkout.ReadFile(".sops.yaml"), AllowedSigners: []byte(f.signers)}
 	return f
+}
+
+// setNow fixes the client's clock for one test.
+func setNow(t *testing.T, at time.Time) {
+	old := now
+	now = func() time.Time { return at }
+	t.Cleanup(func() { now = old })
 }
 
 // serve answers POST /v1/mint with body and status, as a minter would.
@@ -97,6 +110,10 @@ func TestCheckMint_FR003_GoodAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.co.AllowedSigners = nil
+	if err := f.run(t, f.resp); err != nil {
+		t.Fatal(err)
+	}
+	f.co.Policy = &policy.Policy{PathTemplate: "hosts/{host}/secrets/{service}/{name}.env.sops"}
 	if err := f.run(t, f.resp); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +168,35 @@ func TestCheckMint_FR004_Tampered(t *testing.T) {
 			f.checkout.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{r2}})
 			f.co.SopsYAML = f.checkout.ReadFile(".sops.yaml")
 		}, "recipients"},
+		{"replayed older receipt (another request id)", func(t *testing.T, f *mintFixture, r *MintResponse) {
+			p := r.Files[0].Path
+			old := testkit.NewRepo(t)
+			old.WriteFile(".sops.yaml", f.src.ReadFile(".sops.yaml"))
+			testkit.Encrypt(t, old, p, "MYAPP_A", testkit.Canary("MYAPP_A"))
+			rc := testkit.Mint(t, old, p, f.key, testkit.Fields{MintedFor: "app-host-02"})
+			r.Files[0].File, r.Files[0].Receipt = string(old.ReadFile(p)), string(rc)
+		}, "receipt"},
+		{"replayed receipt with this request id but old", func(t *testing.T, f *mintFixture, _ *MintResponse) {
+			setNow(t, time.Date(2026, 12, 4, 4, 5, 6, 0, time.UTC))
+		}, "receipt"},
+		{"receipt from the future", func(t *testing.T, f *mintFixture, _ *MintResponse) {
+			setNow(t, time.Date(2026, 12, 3, 3, 40, 0, 0, time.UTC))
+		}, "receipt"},
+		{"path inside .git", func(_ *testing.T, _ *mintFixture, r *MintResponse) {
+			r.Files[0].Path = ".GIT/hooks/MYAPP_A.env.sops"
+			r.Files[0].ReceiptPath = r.Files[0].Path + ".mint"
+		}, "path"},
+		{"path inside .mintmark", func(_ *testing.T, _ *mintFixture, r *MintResponse) {
+			r.Files[0].Path = "hosts/.mintmark/MYAPP_A.env.sops"
+			r.Files[0].ReceiptPath = r.Files[0].Path + ".mint"
+		}, "path"},
+		{"non-ASCII path", func(_ *testing.T, _ *mintFixture, r *MintResponse) {
+			r.Files[0].Path = "hosts/app-host-02/myapp/MYAPP_Å.env.sops"
+			r.Files[0].ReceiptPath = r.Files[0].Path + ".mint"
+		}, "path"},
+		{"not where the checkout's policy puts it", func(t *testing.T, f *mintFixture, _ *MintResponse) {
+			f.co.Policy = &policy.Policy{PathTemplate: "hosts/{host}/{service}/{name}.env.sops"}
+		}, "path"},
 		{"CRLF", func(_ *testing.T, _ *mintFixture, r *MintResponse) {
 			r.Files[0].File = strings.Replace(r.Files[0].File, "\n", "\r\n", 1)
 		}, "line-endings"},
@@ -228,6 +274,15 @@ func TestTemplateFolder_R6(t *testing.T) {
 		{"{service}/{name}.env.sops", ""},
 	} {
 		got, err := TemplateFolder(c.tmpl, "app-host-01", "myapp")
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q %v, want %q", c.tmpl, got, err, c.want)
+		}
+	}
+	// The host's segment is matched whole: host db is not the segment dbadmin.
+	for _, c := range []struct{ tmpl, want string }{
+		{"{service}/dbadmin/db/{name}.env.sops", "myapp/dbadmin/db"},
+	} {
+		got, err := TemplateFolder(c.tmpl, "db", "myapp")
 		if err != nil || got != c.want {
 			t.Errorf("%s: %q %v, want %q", c.tmpl, got, err, c.want)
 		}

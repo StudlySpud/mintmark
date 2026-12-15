@@ -31,6 +31,9 @@ func init() {
 const (
 	exitBadResponse = 3
 	exitUnreachable = 4
+	// exitIncomplete: some files were written into the checkout but the run did not finish
+	// (a rename or the secrets index failed); --json lists what was written.
+	exitIncomplete = 5
 )
 
 // defaultSize is a secret's size when --secret gives none: 32 bytes for the byte types (256
@@ -87,7 +90,9 @@ Then run mintmark verify and commit the files exactly as written; mint never run
 
 Exit status: 0 minted (or the dry run passed, or the list printed); 1 refused by the minter;
 2 invalid input, nothing sent (or an existing file, nothing written); 3 the answer failed a
-check, nothing written; 4 the minter could not be reached or did not answer as a minter.
+check, nothing written; 4 the minter could not be reached or did not answer as a minter;
+5 files were written but the run did not finish (a rename or the secrets index failed): the
+error names what is in place and what to run next.
 Reference: docs/reference/mint-client.md.`
 
 // listFlag collects every value of a repeatable flag.
@@ -438,7 +443,7 @@ func runMint(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if !replace.value && !req.DryRun {
-		if existing := existingTargets(co.Root, req); len(existing) > 0 {
+		if existing := existingTargets(co.Root, co.Policy, req); len(existing) > 0 {
 			return m.fail(exitCannotRun, "invalid", "exists", "already exists: "+strings.Join(existing, ", "),
 				"replacing a secret is a rotation: give --replace to do it deliberately. Nothing was sent")
 		}
@@ -463,14 +468,20 @@ func runMint(args []string, stdout, stderr io.Writer) int {
 			return m.fail(exitCannotRun, "invalid", "exists", "already exists: "+strings.Join(ex.Paths, ", "),
 				"replacing a secret is a rotation: give --replace to do it deliberately. Nothing was written; the\nminted values are discarded")
 		}
-		return m.fail(exitCannotRun, "invalid", "write", err.Error(), "check the checkout can be written to, then run mintmark mint again")
+		var inc *client.Incomplete
+		if errors.As(err, &inc) {
+			m.listWritten(inc.Files)
+			return m.fail(exitIncomplete, "written_incomplete", "rename", inc.Error(),
+				"some files are in place and some are not: run mintmark mint again with --replace for these\nsecrets, then mintmark verify")
+		}
+		return m.fail(exitCannotRun, "invalid", "write", err.Error()+"; nothing was written", "check the checkout can be written to, then run mintmark mint again")
 	}
 	var paths []string
 	for _, w := range written {
 		paths = append(paths, w.Path)
 	}
 	idx, err := client.UpdateIndex(co.Root, paths, func() (string, error) {
-		hosts, err := caller.Hosts(context.Background())
+		hosts, err := mintHosts(caller)
 		if err != nil {
 			return "", fmt.Errorf("the files were written, but the template to place a new secrets index could not be read: %v", err)
 		}
@@ -482,9 +493,22 @@ func runMint(args []string, stdout, stderr io.Writer) int {
 		return "", errors.New("the files were written, but the minter's host list does not name this host, so no secrets index was made")
 	})
 	if err != nil {
-		return m.fail(exitCannotRun, "invalid", "index", err.Error(), "run mintmark index <the host's secrets folder> to write the index, then mintmark verify")
+		m.listWritten(written)
+		return m.fail(exitIncomplete, "written_incomplete", "index", err.Error(),
+			"the files are written but the secrets index is not current: run mintmark index <the host's\nsecrets folder>, then mintmark verify, before committing")
 	}
 	return m.done(resp, written, idx, co)
+}
+
+// mintHosts reads the minter's host list for a new index's place; tests replace it.
+var mintHosts = func(c *client.Caller) (*client.HostsResponse, error) { return c.Hosts(context.Background()) }
+
+// listWritten puts the files a run wrote into its output, for a run that did not finish.
+func (m *mintRun) listWritten(written []client.Written) {
+	m.out.Files = []outputFile{}
+	for _, w := range written {
+		m.out.Files = append(m.out.Files, outputFile{Name: w.Name, Rotation: w.Rotation, Path: w.Path, ReceiptPath: w.ReceiptPath, Replaced: w.Replaced})
+	}
 }
 
 // checkout reads what the checks need from the checkout: its top, its .sops.yaml, and an
@@ -508,7 +532,7 @@ func (m *mintRun) checkout(repo, signersFile string) (client.Checkout, int) {
 	if err != nil {
 		return invalid("the checkout has no readable .sops.yaml (%v): the minted files' recipients are checked against it", err)
 	}
-	co := client.Checkout{Root: root, SopsYAML: sops}
+	co := client.Checkout{Root: root, SopsYAML: sops, Policy: checkoutPolicy(root)}
 	sf := signersFile
 	if sf == "" {
 		p := filepath.Join(root, filepath.FromSlash(verify.DefaultAllowedSigners))
@@ -544,15 +568,25 @@ func readFileBounded(p string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// existingTargets lists the secret files a request would overwrite, by the path template of the
-// checkout's own policy, when it has one; the minter's answer is checked again before writing.
-func existingTargets(root string, req *client.MintRequest) []string {
+// checkoutPolicy is the checkout's own policy, or nil when it has none that parses. It is not
+// checked for a signature: it only gives an early refusal and a clearer error, and the
+// minter's answer is checked again before anything is written.
+func checkoutPolicy(root string) *policy.Policy {
 	data, err := readFileBounded(filepath.Join(root, filepath.FromSlash(operator.DefaultPolicy)), policy.MaxSize)
 	if err != nil {
 		return nil
 	}
 	pol, err := policy.Parse(data)
 	if err != nil {
+		return nil
+	}
+	return pol
+}
+
+// existingTargets lists the secret files a request would overwrite, by the path template of the
+// checkout's own policy, when it has one; the minter's answer is checked again before writing.
+func existingTargets(root string, pol *policy.Policy, req *client.MintRequest) []string {
+	if pol == nil {
 		return nil
 	}
 	var out []string
@@ -626,8 +660,10 @@ func (m *mintRun) done(resp *client.MintResponse, written []client.Written, idx 
 	m.out.Files = []outputFile{}
 	m.out.Index = append([]string{}, idx...)
 	if written == nil {
+		// A dry run: say which secrets a real run would replace (it needs --replace for them).
 		for _, f := range resp.Files {
-			written = append(written, client.Written{MintedFile: f})
+			_, err := os.Lstat(filepath.Join(co.Root, filepath.FromSlash(f.Path)))
+			written = append(written, client.Written{MintedFile: f, Replaced: err == nil})
 		}
 	}
 	for _, w := range written {
@@ -649,7 +685,10 @@ func (m *mintRun) done(resp *client.MintResponse, written []client.Written, idx 
 	fmt.Fprintf(w, "%s %d %s for %s/%s (request %s):\n", verb, len(written), n, m.out.Host, m.out.Service, resp.RequestID)
 	for _, f := range written {
 		extra := ""
-		if f.Replaced {
+		switch {
+		case f.Replaced && resp.DryRun:
+			extra = "  (would replace)"
+		case f.Replaced:
 			extra = "  (replaced)"
 		}
 		fmt.Fprintf(w, "  %s  rotation: %s%s\n", f.Path, f.Rotation, extra)

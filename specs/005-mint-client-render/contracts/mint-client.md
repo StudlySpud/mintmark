@@ -42,10 +42,18 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
    "no token was sent: set MINTMARK_TOKEN or --token-file, or have your platform add the
    Authorization header".
 5. Check the response (research R4). Any failure: exit 3, nothing written, the check named.
-6. Write (research R5), update the index (research R6).
+   Each receipt's `request_id` must be the answer's own and its `minted_at` within 15 minutes
+   of the local clock, so an older genuine file and receipt cannot be replayed as this mint's.
+   A path inside `.git` or `.mintmark`, or with a byte that is not ASCII, is refused; when the
+   checkout has a policy, each path must be where its template puts the secret.
+6. Write (research R5), update the index (research R6). A rename that fails after others
+   succeeded, or an index that cannot be written after the files are, is exit 5,
+   `written_incomplete`, with `error.code` `rename` or `index` and `files` listing what was
+   written. A later run removes temporary files older than a minute that an interrupted run left.
 7. Print the summary; exit 0.
 
 `--dry-run` sends `dry_run: true`, prints the paths that would be written, writes nothing.
+A path that already holds a file is marked `(would replace)` (`replaced: true` in `--json`).
 
 ## Exit status
 
@@ -56,6 +64,7 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
 | 2 | Invalid input or usage: nothing was sent |
 | 3 | The response failed a check: nothing was written |
 | 4 | Could not reach the server, or it did not answer as a minter |
+| 5 | Files were written but the run did not finish (a rename or the index failed): `files` lists them |
 
 ## Output
 
@@ -83,8 +92,9 @@ Errors (stderr): `mintmark mint: <what was wrong>` then `  hint: <what to do>`.
 ```
 
 `index` lists the indexes written or created (empty when none changed). `result` is one of
-`minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`; on `bad_response`
-`error.code` names the failed check;
+`minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`, `written_incomplete`;
+on `bad_response` `error.code` names the failed check, on `written_incomplete` the step
+(`rename` or `index`);
 `error` is `null` or `{"code":"...","detail":"...","hint":"..."}`.
 
 `--list-hosts`: each host, its path template, then the loaded policy's and `.sops.yaml`'s SHA-256

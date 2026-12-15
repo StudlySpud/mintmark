@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/StudlySpud/mintmark/internal/index"
 )
@@ -22,8 +23,26 @@ func (e *Exists) Error() string {
 }
 
 // injectAfterTemp, when set by a test, runs after the i-th temporary file is written; an error
-// from it stands for a crash or a full disk at that point.
-var injectAfterTemp func(i int) error
+// from it stands for a crash or a full disk at that point. injectBeforeRename runs before the
+// i-th rename (counting from 1); an error from it stands for that rename failing.
+var injectAfterTemp, injectBeforeRename func(i int) error
+
+// Incomplete is a write that failed after some files were already renamed into place: Placed
+// names those paths, and Files the minted files they belong to (phase 3 review M2).
+type Incomplete struct {
+	Files  []Written
+	Placed []string
+	Err    error
+}
+
+func (e *Incomplete) Error() string {
+	return fmt.Sprintf("%v; already in place: %s", e.Err, strings.Join(e.Placed, ", "))
+}
+
+// leftoverAge is how old a temporary file must be before a later write removes it as the
+// leftover of an interrupted run, so two mints into one folder at once do not remove each
+// other's (phase 3 review L4).
+const leftoverAge = time.Minute
 
 // Written is one minted file as written.
 type Written struct {
@@ -97,20 +116,54 @@ func WriteMinted(root string, files []MintedFile, replace bool) ([]Written, erro
 		}
 	}
 	// Receipts were queued first in each pair; rename every receipt, then every file.
+	renamed := make([]bool, len(temps))
+	k := 0
 	for pass := 0; pass < 2; pass++ {
 		for i, p := range temps {
 			if i%2 != pass {
 				continue
 			}
-			if err := os.Rename(p.tmp, p.final); err != nil {
-				return nil, fmt.Errorf("cannot rename into %s: %v; run mintmark mint again with --replace for these secrets, then mintmark verify", p.final, err)
+			k++
+			var err error
+			if injectBeforeRename != nil {
+				err = injectBeforeRename(k)
 			}
+			if err == nil {
+				err = os.Rename(p.tmp, p.final)
+			}
+			if err != nil {
+				return nil, incomplete(out, temps[i].final, renamed, func(j int) string { return temps[j].tmp }, err)
+			}
+			renamed[i] = true
 		}
 	}
 	for d := range dirs {
 		syncDir(d)
 	}
 	return out, nil
+}
+
+// incomplete removes the temporary files not yet renamed and reports which files are in place.
+func incomplete(out []Written, failed string, renamed []bool, tmp func(int) string, err error) *Incomplete {
+	e := &Incomplete{Err: fmt.Errorf("cannot rename into %s: %v", failed, err)}
+	for i := range renamed {
+		if !renamed[i] {
+			os.Remove(tmp(i))
+		}
+	}
+	for j, w := range out {
+		r, f := renamed[2*j], renamed[2*j+1]
+		if r {
+			e.Placed = append(e.Placed, w.ReceiptPath)
+		}
+		if f {
+			e.Placed = append(e.Placed, w.Path)
+		}
+		if r || f {
+			e.Files = append(e.Files, w)
+		}
+	}
+	return e
 }
 
 // writeTemp writes data to a new temporary file beside final, mode 0644, synced.
@@ -141,14 +194,18 @@ func writeTemp(final string, data []byte) (string, error) {
 	return name, nil
 }
 
-// removeLeftovers removes temporary files an interrupted mint left in dir.
+// removeLeftovers removes temporary files an interrupted mint left in dir: those older than
+// leftoverAge, so a mint running at the same moment keeps its own.
 func removeLeftovers(dir string) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), ".") && strings.Contains(e.Name(), tmpMark) && e.Type().IsRegular() {
+		if !strings.HasPrefix(e.Name(), ".") || !strings.Contains(e.Name(), tmpMark) || !e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) >= leftoverAge {
 			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
@@ -224,7 +281,7 @@ var errNoHost = errors.New("the path template has no folder for the host")
 // TemplateFolder is the folder a host's services sit in under a path template with {host}
 // already filled in, as GET /v1/hosts gives it (research R6): the folders before the {service}
 // segment or, where {service} comes before the host's own segment, the folders up to that
-// segment. It is "" when that is the repository's root.
+// segment, matched whole. It is "" when that is the repository's root.
 func TemplateFolder(template, host, service string) (string, error) {
 	segs := strings.Split(template, "/")
 	si := -1
@@ -239,7 +296,7 @@ func TemplateFolder(template, host, service string) (string, error) {
 	}
 	hi := -1
 	for i := si + 1; i < len(segs)-1; i++ {
-		if strings.Contains(segs[i], host) {
+		if segs[i] == host {
 			hi = i
 			break
 		}

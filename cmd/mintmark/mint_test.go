@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/StudlySpud/mintmark/internal/client"
 	"github.com/StudlySpud/mintmark/internal/testkit"
 )
 
@@ -236,6 +238,60 @@ func TestMint_US1_AC4_BadAnswerWritesNothing(t *testing.T) {
 	testkit.CheckNoLeak(t, []byte(res.stdout), []byte(res.stderr))
 	wantCode(t, res, exitBadResponse, "bad answer")
 	wantOut(t, res, "bad answer", "failed the recipients check, so nothing was written", "hint:")
+	if _, err := os.Stat(other.Path("hosts")); err == nil {
+		t.Error("something was written")
+	}
+}
+
+// TestMint_Review3_M2_L2_L3: files written but the index not (the host list cannot be read) is
+// exit 5, written_incomplete, with the written files listed; a dry run marks what it would
+// replace; a checkout whose own policy puts the file elsewhere fails the path check.
+func TestMint_Review3_M2_L2_L3(t *testing.T) {
+	e := newMintEnv(t)
+	type doc struct {
+		Result string `json:"result"`
+		Files  []struct {
+			Path     string `json:"path"`
+			Replaced bool   `json:"replaced"`
+		} `json:"files"`
+		Error *struct {
+			Code, Detail, Hint string
+		} `json:"error"`
+	}
+	old := mintHosts
+	mintHosts = func(*client.Caller) (*client.HostsResponse, error) { return nil, errors.New("injected") }
+	r := e.mint(t, append([]string{"--json"}, twoSecrets...)...)
+	mintHosts = old
+	wantCode(t, r, exitIncomplete, "index failure")
+	var d doc
+	if err := json.Unmarshal([]byte(r.stdout), &d); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	if d.Result != "written_incomplete" || d.Error == nil || d.Error.Code != "index" || len(d.Files) != 2 ||
+		!strings.Contains(d.Error.Hint, "mintmark index") {
+		t.Errorf("index failure: %s", r.stdout)
+	}
+	for _, f := range d.Files {
+		if _, err := os.Stat(e.repo.Path(f.Path)); err != nil {
+			t.Errorf("listed %s, not written", f.Path)
+		}
+	}
+
+	dry := e.mint(t, "--dry-run", "--host", "app-host-02", "--service", "myapp",
+		"--secret", "MYAPP_DATA_KEY:hex:32", "--secret", "MYAPP_NEW:uuid", "--rotation", "allowed")
+	wantCode(t, dry, exitOK, "dry run")
+	wantOut(t, dry, "dry run", svc2+"MYAPP_DATA_KEY.env.sops  rotation: allowed  (would replace)")
+	if strings.Contains(dry.stdout, "MYAPP_NEW.env.sops  rotation: allowed  (would") {
+		t.Errorf("a new secret marked as replaced:\n%s", dry.stdout)
+	}
+
+	other := testkit.NewRepo(t)
+	other.WriteFile(".sops.yaml", e.repo.ReadFile(".sops.yaml"))
+	other.WriteFile(".mintmark/policy.yaml", []byte(strings.Replace(string(e.repo.ReadFile(".mintmark/policy.yaml")),
+		"hosts/{host}/secrets/{service}/{name}.env.sops", "hosts/{host}/{service}/{name}.env.sops", 1)))
+	res := mm(t, "mint", "--repo", other.Dir, "--host", "app-host-02", "--service", "myapp", "--secret", "MYAPP_Z:uuid", "--rotation", "allowed")
+	wantCode(t, res, exitBadResponse, "policy differs")
+	wantOut(t, res, "policy differs", "failed the path check", "the minter's policy differs")
 	if _, err := os.Stat(other.Path("hosts")); err == nil {
 		t.Error("something was written")
 	}

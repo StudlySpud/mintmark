@@ -1150,8 +1150,9 @@ mintmark mint --host app-host-02 --service myapp \
   request stay with the requester and their own workflow.
 - **F54 (must).** Prints a short summary (paths written, names, rotation, request ID), or with `--json` the
   same as machine-readable JSON. It never receives a value, so it can never print one. Exit codes
-  distinguish: success, invalid input, refused by the server, failed response checks, and
-  could not reach the server, so a script or an agent can tell what went wrong.
+  distinguish: success, invalid input, refused by the server, failed response checks, could
+  not reach the server, and files written but the run not finished (with the files listed), so a
+  script or an agent can tell what went wrong.
 
 ### 4.11 Built for agents
 
@@ -2774,6 +2775,8 @@ own changes are in `CHANGELOG.md`.
   so the deploy tool cannot silently stop hearing of changes, unless an index in the same change
   lists them, which is how an index moves to another folder level. Decided in milestone 6's
   phase 2 review.
+  The client gains a fifth exit code for files written but a run not finished (a rename or
+  the index failed), listing them (F54). Found in milestone 6's phase 3 review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
