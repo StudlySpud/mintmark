@@ -637,3 +637,4 @@ each too-broad range.
   to stay inside it. If the binary's growth makes it fail, that is a product-spec decision then
   (milestone 4 phase 9 review note), not a reason to weaken the test.
 - Versions stay at those pinned: SOPS 3.13.3, age 1.4.0, Go as in `go.mod`.
+
