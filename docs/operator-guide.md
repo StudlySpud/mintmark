@@ -201,11 +201,15 @@ choices, equally supported:
   takes the client's address from `X-Forwarded-For`:
 
   ```yaml
-  trusted_proxies: [172.18.0.0/16]        # the proxy's network: never 0.0.0.0/0
+  trusted_proxies: [172.18.0.5/32]        # the proxy's own address: never 0.0.0.0/0
   ```
 
-  A range wider than /8 (IPv4) or /16 (IPv6) is refused: any client could then claim any address
-  and escape the per-address limit.
+  List the proxy's own address, not its network. Everything inside a listed range may choose the
+  client address the minter records and limits by, and a whole Docker network includes its
+  gateway (`172.18.0.1`), the address Docker uses for connections to a published port. Give the
+  proxy a fixed address on a network of its own with the minter (Compose `ipv4_address`). A range
+  wider than /8 (IPv4) or /16 (IPv6) is refused: any client could then claim any address and
+  escape the per-address limit.
 
 The minter always serves at `/`. To serve it under a prefix such as `/mintmark/`, have the proxy
 strip it:
@@ -240,6 +244,10 @@ The minter accepts at most 256 open connections, shared by every client, and 32 
 progress. One client holding many idle keep-alive connections can make others wait, so where the
 minter faces an untrusted network, have the reverse proxy limit connections per client too.
 
+Native TLS suits a LAN or VPN, or a tunnel that forwards only `/v1/*`. Do not open the minter's
+own port to the internet: `/readyz` would be public and nothing would limit connections per
+client. To reach the minter from the internet, put a reverse proxy or tunnel in front.
+
 ### Behind a chain of proxies
 
 A common chain from the internet is Cloudflare, then a tunnel (Cloudflare Tunnel or Pangolin),
@@ -261,8 +269,18 @@ client address, which its per-address limit and audit lines need:
    }
    ```
 
-   Trust `CF-Connecting-IP` only on a route nothing but the tunnel can reach, or anyone could
-   set it. Check your proxy's documentation for the exact setting.
+   Check your proxy's documentation for the exact setting.
+3. **The tunnel's public entrance must accept connections only from Cloudflare.** Anyone who
+   reaches it some other way can set `CF-Connecting-IP` to any address: they choose the address
+   your audit lines record, and by sending wrong tokens with an agent's address they can lock
+   that agent out. Cloudflare hides the entrance's address but does not stop anyone who finds it,
+   and scanners find servers by their certificates.
+   - **Cloudflare Tunnel** needs nothing: the tunnel dials out, so it has no public entrance.
+   - **Pangolin** runs on a server with public ports 80 and 443. Firewall them to Cloudflare's
+     published IP ranges (<https://www.cloudflare.com/ips/>, which change now and then, so
+     update the rule), or use Cloudflare's Authenticated Origin Pulls, or have Pangolin's Traefik
+     trust forwarded headers only from those ranges. Without one of these, the client address
+     the minter sees is whatever the sender chose.
 
 Keep that on-site reverse proxy even when the tunnel could reach the minter directly (a Pangolin
 or Newt target, say): connecting straight to the minter, the tunnel would be the trusted hop and
@@ -280,6 +298,12 @@ says this has happened.
   `mintmark healthcheck`: healthy while the minter is ready. It ignores warnings, with one
   exception: with native TLS it also fails once the certificate has expired, since clients would
   refuse it, so the container turns unhealthy even though `/readyz` still answers `200`.
+  With native TLS it also checks that the minter serves the certificate in `cert_file`. When a
+  renewal writes files the minter refuses (`tls_reload_refused` or a refused `config_reload` in
+  its log), the minter keeps serving the old certificate and agents notice nothing, but the
+  container turns unhealthy until the files are fixed. That is on purpose: it is the alert that
+  the renewal failed. Restarting does not help, because the minter would refuse to start on the
+  broken files; fix them, and the next check clears it.
 - **Gatus** (or any HTTP monitor) on the minter's LAN address: two endpoints on `/readyz`, one
   for readiness, one for warnings.
 
@@ -602,7 +626,15 @@ one harmless `policy_rejected`; the next check, once both are in place, loads th
 
 **If it is refused:** `tls_reload_refused` names the reason (the pair does not match, the
 certificate is expired or not yet valid, the key is readable by group or others) and the minter
-keeps serving the old pair. Fix the files; the next check loads them. A tool that rewrites the
+keeps serving the old pair. Docker and Komodo show the container unhealthy meanwhile, because
+the healthcheck finds the minter serving a certificate other than the one in the file: that is
+the alert, not a fault. Do not restart it (it would refuse to start on the broken files). Fix the
+files; the next check loads them and the container turns healthy again.
+
+**If you changed the paths:** pointing `tls.cert_file` and `tls.key_file` in `mintmark.yaml` at
+new files is checked as a whole. If the new pair does not load, the minter logs `config_reload`
+`refused` with the reason, keeps both the old configuration and the old pair, and tries again at
+each check until the files or the paths are fixed. A tool that rewrites the
 certificate and then the key in place can cause one harmless `tls_reload_refused` ("does not
 match") between the two writes, followed by `tls_reloaded` at the next check; writing new files
 and renaming them, as above, avoids it.
@@ -656,7 +688,10 @@ alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,m
 
 A seal is judged at its signed `sealed_at` and an approval at its `accepted_at`, so those made
 before that date stay valid; the policy and `.sops.yaml` are judged at the current time. On the minter, remove the key:
-`docker exec mintmark mintmark operator-key remove <fingerprint>`.
+`docker exec mintmark mintmark operator-key remove <fingerprint>`. If the key signed the policy
+the minter serves, the command warns that the minter will stop minting within 30 seconds: re-sign
+and deploy the policy with another key first. It looks for the policy at `/config/policy.yaml`
+and `/repo/.mintmark/policy.yaml`; name another with `--policy`.
 
 **How to tell it worked:** `mintmark policy check --data-dir <data dir>` and `mintmark verify`
 pass; `mintmark verify --signed-by <old fingerprint>` lists only seals and approvals made before
@@ -739,8 +774,8 @@ count again:
    in the base, CI treats it as first setup and accepts any `serial`.
 3. **On each minter**, remove `policy-state.json` from its data directory, the record of the
    greatest `serial` it has loaded, for example `docker exec <container> rm /data/policy-state.json`.
-   Then restart the minter, so it loads the policy again with no record (a reload loads only
-   changed files, and the record is not one of them). It logs
+   Within 30 seconds (or at once with `docker kill --signal HUP <container>`) the minter loads
+   the policy again with no record, since it keeps retrying a policy it refused. It logs
    `policy_serial_first` with the policy's `serial` and hash. Check both against the repository
    (`sha256sum .mintmark/policy.yaml`) before you rely on it.
 

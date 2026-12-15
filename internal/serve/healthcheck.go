@@ -59,7 +59,10 @@ func Healthcheck(ctx context.Context, configPath string, timeout time.Duration) 
 		return false, "unreachable: " + exp.Error()
 	}
 	if errors.Is(err, errOtherCert) {
-		return false, fmt.Sprintf("unreachable: %v (a renewal not yet picked up clears within 30 s)", errOtherCert)
+		// Unhealthy on purpose: a renewal the minter refused shows here, where the operator
+		// looks, rather than only at expiry (final review J1, operator 2026-12-15).
+		return false, fmt.Sprintf("unreachable: %v: the minter refused the new certificate files or has not loaded them yet; "+
+			"see tls_reload_refused or config_reload in its log (a renewal not yet loaded clears within 30 s)", errOtherCert)
 	}
 	if err != nil {
 		return false, fmt.Sprintf("unreachable: %s did not answer within %s or refused the connection", addr, timeout)

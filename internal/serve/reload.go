@@ -17,6 +17,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"github.com/StudlySpud/mintmark/internal/tlskey"
 )
 
 // reloadEvery is how often the minter checks its files for a change (F30, FR-012).
@@ -30,6 +31,8 @@ const maxHashed = 4 << 20
 // loop starts, and only the loop touches it afterwards.
 type reloadMemory struct {
 	cfgSeen     string       // hash of mintmark.yaml as last read
+	cfgTLSRetry bool         // that content was refused for its TLS files: try them each pass
+	cfgTLSError string       // the TLS refusal of that content last logged, logged once
 	trustSeen   []hashedFile // the trust inputs as last read
 	trustLoaded bool         // those inputs loaded; false: the loop tries them again each pass
 	trustFailed string       // the trust failure last logged (inputs and reasons), logged once
@@ -146,10 +149,13 @@ func (s *Server) reloadConfig() {
 	if err != nil {
 		h = "unreadable: " + err.Error()
 	}
-	if h == s.rl.cfgSeen {
+	if h == s.rl.cfgSeen && !s.rl.cfgTLSRetry {
 		return // unchanged: nothing reloaded, nothing logged
 	}
-	s.rl.cfgSeen = h
+	if h != s.rl.cfgSeen {
+		s.rl.cfgTLSError = ""
+	}
+	s.rl.cfgSeen, s.rl.cfgTLSRetry = h, false
 	var cfg *config.Config
 	if err == nil {
 		cfg, err = parseConfig(path, data)
@@ -164,9 +170,35 @@ func (s *Server) reloadConfig() {
 			F("reason", "these settings change only when the minter restarts; the configuration in force is kept whole until then"))
 		return
 	}
+	// New TLS file paths: the pair they name is part of the configuration, so it is loaded
+	// first and a pair that fails refuses the whole configuration (final review M1). The files
+	// can be fixed without the configuration changing, so a refused pair is tried each pass.
+	var pair *tlskey.Pair
+	if cur := s.pair.Load(); cur != nil && cfg.TLS != nil && (cfg.TLS.CertFile != cur.CertFile || cfg.TLS.KeyFile != cur.KeyFile) {
+		p, err := tlskey.Load(cfg.TLS.CertFile, cfg.TLS.KeyFile, s.clock.Now())
+		if err != nil {
+			s.rl.cfgTLSRetry = true
+			if errors.Is(err, tlskey.ErrChanged) || err.Error() == s.rl.cfgTLSError {
+				return // a renewal landing, or a refusal already logged
+			}
+			s.rl.cfgTLSError = err.Error()
+			s.log.Audit(config.LevelWarn, "config_reload", F("outcome", "refused"), F("files", []string{path}),
+				F("reason", "tls: "+err.Error()), F("serving_sha256", cur.Summary.SHA256),
+				F("action", "the configuration and the certificate in force are kept; fix the TLS files and the next check applies it"))
+			return
+		}
+		pair = p
+	}
+	s.rl.cfgTLSError = ""
 	s.log.Audit(config.LevelInfo, "config_reload", F("outcome", "applied"), F("files", []string{path}))
 	s.cfg.Store(cfg)
 	s.log.SetLevel(cfg.LogLevel)
+	if pair != nil {
+		s.pair.Store(pair)
+		s.rl.tlsFailed = ""
+		s.log.Audit(config.LevelInfo, "tls_reloaded", tlsFields(pair)...)
+		s.warnTLSExpiry(true)
+	}
 }
 
 // reloadTrust loads changed trust files through startup's own load (FR-009). Success puts the

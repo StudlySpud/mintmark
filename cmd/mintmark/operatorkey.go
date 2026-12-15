@@ -12,6 +12,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/serve"
 	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
 )
@@ -22,11 +23,15 @@ func init() {
 
 const operatorKeyUsage = `usage: mintmark operator-key add [--data-dir <dir>] [--name <principal>] "<public key line>"
        mintmark operator-key list [--data-dir <dir>] [--json]
-       mintmark operator-key remove [--data-dir <dir>] <fingerprint>
+       mintmark operator-key remove [--data-dir <dir>] [--policy <file>] <fingerprint>
 
 Manages the operator keys a minter trusts, in <data-dir>/operator_signers (default /data), run
 inside the minter's container (F40). Runbook: docs/operator-guide.md, "Adding or retiring an
-operator key".`
+operator key".
+
+remove warns when the key signed the policy in force (--policy, or by default the minter's
+/config/policy.yaml and /repo/.mintmark/policy.yaml where present): the minter then stops
+minting within 30 seconds until a policy signed by another trusted key is deployed (F41).`
 
 // defaultDataDir is the minter container's data directory (N24).
 const defaultDataDir = "/data"
@@ -44,11 +49,14 @@ func runOperatorKey(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, "mintmark operator-key", operatorKeyUsage, "unknown subcommand %q", sub)
 	}
 	fs := flag.NewFlagSet("mintmark operator-key "+sub, flag.ContinueOnError)
-	var dataDir, name onceString
+	var dataDir, name, policyPath onceString
 	var jsonOut onceBool
 	fs.Var(&dataDir, "data-dir", "the minter's data directory")
 	if sub == "add" {
 		fs.Var(&name, "name", "the operator's name (principal)")
+	}
+	if sub == "remove" {
+		fs.Var(&policyPath, "policy", "the signed policy the minter serves, to warn if this key signed it")
 	}
 	if sub == "list" {
 		fs.Var(&jsonOut, "json", "machine-readable output")
@@ -104,6 +112,7 @@ func runOperatorKey(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "removed key %s from %s\n", rest[0], path)
 		recordAdmin(stderr, fs.Name(), dir, "operator_key_removed", audit.F("key_name", keyName), audit.F("fingerprint", rest[0]),
 			audit.F("source", "command"))
+		warnIfPolicySigner(stderr, rest[0], policyPath)
 		if ss, err := signers.Load(path); err == nil && len(ss) == 0 {
 			fmt.Fprintln(stderr, "warning: no operator key remains, so a minter with this data directory accepts no policy and serves nothing (F41). Add one with mintmark operator-key add.")
 		}
@@ -162,4 +171,54 @@ func keyNameOf(path, fp string) string {
 		}
 	}
 	return ""
+}
+
+// policyCandidates are where the minter's policy usually is, checked by operator-key remove
+// when --policy is not given: serve's default, and the repository mount of product spec 7.4.
+var policyCandidates = []string{serve.DefaultPolicy, "/repo/.mintmark/policy.yaml"}
+
+// warnIfPolicySigner warns when the key with fingerprint fp signed the policy in force, since
+// removing it makes the minter refuse every mint within one reload check (F41, FR-009). The
+// signature names its own public key, so no verification is needed for a warning. A policy
+// named with --policy that cannot be checked is reported; a missing default is not.
+func warnIfPolicySigner(stderr io.Writer, fp string, policyPath onceString) {
+	paths := policyCandidates
+	if policyPath.set {
+		paths = []string{policyPath.value}
+	}
+	for _, p := range paths {
+		signer, err := policySignerOf(p)
+		if err != nil {
+			if policyPath.set {
+				fmt.Fprintf(stderr, "warning: cannot check whether this key signed %s: %v\n", p, err)
+			}
+			continue
+		}
+		if signer == fp {
+			fmt.Fprintf(stderr, "warning: this key signed the policy in force (%s); the minter will stop minting within 30 seconds until a policy signed by another trusted key is deployed. Runbook: docs/operator-guide.md, \"Adding or retiring an operator key\".\n", p)
+			return
+		}
+	}
+}
+
+// policySignerOf is the fingerprint of the key in the signature of the policy at path.
+func policySignerOf(path string) (string, error) {
+	f, err := os.Open(path + ".sig")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	armored, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil {
+		return "", err
+	}
+	blob, err := sshsig.Unarmor(armored)
+	if err != nil {
+		return "", err
+	}
+	sig, err := sshsig.ParseSignature(blob)
+	if err != nil {
+		return "", err
+	}
+	return sshsig.Fingerprint(sig.PublicKey), nil
 }

@@ -19,7 +19,7 @@ request body, header value or private key, at any level (N2).
 | `config_reload`, `policy_rejected`, `tls_reloaded`, `tls_reload_refused` | yes | yes | |
 | `audit_file_large` (once a day while over 100 MB) | yes | yes | |
 | `attempt`, `attempts_summary` | yes | | yes |
-| everything else (`ready`, `not_ready`, `http_error`, `tls_loaded`, `tls_certificate_expiring`, ...) | yes | | |
+| everything else (`ready`, `not_ready`, `http_error`, `reload_failed`, `tls_loaded`, `tls_certificate_expiring`, ...) | yes | | |
 
 ## Shapes
 

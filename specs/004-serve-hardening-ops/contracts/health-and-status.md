@@ -38,7 +38,7 @@
   serving certificate expires within 14 days. A warning never makes the status `503`.
 - Monitoring (operator guide): readiness is `[STATUS] == 200`; warnings are a second Gatus
   endpoint on the same URL with `len([BODY].warnings) == 0`. Docker and Komodo show
-  `mintmark healthcheck`, which ignores warnings.
+  `mintmark healthcheck`, which ignores warnings except an expired certificate.
 
 ## `mintmark minter-status`
 

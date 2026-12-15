@@ -88,7 +88,9 @@ func TestHealthcheck_US1_TLSPinnedLeaf(t *testing.T) {
 	if err := os.WriteFile(p, []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := hc(p); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "unreachable: the minter serves a certificate other than the configured cert_file") {
+	// Unhealthy, saying why: a refused renewal shows where the operator looks (final review J1).
+	if r := hc(p); r.Code != 1 || !strings.HasPrefix(string(r.Stderr), "unreachable: the minter serves a certificate other than the configured cert_file") ||
+		!strings.Contains(string(r.Stderr), "refused the new certificate files") || !strings.Contains(string(r.Stderr), "tls_reload_refused") {
 		t.Fatalf("another certificate: %d %s", r.Code, r.Stderr)
 	}
 }

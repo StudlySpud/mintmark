@@ -48,7 +48,8 @@ Answered from memory, so a monitor may poll it as often as it likes. `200` when 
   serving certificate expires within 14 days. A warning never makes the status `503`.
 - Monitoring ([operator guide](../operator-guide.md)): readiness is `[STATUS] == 200`; warnings
   are a second Gatus endpoint on the same URL with `len([BODY].warnings) == 0`. Docker and Komodo
-  show `mintmark healthcheck` ([mintmark-config.md](mintmark-config.md)), which ignores warnings.
+  show `mintmark healthcheck` ([mintmark-config.md](mintmark-config.md)), which ignores warnings
+  except an expired certificate.
 
 ## `mintmark minter-status`
 

@@ -1672,8 +1672,9 @@ repository: acme/infra   # the repository whose signed policy it serves (F86)
 listen: ":8080"
 
 # Requests arriving from these addresses may set X-Forwarded-For / X-Forwarded-Proto.
-# From anywhere else those headers are ignored.
-trusted_proxies: ["10.0.0.0/8"]
+# From anywhere else those headers are ignored. List the reverse proxy's own address:
+# everything in a listed range may choose the client address the minter records.
+trusted_proxies: ["10.0.0.5/32"]
 
 # Optional native TLS, for use without a reverse proxy.
 # tls: { cert_file: /config/tls.crt, key_file: /config/tls.key }
@@ -2727,6 +2728,10 @@ own changes are in `CHANGELOG.md`.
   milestone 5's phase 5 review. The reference compose entry (7.4) mounts directories, the repository
   read-only at `/repo` with the policy read from there, since a file replaced under a single-file
   mount is never seen by a reload (F30). Found while documenting milestone 5.
+  The `trusted_proxies` example in 6.2 names the proxy's single address rather than a whole
+  network, since everything in a listed range may choose the client address (N5). A reload that
+  points `tls` at new files loads them before applying anything, and is refused as a whole if
+  they do not load (F30). Found in milestone 5's final review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

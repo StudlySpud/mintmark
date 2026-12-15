@@ -310,3 +310,47 @@ func TestTLS_FR004_GoDefaults(t *testing.T) {
 		}
 	}
 }
+
+// TestTLS_M1_NewPathsRefusedWhole: a configuration that points tls at new files whose pair fails
+// is refused as a whole (FR-008): config_reload says refused with the TLS cause, once; the
+// previous configuration and pair stay in force. Once the files are fixed, with the configuration
+// unchanged, the next check applies both together (final review M1).
+func TestTLS_M1_NewPathsRefusedWhole(t *testing.T) {
+	s := newTLSSetup(t, testkit.TLSOptions{})
+	m := s.start()
+	dir2 := t.TempDir()
+	bad := s.ca.Issue(t, dir2, testkit.TLSOptions{MismatchedKey: true})
+	moved := strings.NewReplacer(s.pair.CertFile, bad.CertFile, s.pair.KeyFile, bad.KeyFile).Replace(s.f.config)
+	m.WriteConfig(moved + "log:\n  level: warn\n")
+	ev := hup(t, m, "config_reload")
+	if r, _ := ev["reason"].(string); ev["outcome"] != "refused" || !strings.Contains(r, "does not match the certificate") ||
+		ev["serving_sha256"] != s.pair.SHA256 {
+		t.Fatalf("config_reload: %v, want refused for the TLS pair", ev)
+	}
+	if got := s.served(t, m); got != s.pair.SHA256 {
+		t.Errorf("serving %s after a refused configuration, want the previous %s", got, s.pair.SHA256)
+	}
+	// The pair in force is not refused again: the configuration naming it is still in force.
+	if len(m.LogLinesOf("tls_reload_refused")) != 0 {
+		t.Errorf("the previous pair was rechecked as refused: %v", m.LogLinesOf("tls_reload_refused"))
+	}
+	n := len(m.LogLinesOf("config_reload"))
+	m.Signal(syscall.SIGHUP)
+	time.Sleep(time.Second)
+	if got := len(m.LogLinesOf("config_reload")); got != n {
+		t.Errorf("the same refusal was logged again (%d lines, want %d)", got, n)
+	}
+	// Fix the files only: the configuration's content is unchanged, and the next check applies it.
+	good := s.ca.Issue(t, dir2, testkit.TLSOptions{})
+	ev = hup(t, m, "config_reload")
+	if ev["outcome"] != "applied" {
+		t.Fatalf("config_reload after fixing the files: %v", ev)
+	}
+	if tl := m.WaitLog("tls_reloaded", 0, hupWait); tl["sha256"] != good.SHA256 {
+		t.Fatalf("tls_reloaded: %v, want %s", tl, good.SHA256)
+	}
+	if got := s.served(t, m); got != good.SHA256 {
+		t.Errorf("serving %s, want the new %s", got, good.SHA256)
+	}
+	noKeyInLog(t, m, s.pair.KeyFile, bad.KeyFile)
+}

@@ -93,7 +93,10 @@ neither parsed nor logged; a failure is logged once per distinct content.
 1. **`mintmark.yaml`**: parsed as at startup. A change to a field that needs a restart (above) →
    `config_reload` with `outcome: needs_restart`, everything kept. Invalid → `outcome: refused`,
    everything kept. Valid → `outcome: applied`; the log level, limits and trusted proxies act at
-   once.
+   once. When the new configuration points `tls` at other files, that pair is loaded first (as
+   in step 5a); if it does not load, the whole configuration is refused (`outcome: refused`,
+   `reason` starting `tls:`), the old configuration and pair stay in force, and each check tries
+   again until the files or the paths are fixed.
 2. **TLS pair**, with `tls`: a changed pair is loaded as in step 5a → `tls_reloaded`; a broken
    pair, one not yet valid or expired, is refused, keeping the pair in use →
    `tls_reload_refused`. Handshakes after a reload use the new pair; open connections keep
@@ -118,7 +121,9 @@ Asks the minter on this machine for `GET /readyz`, for the image's `HEALTHCHECK`
 `curl` needed). It calls `listen`'s IP address when it names one, else loopback (`::1` for `::`,
 `127.0.0.1` otherwise). `--config` as `serve`; `--timeout` 5s, at most 1m. With `tls` it speaks
 HTTPS and trusts exactly the certificate in `cert_file`, whatever its names (it never reads the
-key), and fails once that certificate has expired. Prints one line, `ready`,
+key), and fails once that certificate has expired. When the minter serves another certificate
+(it refused new files, or has not loaded them yet), it reports `unreachable` and says so; a
+refused renewal keeps it failing until the files are fixed, which is the alert. Prints one line, `ready`,
 `not ready: <failing checks> (…)` or `unreachable: <cause>`, and exits 0 when ready, 1 when not
 ready or unreachable, 2 on bad flags. Warnings do not change the exit status.
 
@@ -147,7 +152,9 @@ to `audit.jsonl` or `attempts.jsonl`, and the shapes milestone 5 added (`attempt
 `tls_reload_refused`, `tls_certificate_expiring`, `audit_file_large`, `audit_write_failed`,
 `mint_rate_limited_summary` and the admin echoes), are in [audit-log.md](audit-log.md). Events:
 `signing_key_generated`, `not_ready`, `ready`, `policy_serial_first`, `token_store_unreadable`,
-`token_store_readable`, `token_usage_unwritable`, `http_error` (Go's HTTP server reported a
+`token_store_readable`, `token_usage_unwritable`, `reload_failed` (level `error`, a fixed
+`reason`: a reload check failed unexpectedly, and the configuration and trust in force are kept;
+the next check runs as usual), `http_error` (Go's HTTP server reported a
 problem on a connection; its text, which may hold what the client sent, is not logged; at most
 one line per 10 seconds, the next carrying a `suppressed` count), `mint` (fields of N18:
 `request_id`, `outcome`, `token_id`, `token_name`, `host`, `service`, `secrets` with `name`,
