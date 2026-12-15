@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/tokens"
@@ -36,6 +37,8 @@ type Server struct {
 	clock clock.Clock
 
 	rl reloadMemory // what the reload loop last saw; startup and the loop only (reload.go)
+
+	attempts *audit.Summariser // refused attempts per address per minute (auth.go)
 }
 
 // Fixed HTTP limits until milestone 5 makes them configurable (research R7).
@@ -86,6 +89,9 @@ func (s *Server) serve(ctx context.Context, l net.Listener, hup <-chan os.Signal
 	uctx, stopUsage := context.WithCancel(ctx)
 	defer stopUsage()
 	go s.usage.run(uctx, usageFlushEvery)
+	summariesDone := make(chan struct{})
+	go func() { defer close(summariesDone); s.runSummaries(uctx) }()
+	defer func() { stopUsage(); <-summariesDone }()
 	// The reload loop stops before shutdown clears the trust, so the two never race.
 	rctx, stopReload := context.WithCancel(ctx)
 	reloadDone := make(chan struct{})

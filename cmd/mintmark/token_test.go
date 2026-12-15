@@ -439,3 +439,72 @@ func TestToken_WritableStoreRefused(t *testing.T) {
 		t.Fatal("a writable store was rewritten")
 	}
 }
+
+// auditEvents reads the data directory's audit.jsonl strictly.
+func auditEvents(t *testing.T, data string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(data, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(l), &v); err != nil {
+			t.Fatalf("audit line is not JSON: %q", l)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// TestTokenCmd_US5_AC2_AuditEvents: create, rotate, revoke and revoke --all each append one
+// event to audit.jsonl, source command, naming ids, names and hosts, never a token or a hash
+// (N19, N20; milestone 5 FR-017).
+func TestTokenCmd_US5_AC2_AuditEvents(t *testing.T) {
+	e := newTokenEnv(t)
+	a := createdID(t, e.create(t, "--name", "agent-a", "--hosts", "app-host-01"))
+	r := e.rotate(t, "agent-a")
+	wantCode(t, r, 0, "rotate")
+	a2 := createdID(t, r)
+	b := createdID(t, e.create(t, "--name", "agent-b", "--hosts", "app-host-02"))
+	c := createdID(t, e.create(t, "--name", "agent-c", "--hosts", "app-host-01"))
+	wantCode(t, mm(t, "token", "revoke", "--data-dir", e.data, b), 0, "revoke")
+	wantCode(t, mm(t, "token", "revoke", "--all", "--yes", "--data-dir", e.data), 0, "revoke --all")
+
+	ev := auditEvents(t, e.data)
+	want := []struct{ event, id string }{{"token_created", a}, {"token_rotated", a2}, {"token_created", b},
+		{"token_created", c}, {"token_revoked", b}, {"tokens_revoked_all", ""}}
+	if len(ev) != len(want) {
+		t.Fatalf("%d events, want %d: %v", len(ev), len(want), ev)
+	}
+	for i, w := range want {
+		if ev[i]["event"] != w.event || ev[i]["source"] != "command" || (w.id != "" && ev[i]["token_id"] != w.id) {
+			t.Errorf("event %d: %v, want %s for %s", i, ev[i], w.event, w.id)
+		}
+	}
+	if ev[0]["token_name"] != "agent-a" || asJSON(ev[0]["hosts"]) != `["app-host-01"]` || ev[0]["expires"] == nil {
+		t.Errorf("token_created fields: %v", ev[0])
+	}
+	if ev[1]["replaced_token_id"] != a {
+		t.Errorf("token_rotated does not name the token it replaced: %v", ev[1])
+	}
+	if ev[5]["count"] != float64(2) || asJSON(ev[5]["token_ids"]) != asJSON([]string{a2, c}) {
+		t.Errorf("tokens_revoked_all: %v", ev[5])
+	}
+	raw := mustReadFile(t, filepath.Join(e.data, "audit.jsonl"))
+	testkit.CheckNoLeak(t, raw)
+	for _, tk := range e.store(t).Tokens {
+		if strings.Contains(string(raw), tk.SHA256) {
+			t.Fatal("a token hash is in audit.jsonl")
+		}
+	}
+	if fi, _ := os.Stat(filepath.Join(e.data, "audit.jsonl")); fi.Mode().Perm() != 0o600 {
+		t.Errorf("audit.jsonl mode %04o", fi.Mode().Perm())
+	}
+}
+
+func asJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

@@ -175,18 +175,26 @@ func TestServe_5_4_OneUnauthorizedForAll(t *testing.T) {
 	if !authenticated(t, m, good) {
 		t.Fatal("the good token was refused")
 	}
-	m.WaitEvents("mint", len(cases)+1)
+	m.WaitEvents("mint", 1)
+	m.WaitEvents("attempt", len(cases))
+	// Each refusal is one refused attempt (milestone 5 FR-016), on stdout and in attempts.jsonl,
+	// never a mint line.
 	refused := 0
-	for _, l := range logLines(t, m, "mint") {
+	for _, l := range logLines(t, m, "attempt") {
 		if l["error"] == "unauthorized" {
 			refused++
-			if l["reason"] == "" || l["request_id"] == nil {
-				t.Errorf("a refusal logged without its reason or request id: %v", l)
+			if l["reason"] == "" || l["request_id"] == nil || l["path"] != "/v1/mint" {
+				t.Errorf("a refusal logged without its reason, request id or path: %v", l)
 			}
 		}
 	}
-	if refused != len(cases) {
-		t.Errorf("%d unauthorized mint lines for %d refused requests (N18: one each):\n%s", refused, len(cases), m.Output())
+	if refused != len(cases) || len(m.AttemptLines()) != len(cases) {
+		t.Errorf("%d attempt lines, %d in attempts.jsonl, for %d refused requests (N18: one each):\n%s", refused, len(m.AttemptLines()), len(cases), m.Output())
+	}
+	for _, l := range logLines(t, m, "mint") {
+		if l["error"] == "unauthorized" {
+			t.Errorf("a refused attempt logged as a mint: %v", l)
+		}
 	}
 	m.Stop()
 	out := m.Output()

@@ -35,11 +35,20 @@ request body, header value or private key, at any level (N2).
 ```
 
 `client` is the address, or the /64 for IPv6, or `other` when more than 10,000 addresses were
-seen in the minute. `path` is one of the routed paths, or `other`.
+seen in the minute. `path` is one of the routed paths, or `other`. An `attempt` names
+`token_id` (after `error`) when the token's id exists in the store but the token was refused
+(wrong secret, revoked, expired). `error` is `unauthorized`, or `not_ready` while the token store
+cannot be read; phase 5 adds `rate_limited`.
 
 Admin events carry: `token_id`, `token_name`, `hosts`, `expires` (create, rotate with
 `replaced_token_id`); `token_id`, `token_name` (revoke); `count` (revoke all); `key_name`,
 `fingerprint` (operator keys); and `source`: `command` in the file, `seen_by_minter` on stdout.
+`tokens_revoked_all` also lists `token_ids`. The minter's echo calls a new token with the name of
+one revoked in the same check a rotation, and several revoked at once leaving none active a
+revoke-all.
+
+`audit_file_large`: `file`, `size_bytes`, `action`. `audit_write_failed` (stdout only, level
+`error`): `file`, `error` (`no space left`, `permission denied` or `write failed`), `action`.
 
 `config_reload`: `outcome` (`applied`, `refused`, `needs_restart`), `files` changed, and for
 trust: `serial`, `policy_sha256`, `sops_config_sha256`, signers; for refusals `reason`.

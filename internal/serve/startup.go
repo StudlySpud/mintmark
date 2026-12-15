@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
+	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/sign"
@@ -148,7 +149,8 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	if err != nil {
 		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
 	}
-	s := &Server{log: log, key: key, opts: o, lock: lock, clock: clock.Real{},
+	log.SetRecordDir(o.DataDir)
+	s := &Server{log: log, key: key, opts: o, lock: lock, clock: clock.Real{}, attempts: audit.NewSummariser(),
 		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
 	s.cfg.Store(cfg)
 	s.rl.cfgSeen = contentHash(cfgData)
@@ -157,6 +159,10 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	// 8. The token store: unreadable is logged now, and checked again on every request.
 	_, err = s.tokens.Get()
 	s.noteStore(err)
+	// The reload loop's first views: admin changes before now are not echoed, and an
+	// oversized audit file is reported at once.
+	s.rl.admin, _ = s.readAdmin()
+	s.checkAuditSize()
 	return s, l, nil
 }
 

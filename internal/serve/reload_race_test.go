@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/testkit"
@@ -78,7 +79,8 @@ func newInProcess(t *testing.T) *inProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{log: log, key: key, opts: o, clock: clock.Real{}, tokens: tokens.NewCache(data), usage: newUsageRecorder(data, log)}
+	s := &Server{log: log, key: key, opts: o, clock: clock.Real{}, tokens: tokens.NewCache(data), usage: newUsageRecorder(data, log),
+		attempts: audit.NewSummariser()}
 	s.cfg.Store(cfg)
 	s.rl.cfgSeen = contentHash(mustReadFile(t, cfgPath))
 	s.loadTrust()
@@ -259,6 +261,51 @@ func TestReload_L1_InterruptedPassRetried(t *testing.T) {
 	defer held.release()
 	if held.loaded.Policy.Serial != 2 {
 		t.Fatalf("serial in force after the retry: %d, want 2:\n%s", held.loaded.Policy.Serial, ip.logs.String())
+	}
+	s.swapTrust(nil)
+}
+
+// TestServe_SizeGuard_AuditFileLarge: past 100,000,000 bytes, audit.jsonl gets audit_file_large
+// on stdout and in the file once a day while it stays that large, and nothing is deleted
+// (approved 2026-12-14).
+func TestServe_SizeGuard_AuditFileLarge(t *testing.T) {
+	ip := newInProcess(t)
+	s := ip.s
+	dir := s.opts.DataDir
+	s.log.SetRecordDir(dir)
+	fake := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	s.clock = fake
+	count := func() int { return strings.Count(ip.logs.String(), `"event":"audit_file_large"`) }
+	s.reloadPass()
+	if count() != 0 {
+		t.Fatal("warned about a small file")
+	}
+	p := filepath.Join(dir, audit.AuditFile)
+	if err := os.Truncate(p, auditLargeAt+1); err != nil { // sparse: no 100 MB written
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, auditLargeAt+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.reloadPass()
+	if count() != 1 || s.rl.auditLarge != auditLargeAt+1 {
+		t.Fatalf("after the first large check: %d warnings, size %d", count(), s.rl.auditLarge)
+	}
+	fake.Advance(23 * time.Hour)
+	s.reloadPass()
+	if count() != 1 {
+		t.Fatal("warned twice in a day")
+	}
+	fake.Advance(time.Hour)
+	s.reloadPass()
+	if count() != 2 {
+		t.Fatalf("%d warnings a day later, want 2", count())
+	}
+	fi, err := os.Stat(p)
+	if err != nil || fi.Size() <= auditLargeAt {
+		t.Fatalf("the audit file was trimmed: %v %v", fi, err)
 	}
 	s.swapTrust(nil)
 }

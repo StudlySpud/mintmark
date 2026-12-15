@@ -34,6 +34,10 @@ type reloadMemory struct {
 	trustLoaded bool         // those inputs loaded; false: the loop tries them again each pass
 	trustFailed string       // the trust failure last logged (inputs and reasons), logged once
 	inForce     keptTrust    // the trust in force, for policy_rejected; zero when none
+
+	admin       adminSnapshot // the token store and operator keys as last seen (adminecho.go)
+	auditLarge  int64         // audit.jsonl's size when past the warning size, else 0
+	auditWarned time.Time     // when audit_file_large was last logged
 }
 
 // keptTrust names the trust in force in a policy_rejected line (phase 3 review L2).
@@ -72,6 +76,17 @@ func (s *Server) reloadPass() {
 	s.reloadConfig()
 	s.reloadTrust()
 	s.checkVouched() // also when no file changed: a valid-before date can pass on its own
+	s.echoAdmin()
+	s.checkAuditSize()
+}
+
+// statFile returns the size of name in dir.
+func statFile(dir, name string) (int64, error) {
+	fi, err := os.Stat(filepath.Join(dir, name))
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
 }
 
 // checkVouched drops the trust in force when the operator keys no longer vouch for a key that
@@ -135,16 +150,16 @@ func (s *Server) reloadConfig() {
 		cfg, err = parseConfig(path, data)
 	}
 	if err != nil {
-		s.log.Warn("config_reload", F("outcome", "refused"), F("files", []string{path}), F("reason", err.Error()),
+		s.log.Audit(config.LevelWarn, "config_reload", F("outcome", "refused"), F("files", []string{path}), F("reason", err.Error()),
 			F("action", "the configuration in force is kept; fix the file and the next check applies it"))
 		return
 	}
 	if fixed := s.config().FixedFieldsDiffer(cfg); len(fixed) > 0 {
-		s.log.Warn("config_reload", F("outcome", "needs_restart"), F("files", []string{path}), F("fields", fixed),
+		s.log.Audit(config.LevelWarn, "config_reload", F("outcome", "needs_restart"), F("files", []string{path}), F("fields", fixed),
 			F("reason", "these settings change only when the minter restarts; the configuration in force is kept whole until then"))
 		return
 	}
-	s.log.Info("config_reload", F("outcome", "applied"), F("files", []string{path}))
+	s.log.Audit(config.LevelInfo, "config_reload", F("outcome", "applied"), F("files", []string{path}))
 	s.cfg.Store(cfg)
 	s.log.SetLevel(cfg.LogLevel)
 }
@@ -188,11 +203,11 @@ func (s *Server) reloadTrust() {
 		} else {
 			fields = append(fields, F("kept", "none: the minter stays not ready"))
 		}
-		s.log.Warn("policy_rejected", fields...)
+		s.log.Audit(config.LevelWarn, "policy_rejected", fields...)
 		return
 	}
 	s.rl.trustFailed = ""
-	s.log.Info("config_reload", F("outcome", "applied"), F("files", nonNil(changed)),
+	s.log.Audit(config.LevelInfo, "config_reload", F("outcome", "applied"), F("files", nonNil(changed)),
 		F("serial", loaded.Policy.Serial), F("policy_sha256", loaded.PolicyAt.SHA256), F("sops_config_sha256", loaded.SopsAt.SHA256),
 		F("policy_signer", loaded.PolicyAt.Signer), F("sops_config_signer", loaded.SopsAt.Signer))
 	if !wasReady {

@@ -93,3 +93,23 @@ func TestOperatorKey_Usage(t *testing.T) {
 		wantCode(t, mm(t, args...), exitCannotRun, name)
 	}
 }
+
+// TestOperatorKey_US5_AC2_AuditEvents: operator-key add and remove each append one event, with
+// the key's name and fingerprint, source command; an add that changes nothing appends none.
+func TestOperatorKey_US5_AC2_AuditEvents(t *testing.T) {
+	data := t.TempDir()
+	k := testkit.NewOperatorKey(t)
+	fp := k.Fingerprint(t)
+	wantCode(t, mm(t, "operator-key", "add", "--data-dir", data, "--name", "alice", k.PublicKey), exitOK, "add")
+	wantCode(t, mm(t, "operator-key", "add", "--data-dir", data, k.PublicKey), exitOK, "add again")
+	wantCode(t, mm(t, "operator-key", "remove", "--data-dir", data, fp), exitOK, "remove")
+	ev := auditEvents(t, data)
+	if len(ev) != 2 {
+		t.Fatalf("%d events, want 2: %v", len(ev), ev)
+	}
+	for i, want := range []string{"operator_key_added", "operator_key_removed"} {
+		if ev[i]["event"] != want || ev[i]["key_name"] != "alice" || ev[i]["fingerprint"] != fp || ev[i]["source"] != "command" {
+			t.Errorf("event %d: %v, want %s of alice %s", i, ev[i], want, fp)
+		}
+	}
+}

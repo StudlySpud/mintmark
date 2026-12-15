@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
@@ -87,13 +88,22 @@ func runOperatorKey(args []string, stdout, stderr io.Writer) int {
 			return exitOK
 		}
 		fmt.Fprintf(stdout, "added %s key %s to %s\n", res.KeyType, res.Fingerprint, path)
+		principal := name.value
+		if principal == "" {
+			principal = signers.DefaultPrincipal
+		}
+		recordAdmin(stderr, fs.Name(), dir, "operator_key_added", audit.F("key_name", principal), audit.F("fingerprint", res.Fingerprint),
+			audit.F("source", "command"))
 		return exitOK
 	case "remove":
+		keyName := keyNameOf(path, rest[0])
 		if err := signers.Remove(path, rest[0]); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
 			return exitFailed
 		}
 		fmt.Fprintf(stdout, "removed key %s from %s\n", rest[0], path)
+		recordAdmin(stderr, fs.Name(), dir, "operator_key_removed", audit.F("key_name", keyName), audit.F("fingerprint", rest[0]),
+			audit.F("source", "command"))
 		if ss, err := signers.Load(path); err == nil && len(ss) == 0 {
 			fmt.Fprintln(stderr, "warning: no operator key remains, so a minter with this data directory accepts no policy and serves nothing (F41). Add one with mintmark operator-key add.")
 		}
@@ -137,4 +147,19 @@ func listOperatorKeys(name, path string, jsonOut bool, stdout, stderr io.Writer)
 		fmt.Fprintf(stdout, "%s  %s  %s  %s\n", k.Fingerprint, k.Type, k.Principal, k.Comment)
 	}
 	return exitOK
+}
+
+// keyNameOf is the principal of the key with fingerprint fp in path, for the audit event of its
+// removal, or "" when it cannot be read.
+func keyNameOf(path, fp string) string {
+	ss, err := signers.Load(path)
+	if err != nil {
+		return ""
+	}
+	for _, s := range ss {
+		if sshsig.Fingerprint(s.PublicKey) == fp {
+			return strings.Join(s.Principals, ",")
+		}
+	}
+	return ""
 }

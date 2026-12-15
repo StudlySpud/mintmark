@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/mint"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/sign"
@@ -35,11 +36,16 @@ type mintEvent struct {
 }
 
 func (s *Server) newMintEvent(r *http.Request, rid string) *mintEvent {
+	return &mintEvent{s: s, start: time.Now(), fields: []Field{F("request_id", rid), F("client", clientAddr(r))}}
+}
+
+// clientAddr is the address the request came from.
+func clientAddr(r *http.Request) string {
 	client, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		client = ""
+		return ""
 	}
-	return &mintEvent{s: s, start: time.Now(), fields: []Field{F("request_id", rid), F("client", client)}}
+	return client
 }
 
 func (e *mintEvent) add(f ...Field) { e.fields = append(e.fields, f...) }
@@ -58,7 +64,7 @@ func (e *mintEvent) done(outcome, errCode string, extra ...Field) {
 	if errCode != "" {
 		fields = append(fields, F("error", errCode))
 	}
-	e.s.log.Info("mint", append(fields, extra...)...)
+	e.s.log.Audit(config.LevelInfo, "mint", append(fields, extra...)...)
 }
 
 // mint answers POST /v1/mint in the order of contract mint-api.md: authentication (401) first,
@@ -85,7 +91,8 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	}()
 	t, ok := s.authenticate(w, r, rid)
 	if !ok {
-		return // authenticate logged the line
+		ev.logged = true // a refused attempt, recorded by authenticate, not a mint (FR-016)
+		return
 	}
 	ev.add(F("token_id", t.ID), F("token_name", t.Name))
 	refuse := func(status int, code, detail string, extra ...Field) {

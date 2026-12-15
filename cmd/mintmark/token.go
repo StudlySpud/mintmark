@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/serve"
 	"github.com/StudlySpud/mintmark/internal/tokens"
@@ -299,6 +300,7 @@ func runTokenCreate(args []string, stdout, stderr io.Writer) int {
 		return exitFailed
 	}
 	showNewToken(stdout, stderr, t, secret, "")
+	recordAdmin(stderr, fs.Name(), dataDir, "token_created", tokenFields(t)...)
 	return exitOK
 }
 
@@ -350,6 +352,7 @@ func runTokenRotate(args []string, stdout, stderr io.Writer) int {
 		return exitFailed
 	}
 	showNewToken(stdout, stderr, t, secret, fmt.Sprintf("replaces: %s, now revoked; a running minter refuses it from its next request\n", oldID))
+	recordAdmin(stderr, fs.Name(), dataDir, "token_rotated", append(tokenFields(t), audit.F("replaced_token_id", oldID))...)
 	return exitOK
 }
 
@@ -475,6 +478,7 @@ func runTokenRevoke(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, fs.Name(), tokenRevokeUsage, "a token id is tok_ and 22 letters or digits, as token list shows")
 	}
 	id := rest[0]
+	var name string
 	err := tokens.Update(dataDir, func(s *tokens.Store) error {
 		t := s.ByID(id)
 		switch {
@@ -485,6 +489,7 @@ func runTokenRevoke(args []string, stdout, stderr io.Writer) int {
 		}
 		now := tokens.Time(time.Now())
 		t.Revoked = &now
+		name = t.Name
 		return nil
 	})
 	if err != nil {
@@ -492,6 +497,7 @@ func runTokenRevoke(args []string, stdout, stderr io.Writer) int {
 		return exitFailed
 	}
 	fmt.Fprintf(stdout, "revoked %s; a running minter refuses it from its next request\n", id)
+	recordAdmin(stderr, fs.Name(), dataDir, "token_revoked", audit.F("token_id", id), audit.F("token_name", name), audit.F("source", "command"))
 	return exitOK
 }
 
@@ -548,7 +554,28 @@ func revokeAll(name, dataDir string, yes bool, stdout, stderr io.Writer) int {
 		return exitFailed
 	}
 	fmt.Fprintf(stdout, "revoked %s: %s; a running minter refuses them from its next request\n", plural(len(revoked), "token"), strings.Join(revoked, ", "))
+	recordAdmin(stderr, name, dataDir, "tokens_revoked_all", audit.F("count", len(revoked)), audit.F("token_ids", revoked), audit.F("source", "command"))
 	return exitOK
+}
+
+// tokenFields are a new token's audit fields: who and what, never the token or its hash (N19).
+func tokenFields(t tokens.Token) []audit.Field {
+	var expires any
+	if t.Expires != nil {
+		expires = t.Expires.UTC().Format(time.RFC3339)
+	}
+	return []audit.Field{audit.F("token_id", t.ID), audit.F("token_name", t.Name), audit.F("hosts", t.Hosts),
+		audit.F("expires", expires), audit.F("source", "command")}
+}
+
+// recordAdmin appends an admin command's audit event to the data directory's audit.jsonl once
+// its change is durable (research R6). The change stands if the append fails; the operator is
+// told the record is missing.
+func recordAdmin(stderr io.Writer, cmd, dataDir, event string, fields ...audit.Field) {
+	if err := audit.Event(dataDir, "info", event, fields...); err != nil {
+		fmt.Fprintf(stderr, "%s: warning: the change was made, but its audit event could not be written to %s (%s)\n",
+			cmd, audit.AuditFile, audit.Kind(err))
+	}
 }
 
 // readAnswer reads one line, at most 256 bytes.

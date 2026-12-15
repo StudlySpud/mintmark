@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/audit"
+	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
@@ -20,15 +22,14 @@ const usageFlushEvery = time.Minute
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rid string) (*tokens.Token, bool) {
 	tok, ok := bearer(r)
 	if !ok {
-		s.unauthorized(w, rid, "", "no Authorization header of one bearer token in the token's form")
+		s.unauthorized(w, r, rid, "", "no Authorization header of one bearer token in the token's form")
 		return nil, false
 	}
 	id, _ := tokens.ParseToken(tok)
 	store, err := s.tokens.Get()
 	s.noteStore(err)
 	if err != nil {
-		s.log.Info("mint", F("request_id", rid), F("outcome", "refused"), F("error", "not_ready"),
-			F("reason", "the token store cannot be read"))
+		s.attempt(r, rid, "not_ready", "", "the token store cannot be read")
 		writeError(w, http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log", rid)
 		return nil, false
 	}
@@ -41,27 +42,23 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rid string
 	now := time.Now()
 	switch {
 	case t == nil:
-		s.unauthorized(w, rid, "", "unknown token id")
+		s.unauthorized(w, r, rid, "", "unknown token id")
 		return nil, false
 	case !matches:
-		s.unauthorized(w, rid, t.ID, "wrong secret for the token id")
+		s.unauthorized(w, r, rid, t.ID, "wrong secret for the token id")
 		return nil, false
 	case t.Status(now) != tokens.Active:
-		s.unauthorized(w, rid, t.ID, "token "+t.Status(now))
+		s.unauthorized(w, r, rid, t.ID, "token "+t.Status(now))
 		return nil, false
 	}
 	s.usage.seen(t.ID, now)
 	return t, true
 }
 
-// unauthorized answers the one 401 of section 5.4 and logs why. tokenID is given only for a
-// token that exists.
-func (s *Server) unauthorized(w http.ResponseWriter, rid, tokenID, reason string) {
-	fields := []Field{F("request_id", rid), F("outcome", "refused"), F("error", "unauthorized")}
-	if tokenID != "" {
-		fields = append(fields, F("token_id", tokenID))
-	}
-	s.log.Info("mint", append(fields, F("reason", reason))...)
+// unauthorized answers the one 401 of section 5.4 and records why as a refused attempt.
+// tokenID is given only for a token that exists.
+func (s *Server) unauthorized(w http.ResponseWriter, r *http.Request, rid, tokenID, reason string) {
+	s.attempt(r, rid, "unauthorized", tokenID, reason)
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token", rid)
 }
@@ -145,4 +142,49 @@ func (u *usageRecorder) flush() {
 		return
 	}
 	u.failed = ""
+}
+
+// attempt records a request on a token route refused before a valid token was accepted
+// (contract audit-log.md): singly up to the address's auth_failures_per_ip_per_minute in a
+// minute, then counted into that minute's attempts_summary. Never in audit.jsonl (FR-016).
+func (s *Server) attempt(r *http.Request, rid, code, tokenID, reason string) {
+	client := clientAddr(r)
+	single, ended := s.attempts.Note(s.clock.Now(), audit.ClientKey(client), code, s.config().Limits.AuthFailuresPerIPPerMinute)
+	s.writeSummaries(ended)
+	if !single {
+		return
+	}
+	path := r.URL.Path
+	if _, ok := routes[path]; !ok {
+		path = "other"
+	}
+	fields := []Field{F("request_id", rid), F("client", client), F("path", path), F("error", code)}
+	if tokenID != "" {
+		fields = append(fields, F("token_id", tokenID))
+	}
+	s.log.Attempt(config.LevelWarn, "attempt", append(fields, F("reason", reason))...)
+}
+
+// writeSummaries writes one attempts_summary per address for minutes that have ended.
+func (s *Server) writeSummaries(sums []audit.Summary) {
+	for _, m := range sums {
+		s.log.Attempt(config.LevelWarn, "attempts_summary", F("client", m.Client), F("minute", m.Minute.Format(time.RFC3339)),
+			F("count", m.Count), F("errors", m.Errors))
+	}
+}
+
+// runSummaries writes ended minutes' summaries every second until ctx ends, then the last
+// minute's, so none is lost at shutdown.
+func (s *Server) runSummaries(ctx context.Context) {
+	t := s.clock.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.writeSummaries(s.attempts.Flush(s.clock.Now().Add(time.Minute)))
+			return
+		case <-t.C():
+			s.writeSummaries(s.attempts.Flush(s.clock.Now()))
+		}
+	}
 }
