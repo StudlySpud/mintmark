@@ -174,7 +174,9 @@ repository with the signed policy and `.sops.yaml`, the configuration and the TL
 tools replace a file with a new one (Git, editors, certificate renewers), and under a
 single-file Docker mount the container keeps seeing the old file, so a reload never sees the
 change. Section 7.4 of the product spec mounts the repository read-only at `/repo` and the
-configuration directory at `/config`.
+configuration directory at `/config`. The minter can read everything in that checkout, which
+by design is ciphertext and public files: keep it clean, with no rendered `.env` or other
+plaintext left in it.
 
 ### HTTPS: native TLS or a reverse proxy
 
@@ -262,6 +264,12 @@ client address, which its per-address limit and audit lines need:
    Trust `CF-Connecting-IP` only on a route nothing but the tunnel can reach, or anyone could
    set it. Check your proxy's documentation for the exact setting.
 
+Keep that on-site reverse proxy even when the tunnel could reach the minter directly (a Pangolin
+or Newt target, say): connecting straight to the minter, the tunnel would be the trusted hop and
+`X-Forwarded-For` would hold Cloudflare's edge address, so every client would look like
+Cloudflare. If `CF-Connecting-IP` is ever missing, the example above sends an empty
+`X-Forwarded-For`, which the minter refuses with `400`: it fails closed.
+
 If a hop drops the address, every request counts as the tunnel's address: one agent's failed
 logins could then block every agent. A `mint` line whose `client` is always the same address
 says this has happened.
@@ -269,7 +277,9 @@ says this has happened.
 ### Monitoring
 
 - **Docker and Komodo** show the container's health from the image's `HEALTHCHECK`, which runs
-  `mintmark healthcheck`: healthy while the minter is ready. It ignores warnings.
+  `mintmark healthcheck`: healthy while the minter is ready. It ignores warnings, with one
+  exception: with native TLS it also fails once the certificate has expired, since clients would
+  refuse it, so the container turns unhealthy even though `/readyz` still answers `200`.
 - **Gatus** (or any HTTP monitor) on the minter's LAN address: two endpoints on `/readyz`, one
   for readiness, one for warnings.
 
@@ -287,14 +297,15 @@ says this has happened.
         - "len([BODY].warnings) == 0"
   ```
 
-  With native TLS from your own certificate authority, give the monitor that CA.
+  Use `http://` when a reverse proxy serves TLS and the minter itself speaks plain HTTP. With
+  native TLS from your own certificate authority, give the monitor that CA.
 
 `/readyz` answers `503` when a check fails, and the minter's log says why. A warning keeps it
 `200`; each says what to do:
 
 | Warning | Meaning | What to do |
 |---|---|---|
-| `tls_certificate_expiring` | the served certificate expires within 14 days (also logged daily) | renew it: [Replacing the TLS certificate](#replacing-the-tls-certificate) |
+| `tls_certificate_expiring` | the served certificate expires within 14 days (also logged daily); once it expires, the healthcheck fails | renew it: [Replacing the TLS certificate](#replacing-the-tls-certificate) |
 | `audit_file_large` | `audit.jsonl` is over 100 MB | move it aside ([The audit record](#the-audit-record)) |
 | `audit_write_failing` | the minter's last write to `audit.jsonl` failed; minting continues, unrecorded | fix the disk space or permissions the `audit_write_failed` log line names, then send a dry-run mint (`"dry_run": true`) to clear it at once; otherwise the next mint clears it |
 
@@ -554,6 +565,9 @@ needed, and a request in progress finishes with what it started with.
      force is no longer trusted, the minter drops it and is not ready until a policy signed by a
      trusted key loads.
 
+A check that lands in the middle of a `git pull` (the policy updated, its `.sig` not yet) gives
+one harmless `policy_rejected`; the next check, once both are in place, loads them.
+
 **How to tell it worked:** `mintmark minter-status` says up to date (for trust files), or
 `/readyz` shows what you expect.
 
@@ -642,7 +656,7 @@ alice valid-before="20270101Z",namespaces="mintmark-policy/v1,mintmark-sops/v1,m
 
 A seal is judged at its signed `sealed_at` and an approval at its `accepted_at`, so those made
 before that date stay valid; the policy and `.sops.yaml` are judged at the current time. On the minter, remove the key:
-`mintmark operator-key remove <fingerprint>`.
+`docker exec mintmark mintmark operator-key remove <fingerprint>`.
 
 **How to tell it worked:** `mintmark policy check --data-dir <data dir>` and `mintmark verify`
 pass; `mintmark verify --signed-by <old fingerprint>` lists only seals and approvals made before
@@ -682,7 +696,7 @@ the hosts.
 
    The list should be empty. If it is not, sign what it still shows before step 4.
 
-4. **Remove the old key** from the minter (`operator-key remove <fingerprint>`), each host's
+4. **Remove the old key** from the minter (`docker exec mintmark mintmark operator-key remove <fingerprint>`), each host's
    pinned file and `.mintmark/operator_signers` (delete its line). Merge the repository change
    deliberately.
 

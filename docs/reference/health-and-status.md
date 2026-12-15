@@ -26,7 +26,7 @@ Answered from memory, so a monitor may poll it as often as it likes. `200` when 
     "signing_key": "ok",
     "token_store": "ok"
   },
-  "policy": {"path": "/config/policy.yaml", "serial": 7, "sha256": "…", "signer": "alice"},
+  "policy": {"path": "/repo/.mintmark/policy.yaml", "serial": 7, "sha256": "…", "signer": "alice"},
   "sops_config": {"path": "/repo/.sops.yaml", "sha256": "…", "signer": "alice"},
   "tls": {"subject": "CN=mint.example.com", "sha256": "…", "not_after": "2027-02-11T00:00:00Z"},
   "audit_file_bytes": 81234,

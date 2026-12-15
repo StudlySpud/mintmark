@@ -29,7 +29,8 @@ echo broken > minter/tls/server.key && chmod 600 minter/tls/server.key && ./mint
 curl -s --cacert minter/tls/ca.crt https://127.0.0.1:8787/healthz
 ```
 
-Expected: the plain request fails; after `renew`, a new fingerprint with no restart and a
+Expected: the plain request gets Go's fixed `400` answer ("Client sent an HTTP request to an
+HTTPS server"), served by no handler of Mintmark's, so curl itself exits 0; after `renew`, a new fingerprint with no restart and a
 `tls_reloaded` line; after the broken key, `tls_reload_refused` and the minter still serving the
 previous pair. Restore with `./minter.sh renew`.
 
@@ -42,7 +43,7 @@ mintmark healthcheck --config minter/mintmark.yaml; echo "exit $?"
 curl -s --cacert minter/tls/ca.crt https://127.0.0.1:8787/readyz | jq '.checks, .ready'
 ```
 
-Expected: `ready`, exit 0; then `not ready: operator_keys, policy`, exit 1, `/readyz` `503` with
+Expected: `ready`, exit 0; then `not ready: operator_keys, policy, recipients (…)`, exit 1, `/readyz` `503` with
 those checks `failing`. Then part 3 makes it ready without a restart.
 
 ## 3. Reload trust and config without a restart

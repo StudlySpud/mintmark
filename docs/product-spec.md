@@ -1629,7 +1629,7 @@ and never includes internal paths, stack traces or configuration.
 | Input | Location | Notes |
 |---|---|---|
 | Operational settings | `/config/mintmark.yaml`, read-only mount | Unsigned. Path overridable with `MINTMARK_CONFIG` |
-| Policy | `/config/policy.yaml` and `/config/policy.yaml.sig`, read-only mount | Operator-signed (section 4.8). Mounted from the repository's `.mintmark/` (F38), or copied in |
+| Policy | `--policy`, default `/config/policy.yaml`, with `<policy>.sig` beside it, read-only | Operator-signed (section 4.8). The reference entry (7.4) reads it from the repository mounted read-only at `/repo`, `--policy /repo/.mintmark/policy.yaml` (F38); or copied in |
 | Integrating repo's `.sops.yaml` | `.sops.yaml` and `.sops.yaml.sig`, read-only mount, path in the policy | Only for hosts using `sops_config`; operator-signed |
 | Data directory | `/data`, read-write volume | Token store, trusted operator public keys, generated signing key |
 | Signing key (optional) | File path in configuration | Supplied instead of generated |
