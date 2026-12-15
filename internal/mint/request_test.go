@@ -3,6 +3,7 @@ package mint
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -200,7 +201,7 @@ func FuzzRequestParse(f *testing.F) {
 			t.Fatalf("accepted %+v", r)
 		}
 		for _, s := range r.Secrets {
-			if !nameRule.MatchString(s.Name) || !strings.HasPrefix(s.Name, ServicePrefix(r.Service)) || !knownType(s.Type) {
+			if !nameRule.MatchString(s.Name) || !strings.HasPrefix(s.Name, ServicePrefix(r.Service)) || !isType(s.Type) {
 				t.Fatalf("accepted %+v", s)
 			}
 			if _, err := Generate(s); err != nil {
@@ -211,4 +212,33 @@ func FuzzRequestParse(f *testing.F) {
 			t.Fatal("accepted invalid JSON")
 		}
 	})
+}
+
+func isType(t string) bool {
+	_, ok := typeInfo(t)
+	return ok
+}
+
+// TestTypes_F3Table: the exported table is F3's, in F3's order, and validation follows it: each
+// type takes exactly its parameter, within its bounds.
+func TestTypes_F3Table(t *testing.T) {
+	want := []string{"base64:bytes:16:128", "base64url:bytes:16:128", "hex:bytes:16:128", "alphanumeric:length:16:128", "uuid::0:0"}
+	if len(Types) != len(want) {
+		t.Fatalf("%d types", len(Types))
+	}
+	for i, ti := range Types {
+		if got := fmt.Sprintf("%s:%s:%d:%d", ti.Type, ti.Parameter, ti.Min, ti.Max); got != want[i] || ti.Output == "" {
+			t.Errorf("type %d: %s, want %s", i, got, want[i])
+		}
+		for _, p := range []string{"bytes", "length"} {
+			for _, n := range []int{ti.Min - 1, ti.Min, ti.Max, ti.Max + 1} {
+				body := fmt.Sprintf(`{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_X","type":%q,%q:%d,"rotation":"allowed"}]}`, ti.Type, p, n)
+				_, err := ParseRequest([]byte(body), pol())
+				ok := p == ti.Parameter && n >= ti.Min && n <= ti.Max
+				if (err == nil) != ok {
+					t.Errorf("%s with %s %d: %v, want accepted %v", ti.Type, p, n, err, ok)
+				}
+			}
+		}
+	}
 }

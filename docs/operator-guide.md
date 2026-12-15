@@ -25,6 +25,7 @@ milestone 6; where a runbook mentions it, it says what will happen.
 - [First setup](#first-setup)
 - [Adding a host](#adding-a-host)
 - [Rebuilding a host](#rebuilding-a-host)
+- [Updating the minter after a re-key](#updating-the-minter-after-a-re-key)
 - [Editing a hand-written secret](#editing-a-hand-written-secret)
 - [Adding or retiring an operator key](#adding-or-retiring-an-operator-key)
 - [Replacing an operator key](#replacing-an-operator-key)
@@ -327,6 +328,31 @@ it leaked, rotate the secrets it could read (F67).
 interrupted between re-keying and re-sealing, `rekey` kept a copy of its old ciphertext in
 `~/.local/state/mintmark/pending/` and re-seals it only if nothing but the recipients changed;
 otherwise it stops, names the file, and asks you to check it and run `mintmark seal` on it.
+
+## Updating the minter after a re-key
+
+**When:** after any change to `.sops.yaml` or the policy is merged (a host added, rebuilt or
+retired, an operator recipient changed), or when `mintmark rekey --server` or
+`mintmark minter-status` says the minter is out of date.
+
+**Why:** the minter encrypts to the recipients of the `.sops.yaml` and policy it has loaded. Until
+it loads the new ones it keeps encrypting to the old recipients, and CI then refuses what it mints
+(F82).
+
+**You need:** the minter's LAN or VPN address (its health endpoints are not on the public route);
+the merged repository checked out on your machine.
+
+1. Deploy the merged policy, `.sops.yaml` and their `.sig` files to the directories the minter
+   reads them from (for a container, the directories mounted at `/config` and `/repo`).
+2. The minter checks its files every 30 seconds. To load them now, send it `SIGHUP`:
+   `docker kill --signal HUP mintmark`, or `kill -HUP <pid>` for a local process.
+3. In the repository, run `mintmark minter-status --server https://<minter's address>`. Each file
+   should say `up to date` and the command should exit `0`.
+
+**If it is still out of date:** the minter's log says why it refused the files (`policy_rejected`,
+with the reason). The usual causes are files not deployed where the minter reads them, a signature
+by an operator key the minter does not trust (`mintmark operator-key list`), or a policy serial
+lower than the one it last loaded. Until it loads valid files, the minter keeps the ones it had.
 
 ## Editing a hand-written secret
 

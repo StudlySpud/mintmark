@@ -202,14 +202,17 @@ func (s *Server) serve(ctx context.Context, l net.Listener, hup <-chan os.Signal
 
 // tokenRoutes are the routes that take a token: refusals on them before a valid token are
 // recorded as attempts; the open routes record none (FR-005, phase 5 review L2).
-var tokenRoutes = map[string]bool{"/v1/mint": true}
+var tokenRoutes = map[string]bool{"/v1/mint": true, "/v1/hosts": true, "/v1/types": true}
 
 // routes maps each routed path to its one method.
 var routes = map[string]string{
-	"/healthz":        http.MethodGet,
-	"/readyz":         http.MethodGet,
-	"/v1/mint":        http.MethodPost,
-	"/v1/signing-key": http.MethodGet,
+	"/healthz":         http.MethodGet,
+	"/readyz":          http.MethodGet,
+	"/v1/mint":         http.MethodPost,
+	"/v1/hosts":        http.MethodGet,
+	"/v1/types":        http.MethodGet,
+	"/v1/signing-key":  http.MethodGet,
+	"/v1/openapi.json": http.MethodGet,
 }
 
 // ServeHTTP routes exactly the milestone's endpoints (contract mint-api.md): anything else is
@@ -254,8 +257,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/signing-key":
 		s.signingKey(w)
+	case "/v1/openapi.json":
+		s.openapi(w)
 	case "/v1/mint":
 		s.mint(w, r)
+	case "/v1/hosts":
+		s.discover(w, r, hostsFor)
+	case "/v1/types":
+		s.discover(w, r, typesBody)
 	}
 }
 

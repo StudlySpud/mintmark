@@ -1,0 +1,654 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Mintmark minter API",
+  "version": "1",
+  "description": "Mints random secrets for a host, encrypted to its recipients, each with a signed receipt. Paths are relative to the minter's base URL; a reverse proxy may serve it under a prefix. Every response has Cache-Control: no-store."
+ },
+ "paths": {
+  "/v1/mint": {
+   "post": {
+    "summary": "Mint secrets for one host and service",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MintRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Minted: one SOPS file and signed receipt per secret, to write at the paths given.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Minted"
+        }
+       }
+      }
+     },
+     "200": {
+      "description": "Dry run: the request would be minted to these paths.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DryRun"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "413": {
+      "$ref": "#/components/responses/Error"
+     },
+     "415": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     },
+     "500": {
+      "$ref": "#/components/responses/Error"
+     },
+     "503": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/v1/hosts": {
+   "get": {
+    "summary": "The hosts this token may mint for, and the trust files the minter has loaded",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The token's hosts the loaded policy names, sorted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Hosts"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     },
+     "503": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/v1/types": {
+   "get": {
+    "summary": "The secret types and their bounds",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One entry per type.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Types"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     },
+     "503": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/v1/signing-key": {
+   "get": {
+    "summary": "The minter's name and receipt-signing public key",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "The key, also as an allowed_signers line.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SigningKey"
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     },
+     "503": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/v1/openapi.json": {
+   "get": {
+    "summary": "This description",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "OpenAPI 3.1.",
+      "content": {
+       "application/json": {}
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/healthz": {
+   "get": {
+    "summary": "Liveness: 200 while the process serves",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string",
+         "const": "ok\n"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/readyz": {
+   "get": {
+    "summary": "Readiness, the loaded trust files and warnings",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "Ready.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Readiness"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Not ready; the reasons are in the minter's log.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Readiness"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "An API token, mmk_tok_<id>_<secret>."
+   }
+  },
+  "responses": {
+   "Error": {
+    "description": "Refused. The detail names a field and rule, never a submitted value. A 401 has WWW-Authenticate: Bearer; a 429 has Retry-After.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "error",
+     "detail",
+     "request_id"
+    ],
+    "properties": {
+     "error": {
+      "type": "string",
+      "enum": [
+       "invalid_request",
+       "unauthorized",
+       "host_not_permitted",
+       "too_large",
+       "unsupported_media_type",
+       "rate_limited",
+       "internal",
+       "not_ready"
+      ]
+     },
+     "detail": {
+      "type": "string"
+     },
+     "request_id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    }
+   },
+   "MintRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "host",
+     "service",
+     "secrets"
+    ],
+    "properties": {
+     "host": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$"
+     },
+     "service": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+     },
+     "secrets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+       "$ref": "#/components/schemas/Secret"
+      }
+     },
+     "dry_run": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Secret": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "type",
+     "rotation"
+    ],
+    "description": "bytes for base64, base64url and hex; length for alphanumeric; neither for uuid. With the policy's require_service_prefix, name starts with the service in upper case, '-' as '_', then '_'.",
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "base64",
+       "base64url",
+       "hex",
+       "alphanumeric",
+       "uuid"
+      ]
+     },
+     "bytes": {
+      "type": "integer",
+      "minimum": 16,
+      "maximum": 128
+     },
+     "length": {
+      "type": "integer",
+      "minimum": 16,
+      "maximum": 128
+     },
+     "rotation": {
+      "type": "string",
+      "enum": [
+       "allowed",
+       "forbidden"
+      ]
+     },
+     "comment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    }
+   },
+   "File": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "rotation",
+     "path",
+     "receipt_path"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "rotation": {
+      "type": "string",
+      "enum": [
+       "allowed",
+       "forbidden"
+      ]
+     },
+     "path": {
+      "type": "string"
+     },
+     "file": {
+      "type": "string"
+     },
+     "receipt_path": {
+      "type": "string"
+     },
+     "receipt": {
+      "type": "string"
+     }
+    }
+   },
+   "Minted": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "request_id",
+     "signing_key_fingerprint",
+     "files"
+    ],
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "signing_key_fingerprint": {
+      "type": "string"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/File"
+      }
+     }
+    }
+   },
+   "DryRun": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "request_id",
+     "dry_run",
+     "files"
+    ],
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "dry_run": {
+      "type": "boolean",
+      "const": true
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/File"
+      }
+     }
+    }
+   },
+   "TrustFile": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "sha256",
+     "signer"
+    ],
+    "properties": {
+     "serial": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "signer": {
+      "type": "string"
+     }
+    }
+   },
+   "Hosts": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "hosts",
+     "policy",
+     "sops_config"
+    ],
+    "properties": {
+     "hosts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "name",
+        "path_template"
+       ],
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "path_template": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "policy": {
+      "$ref": "#/components/schemas/TrustFile"
+     },
+     "sops_config": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/TrustFile"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "Types": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "types"
+    ],
+    "properties": {
+     "types": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "type",
+        "parameter",
+        "min",
+        "max",
+        "output"
+       ],
+       "properties": {
+        "type": {
+         "type": "string"
+        },
+        "parameter": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "enum": [
+          "bytes",
+          "length",
+          null
+         ]
+        },
+        "min": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "max": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "output": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   },
+   "SigningKey": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "public_key",
+     "fingerprint",
+     "allowed_signers"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "public_key": {
+      "type": "string"
+     },
+     "fingerprint": {
+      "type": "string"
+     },
+     "allowed_signers": {
+      "type": "string"
+     }
+    }
+   },
+   "Readiness": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "ready",
+     "name",
+     "checks",
+     "policy",
+     "sops_config",
+     "tls",
+     "audit_file_bytes",
+     "warnings"
+    ],
+    "properties": {
+     "ready": {
+      "type": "boolean"
+     },
+     "name": {
+      "type": "string"
+     },
+     "checks": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "ok",
+        "failing"
+       ]
+      }
+     },
+     "policy": {
+      "type": [
+       "object",
+       "null"
+      ]
+     },
+     "sops_config": {
+      "type": [
+       "object",
+       "null"
+      ]
+     },
+     "tls": {
+      "type": [
+       "object",
+       "null"
+      ]
+     },
+     "audit_file_bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "audit_file_large",
+        "audit_write_failing",
+        "tls_certificate_expiring"
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

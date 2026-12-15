@@ -193,3 +193,45 @@ func TestRekey_Review_UntrustedSeal(t *testing.T) {
 		t.Errorf("changed %v", got)
 	}
 }
+
+// TestRekey_US7_AC3_ServerCheck: rekey --server ends by asking the minter what it has loaded:
+// before the minter reloads, .sops.yaml is out of date and the F82 reminder stands; after, a
+// second rekey (nothing to re-key) says it is up to date, with no reminder. An unreachable
+// minter is a warning, and the re-key's exit status is unchanged.
+func TestRekey_US7_AC3_ServerCheck(t *testing.T) {
+	r := rekeyRepo(t)
+	m := newFakeMinter(t)
+	oldPol, oldSops := fileSHA(t, r.Path(".mintmark/policy.yaml")), fileSHA(t, r.Path(".sops.yaml"))
+	m.set(200, readyzBody(true, 1, oldPol, oldSops))
+	_, b2 := testkit.NewAgeKey(t, true)
+	r.WriteSopsYAML(
+		testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{r.a, r.op}},
+		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{b2, r.op}},
+		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
+	)
+	res := r.rekey(t, "--yes", "--server", m.srv.URL)
+	wantCode(t, res, exitOK, "rekey before the reload")
+	wantOut(t, res, "rekey before the reload", "The minter (--server):", ".sops.yaml:  OUT OF DATE", "policy:      OUT OF DATE",
+		"still encrypts to the old recipients", "F67")
+
+	// The minter loads the new files.
+	m.set(200, readyzBody(true, 2, fileSHA(t, r.Path(".mintmark/policy.yaml")), fileSHA(t, r.Path(".sops.yaml"))))
+	res = r.rekey(t, "--yes", "--server", m.srv.URL)
+	wantCode(t, res, exitOK, "rekey after the reload")
+	wantOut(t, res, "rekey after the reload", "nothing to re-key", ".sops.yaml:  up to date", "ready and has loaded")
+	if strings.Contains(res.stdout, "still encrypts") {
+		t.Errorf("the reminder stands though the minter is up to date:\n%s", res.stdout)
+	}
+
+	// Unreachable: a warning, and the reminder; the exit status is the re-key's.
+	url := m.srv.URL
+	m.srv.Close()
+	res = r.rekey(t, "--yes", "--server", url)
+	wantCode(t, res, exitOK, "rekey with the minter down")
+	wantOut(t, res, "rekey with the minter down", "warning: could not check the minter", "still encrypts")
+
+	// Plain http:// to another machine is refused before anything is done.
+	res = r.rekey(t, "--yes", "--server", "http://mint.example.com")
+	wantCode(t, res, exitCannotRun, "rekey --server http://")
+	wantCode(t, r.rekey(t, "--yes", "--allow-http"), exitCannotRun, "--allow-http alone")
+}

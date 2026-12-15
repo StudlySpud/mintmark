@@ -193,17 +193,17 @@ client address.
 
 ### Tests
 
-- [ ] T046 [P] [US6] Write `TestDiscovery_US6_AC1_HostsForToken` (only the token's hosts the policy names; templates filled; loaded hashes; a host dropped by a reload disappears), `TestDiscovery_US6_AC2_Types` (equals `internal/mint`'s table), `TestDiscovery_US6_AC4_NotReady` in `internal/serve/discovery_test.go`
-- [ ] T047 [P] [US6] Write `TestOpenAPI_FR021_MatchesServer` (paths and methods equal the router; error codes equal 5.4's; request patterns, bounds and type enum equal `internal/mint`; no absolute `servers` URL) and show it fails when a route is added without the document, in `internal/serve/openapi_test.go`
-- [ ] T048 [P] [US7] Write `TestMinterStatus_US7_AC1_UpToDate`, `_AC2_OutOfDate` (each file named, both hashes), `_NotReady`, `_Unreachable` (exit 2), `_StrictParse` (an unknown field or wrong type in `/readyz` → exit 2), and `TestMinterStatus_US7_AC4_HTTPRefused` in `cmd/mintmark/status_test.go`
-- [ ] T049 [P] [US7] Write `TestRekey_US7_AC3_ServerCheck` (out of date before reload, up to date after; unreachable is a warning and the re-key's exit status is unchanged) in `cmd/mintmark/rekey_test.go`
+- [X] T046 [P] [US6] Write `TestDiscovery_US6_AC1_HostsForToken` (only the token's hosts the policy names; templates filled; loaded hashes; a host dropped by a reload disappears), `TestDiscovery_US6_AC2_Types` (equals `internal/mint`'s table), `TestDiscovery_US6_AC4_NotReady` in `internal/serve/discovery_test.go`
+- [X] T047 [P] [US6] Write `TestOpenAPI_FR021_MatchesServer` (paths and methods equal the router; error codes equal 5.4's; request patterns, bounds and type enum equal `internal/mint`; no absolute `servers` URL) and show it fails when a route is added without the document, in `internal/serve/openapi_test.go`
+- [X] T048 [P] [US7] Write `TestMinterStatus_US7_AC1_UpToDate`, `_AC2_OutOfDate` (each file named, both hashes), `_NotReady`, `_Unreachable` (exit 2), `_StrictParse` (an unknown field or wrong type in `/readyz` → exit 2), and `TestMinterStatus_US7_AC4_HTTPRefused` in `cmd/mintmark/status_test.go`
+- [X] T049 [P] [US7] Write `TestRekey_US7_AC3_ServerCheck` (out of date before reload, up to date after; unreachable is a warning and the re-key's exit status is unchanged) in `cmd/mintmark/rekey_test.go`
 
 ### Implementation
 
-- [ ] T050 [US6] Export the type table from `internal/mint` and use it for validation and `/v1/types`; implement `/v1/hosts` and `/v1/types` through the request order of research R11, in `internal/mint/types.go` and `internal/serve/discovery.go`
-- [ ] T051 [US6] Write the OpenAPI 3.1 document and serve it with `go:embed`, in `internal/serve/openapi.json` and `internal/serve/discovery.go`
-- [ ] T052 [US7] Implement `serve.FetchReadiness` (the strict `/readyz` client) in `internal/serve/status_client.go`, `internal/status.Compare` and its report (research R10, no network code), and `mintmark minter-status` with `--help` naming the "Updating the minter after a re-key" runbook, in `internal/status/status.go` and `cmd/mintmark/status.go`
-- [ ] T053 [US7] Add `--server` and `--allow-http` to `mintmark rekey`, printing the check inside the closing reminder, in `internal/operator/rekey.go` and `cmd/mintmark/rekeymove.go`
+- [X] T050 [US6] Export the type table from `internal/mint` and use it for validation and `/v1/types`; implement `/v1/hosts` and `/v1/types` through the request order of research R11, in `internal/mint/types.go` and `internal/serve/discovery.go`
+- [X] T051 [US6] Write the OpenAPI 3.1 document and serve it with `go:embed`, in `internal/serve/openapi.json` and `internal/serve/discovery.go`
+- [X] T052 [US7] Implement `serve.FetchReadiness` (the strict `/readyz` client) in `internal/serve/status_client.go`, `internal/status.Compare` and its report (research R10, no network code), and `mintmark minter-status` with `--help` naming the "Updating the minter after a re-key" runbook, in `internal/status/status.go` and `cmd/mintmark/status.go`
+- [X] T053 [US7] Add `--server` and `--allow-http` to `mintmark rekey`, printing the check inside the closing reminder, in `internal/operator/rekey.go` and `cmd/mintmark/rekeymove.go`
 
 **Checkpoint**: quickstart parts 5 and 6 work. Stop for review.
 
