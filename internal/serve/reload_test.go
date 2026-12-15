@@ -42,11 +42,26 @@ func sorted(s ...string) []string {
 	return s
 }
 
-// settledMintLines counts the mint log lines once the last response's line has had time to
-// be written: it follows the response, so a count straight after could miss it.
-func settledMintLines(m *testkit.Minter) int {
-	time.Sleep(300 * time.Millisecond)
-	return len(m.LogLinesOf("mint"))
+// infoShown reports whether the minter's log shows info lines now. Audit events show at any
+// level, so it uses token_store_readable, an info line it can call up: the token store is
+// made unreadable for one request (token_store_unreadable, warn), then restored for the next.
+func infoShown(t *testing.T, f *fixture, m *testkit.Minter) bool {
+	t.Helper()
+	p := filepath.Join(f.data, "tokens.json")
+	orig := mustRead(t, p)
+	n := len(m.LogLinesOf("token_store_unreadable"))
+	if err := os.WriteFile(p, []byte("not a token store\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.Mint(aToken, []byte(oneSecret))
+	m.WaitLog("token_store_unreadable", n, hupWait)
+	r := len(m.LogLinesOf("token_store_readable"))
+	if err := os.WriteFile(p, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.Mint(aToken, []byte(oneSecret))
+	time.Sleep(300 * time.Millisecond) // the line, if any, follows the response
+	return len(m.LogLinesOf("token_store_readable")) > r
 }
 
 // hup sends SIGHUP and waits for one more event than the log held before.
@@ -195,36 +210,30 @@ func TestReload_US3_AC2_RejectedPolicyKeepsLast(t *testing.T) {
 }
 
 // TestReload_US3_AC3_ConfigApplied: log.level, limits and trusted_proxies change without a
-// restart. The level shows at once: at warn, a successful mint's info line is no longer logged.
+// restart. The level shows at once: at warn, an info line is no longer logged; audit events
+// still are (phase 4 review L3).
 func TestReload_US3_AC3_ConfigApplied(t *testing.T) {
 	f := newFixture(t)
 	tok := f.storeToken("agent", nil)
 	m := f.start()
-	mintOK(t, m, tok, oneSecret)
-	m.WaitLog("mint", 0, hupWait) // the line follows the response
+	if !infoShown(t, f, m) {
+		t.Fatal("no info lines at the default level")
+	}
 	m.WriteConfig(f.config + "trusted_proxies: [10.0.0.0/8]\nlimits:\n  global_per_minute: 7\nlog:\n  level: warn\n")
 	ev := hup(t, m, "config_reload")
 	if ev["outcome"] != "applied" || !strings.Contains(asString(ev["files"]), "mintmark.yaml") {
 		t.Fatalf("config_reload: %v", ev)
 	}
-	mintOK(t, m, tok, oneSecret)
-	if n := settledMintLines(m); n != 1 {
-		t.Fatalf("a mint at log level warn logged an info line (%d mint lines)", n)
+	if infoShown(t, f, m) {
+		t.Fatal("an info line was logged at log level warn")
 	}
+	n := len(m.LogLinesOf("mint"))
+	mintOK(t, m, tok, oneSecret)
+	m.WaitLog("mint", n, hupWait) // an audit event, shown at warn too
 	m.WriteConfig(f.config + "log:\n  level: info\n")
-	m.Signal(syscall.SIGHUP)
-	// The applied line is logged before the level changes, so at warn it is not shown: wait for
-	// the effect instead.
-	deadline := time.Now().Add(hupWait)
-	for {
-		mintOK(t, m, tok, oneSecret)
-		if len(m.LogLinesOf("mint")) >= 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("back at info, a mint still logs nothing:\n%s", m.Output())
-		}
-		time.Sleep(50 * time.Millisecond)
+	hup(t, m, "config_reload")
+	if !infoShown(t, f, m) {
+		t.Fatalf("back at info, no info line:\n%s", m.Output())
 	}
 }
 
@@ -233,7 +242,7 @@ func TestReload_US3_AC3_ConfigApplied(t *testing.T) {
 // its log level) stays.
 func TestReload_US3_AC3_InvalidConfigKept(t *testing.T) {
 	f := newFixture(t)
-	tok := f.storeToken("agent", nil)
+	f.storeToken("agent", nil)
 	m := f.start()
 	// Valid level, invalid limit: none of it applies, not even the level.
 	m.WriteConfig(f.config + "log:\n  level: warn\nlimits:\n  global_per_minute: 0\n")
@@ -241,9 +250,8 @@ func TestReload_US3_AC3_InvalidConfigKept(t *testing.T) {
 	if ev["outcome"] != "refused" || !strings.Contains(asString(ev["reason"]), "limits.global_per_minute") {
 		t.Fatalf("config_reload: %v", ev)
 	}
-	mintOK(t, m, tok, oneSecret)
-	if n := settledMintLines(m); n != 1 {
-		t.Fatalf("the refused configuration's log level applied (%d mint lines)", n)
+	if !infoShown(t, f, m) {
+		t.Fatal("the refused configuration's log level applied")
 	}
 }
 
@@ -275,8 +283,8 @@ func TestReload_FR010_FixedFieldNeedsRestart(t *testing.T) {
 				t.Fatalf("config_reload: %v", ev)
 			}
 			mintOK(t, m, tok, oneSecret)
-			if n := settledMintLines(m); n != 1 {
-				t.Errorf("part of the refused configuration applied (%d mint lines at the old level)", n)
+			if !infoShown(t, f, m) {
+				t.Errorf("part of the refused configuration applied: the log level is warn")
 			}
 			if r := m.Do("GET", "/v1/signing-key", "", "", nil); !strings.Contains(string(r.Body), `"name":"mint-01"`) {
 				t.Errorf("signing-key after the refused change: %s", r.Body)

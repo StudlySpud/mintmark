@@ -13,6 +13,11 @@ const MaxKeys = 10000
 // Other is the key that counts every address past MaxKeys in a minute.
 const Other = "other"
 
+// MaxSingles bounds the attempts written singly in one minute, from all addresses together: a
+// flood from many addresses, each under its own limit, is counted into the summaries past it
+// (phase 4 review L2).
+const MaxSingles = 600
+
 // ClientKey is the address an attempt is counted under: the IPv4 address itself, or the /64
 // of an IPv6 one, since one host holds a whole /64 (research R2).
 func ClientKey(addr string) string {
@@ -41,9 +46,10 @@ type Summary struct {
 // (data-model.md Attempt counter): per key per wall-clock minute, the first limit are single;
 // later ones are counted and come out as one Summary when the minute ends.
 type Summariser struct {
-	mu     sync.Mutex
-	minute time.Time
-	keys   map[string]*counter
+	mu      sync.Mutex
+	minute  time.Time
+	keys    map[string]*counter
+	singles int // written singly this minute, all keys together
 }
 
 type counter struct {
@@ -74,8 +80,9 @@ func (s *Summariser) Note(now time.Time, key, code string, limit int) (single bo
 			s.keys[key] = c
 		}
 	}
-	if key != Other && c.singles < limit {
+	if key != Other && c.singles < limit && s.singles < MaxSingles {
 		c.singles++
+		s.singles++
 		return true, ended
 	}
 	c.count++
@@ -106,5 +113,6 @@ func (s *Summariser) roll(now time.Time) []Summary {
 	sort.Slice(out, func(i, j int) bool { return out[i].Client < out[j].Client })
 	s.minute = m
 	s.keys = map[string]*counter{}
+	s.singles = 0
 	return out
 }

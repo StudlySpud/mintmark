@@ -178,3 +178,34 @@ func TestAudit_Kind(t *testing.T) {
 		t.Error("other kind")
 	}
 }
+
+// TestAudit_L1_CutLineEnded: a line cut short by a crash or a failed write is ended before the
+// next append, so the next event is a whole line of its own and the earlier lines are untouched
+// (phase 4 review L1).
+func TestAudit_L1_CutLineEnded(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, AuditFile)
+	if err := os.WriteFile(p, []byte(`{"event":"whole"}`+"\n"+`{"event":"cut sh`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Append(dir, AuditFile, Line(time.Now(), "info", "next")); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(mustRead(t, p)), "\n"), "\n")
+	if len(lines) != 3 || lines[0] != `{"event":"whole"}` || lines[1] != `{"event":"cut sh` {
+		t.Fatalf("lines: %q", lines)
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(lines[2]), &v); err != nil || v["event"] != "next" {
+		t.Fatalf("the next event did not stand alone: %q", lines[2])
+	}
+}
+
+func mustRead(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

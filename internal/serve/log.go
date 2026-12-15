@@ -68,8 +68,8 @@ func (l *Logger) Log(level, event string, fields ...Field) {
 	l.write(audit.Line(l.now(), level, event, fields...))
 }
 
-// Audit logs an audit event and appends the same line to audit.jsonl (contract audit-log.md):
-// the file gets it at any log level.
+// Audit logs an audit event and appends the same line to audit.jsonl (contract audit-log.md).
+// Both get it at any log level: an audit event is never filtered out (phase 4 review L3).
 func (l *Logger) Audit(level, event string, fields ...Field) {
 	l.record(audit.AuditFile, level, event, fields)
 }
@@ -84,7 +84,7 @@ func (l *Logger) Attempt(level, event string, fields ...Field) {
 // succeeds again (FR-018, US5 scenario 5).
 func (l *Logger) record(file, level, event string, fields []Field) {
 	b := audit.Line(l.now(), level, event, fields...)
-	if l.shown(level) {
+	if file == audit.AuditFile || l.shown(level) {
 		l.write(b)
 	}
 	if l.dir == "" {
@@ -99,6 +99,12 @@ func (l *Logger) record(file, level, event string, fields []Field) {
 		l.write(audit.Line(l.now(), config.LevelError, "audit_write_failed", F("file", file), F("error", audit.Kind(err)),
 			F("action", "events still go to this log; free space or fix the data directory's permissions, and writes resume by themselves")))
 	}
+}
+
+// Echo logs a line at any log level, on stdout only: the minter's echo of an admin command's
+// audit event, which the command wrote to audit.jsonl itself (research R6, phase 4 review L3).
+func (l *Logger) Echo(level, event string, fields ...Field) {
+	l.write(audit.Line(l.now(), level, event, fields...))
 }
 
 // Info logs at info level.

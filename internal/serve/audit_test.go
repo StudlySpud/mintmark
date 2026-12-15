@@ -210,3 +210,27 @@ func TestServe_US5_AC2_MinterEchoesAdminChange(t *testing.T) {
 		}
 	}
 }
+
+// TestServe_L3_AuditEventsShownAtAnyLevel: at log.level error, audit events (mint, config_reload)
+// and the minter's echo of an admin change still reach stdout (phase 4 review L3). The minter
+// starts at the default level, because the test kit waits for the info-level ready line, and is
+// moved to level error by a reload.
+func TestServe_L3_AuditEventsShownAtAnyLevel(t *testing.T) {
+	f := newFixture(t)
+	tok := f.storeToken("agent", nil)
+	m := f.start()
+	m.WriteConfig(f.config + "log:\n  level: error\n")
+	hup(t, m, "config_reload")
+	mints := len(m.LogLinesOf("mint"))
+	mintOK(t, m, tok, oneSecret)
+	m.WaitLog("mint", mints, hupWait)
+	reloads := len(m.LogLinesOf("config_reload"))
+	k := testkit.NewOperatorKey(t)
+	if res := testkit.Run(t, f.data, "operator-key", "add", "--data-dir", f.data, "--name", "bob", k.PublicKey); res.Code != 0 {
+		t.Fatalf("operator-key add: %d %s", res.Code, res.Stderr)
+	}
+	hup(t, m, "operator_key_added")
+	if l := m.LogLinesOf("config_reload"); len(l) != reloads+1 {
+		t.Fatalf("config_reload for the operator key change at level error: %v", l)
+	}
+}

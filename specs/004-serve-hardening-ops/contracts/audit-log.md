@@ -45,7 +45,13 @@ Admin events carry: `token_id`, `token_name`, `hosts`, `expires` (create, rotate
 `fingerprint` (operator keys); and `source`: `command` in the file, `seen_by_minter` on stdout.
 `tokens_revoked_all` also lists `token_ids`. The minter's echo calls a new token with the name of
 one revoked in the same check a rotation, and several revoked at once leaving none active a
-revoke-all.
+revoke-all. The echo sees only the result, so a `revoke --all` that revoked a single token is
+echoed as `token_revoked`, and two single revokes inside one check as `tokens_revoked_all`; the
+command's own event in `audit.jsonl` is the record.
+
+Audit events (the `audit.jsonl` column) and the minter's echoes go to stdout at any `log.level`.
+Single `attempt` lines are capped at 600 a minute across all addresses; past that, attempts are
+counted into each address's `attempts_summary`.
 
 `audit_file_large`: `file`, `size_bytes`, `action`. `audit_write_failed` (stdout only, level
 `error`): `file`, `error` (`no space left`, `permission denied` or `write failed`), `action`.

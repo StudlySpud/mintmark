@@ -96,11 +96,32 @@ func Append(dataDir, file string, line []byte) error {
 			return err
 		}
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
 	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	size := fi.Size()
+	// A line cut short (a crash mid-write) is ended here, so it stands alone and this one parses
+	// (phase 4 review L1).
+	if size > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, size-1); err != nil {
+			f.Close()
+			return err
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
 	if _, err := f.Write(line); err != nil {
+		// Whatever part of the line reached the file is taken back, so the next append does not
+		// continue it. Only this write's own bytes are removed.
+		_ = f.Truncate(size)
 		f.Close()
 		return err
 	}

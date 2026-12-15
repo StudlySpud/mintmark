@@ -82,8 +82,43 @@ func TestAudit_FR016_OtherPastMaxKeys(t *testing.T) {
 			t.Fatal("an address past the cap was written singly")
 		}
 	}
+	// Past MaxSingles the first addresses are summarised too; the 25 past MaxKeys are "other".
+	var other *Summary
 	got := s.Flush(t0.Add(time.Minute))
-	if len(got) != 1 || got[0].Client != Other || got[0].Count != 25 {
-		t.Fatalf("summaries: %+v", got)
+	for i := range got {
+		if got[i].Client == Other {
+			other = &got[i]
+		}
+	}
+	if other == nil || other.Count != 25 || len(got) != MaxKeys-MaxSingles+1 {
+		t.Fatalf("%d summaries, other %+v", len(got), other)
+	}
+}
+
+// TestAudit_L2_SinglesCappedAcrossAddresses: a flood from many addresses, each under its own
+// limit, writes at most MaxSingles single lines a minute; the rest are counted per address
+// (phase 4 review L2).
+func TestAudit_L2_SinglesCappedAcrossAddresses(t *testing.T) {
+	s := NewSummariser()
+	t0 := time.Date(2026, 12, 14, 19, 31, 0, 0, time.UTC)
+	singles := 0
+	const addrs = MaxSingles + 150
+	for i := 0; i < addrs; i++ {
+		if single, _ := s.Note(t0, ClientKey(fmt.Sprintf("2001:db8:%x::1", i)), "unauthorized", 10); single {
+			singles++
+		}
+	}
+	if singles != MaxSingles {
+		t.Fatalf("%d single lines, want %d", singles, MaxSingles)
+	}
+	counted := 0
+	for _, m := range s.Flush(t0.Add(time.Minute)) {
+		counted += m.Count
+	}
+	if counted != addrs-MaxSingles {
+		t.Fatalf("%d counted, want %d", counted, addrs-MaxSingles)
+	}
+	if single, _ := s.Note(t0.Add(time.Minute), "198.51.100.1", "unauthorized", 10); !single {
+		t.Fatal("the cap did not reset with the minute")
 	}
 }

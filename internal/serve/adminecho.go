@@ -92,9 +92,9 @@ func (s *Server) echoAdmin() {
 		}
 		fields := []Field{F("token_id", id), F("token_name", t.name), F("hosts", t.hosts), F("expires", expires)}
 		if r, ok := replaced[id]; ok {
-			s.log.Info("token_rotated", append(fields, F("replaced_token_id", r), seen)...)
+			s.log.Echo(config.LevelInfo, "token_rotated", append(fields, F("replaced_token_id", r), seen)...)
 		} else {
-			s.log.Info("token_created", append(fields, seen)...)
+			s.log.Echo(config.LevelInfo, "token_created", append(fields, seen)...)
 		}
 	}
 	var plain []string
@@ -104,20 +104,20 @@ func (s *Server) echoAdmin() {
 		}
 	}
 	if len(plain) > 1 && noneActive(snap) {
-		s.log.Info("tokens_revoked_all", F("count", len(plain)), F("token_ids", plain), seen)
+		s.log.Echo(config.LevelInfo, "tokens_revoked_all", F("count", len(plain)), F("token_ids", plain), seen)
 	} else {
 		for _, r := range plain {
-			s.log.Info("token_revoked", F("token_id", r), F("token_name", snap.tokens[r].name), seen)
+			s.log.Echo(config.LevelInfo, "token_revoked", F("token_id", r), F("token_name", snap.tokens[r].name), seen)
 		}
 	}
 	for _, fp := range sortedKeys(snap.ops) {
 		if _, had := old.ops[fp]; !had {
-			s.log.Info("operator_key_added", F("key_name", snap.ops[fp]), F("fingerprint", fp), seen)
+			s.log.Echo(config.LevelInfo, "operator_key_added", F("key_name", snap.ops[fp]), F("fingerprint", fp), seen)
 		}
 	}
 	for _, fp := range sortedKeys(old.ops) {
 		if _, has := snap.ops[fp]; !has {
-			s.log.Info("operator_key_removed", F("key_name", old.ops[fp]), F("fingerprint", fp), seen)
+			s.log.Echo(config.LevelInfo, "operator_key_removed", F("key_name", old.ops[fp]), F("fingerprint", fp), seen)
 		}
 	}
 }
