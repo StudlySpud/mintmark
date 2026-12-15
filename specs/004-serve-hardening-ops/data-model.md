@@ -51,8 +51,8 @@ written under `<data>/audit.lock`. `audit.jsonl` is never rotated; `attempts.jso
 ## Attempt counter (in memory)
 
 Per client key per wall-clock minute: count written singly so far, count summarised, counts per
-error code. Flushed as one `attempts_summary` when the minute ends. At most 10,000 keys, then one
-`other` counter.
+error code. Flushed as one `attempts_summary` when the minute ends. At most 1,000 keys, then one
+`other` counter (phase 4 re-review: bounds a many-address flood to about 1,600 lines a minute).
 
 ## Admin snapshot (in memory)
 

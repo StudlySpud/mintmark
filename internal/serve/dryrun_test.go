@@ -2,6 +2,7 @@ package serve_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,7 +122,38 @@ func TestServe_N9_Headers(t *testing.T) {
 		t.Errorf("503: %v", err)
 	}
 	seen[r.Status] = true
-	for _, s := range []int{200, 201, 400, 401, 403, 404, 405, 413, 415, 503} {
+
+	// Milestone 5's answers: a trusted proxy's malformed header (400), and each limit's 429.
+	h := newFixture(t)
+	h.config += "trusted_proxies:\n  - 127.0.0.0/8\nlimits:\n  per_token_per_minute: 1\n  auth_failures_per_ip_per_minute: 1\n"
+	tok3 := h.storeToken("agent-cloud", nil)
+	p := h.start()
+	seen429 := false
+	send := func(token, xff string) {
+		req, err := http.NewRequest("POST", p.URL+"/v1/mint", strings.NewReader(`{"host":"app-host-01","service":"myapp","dry_run":true,"secrets":[{`+okSecret+`}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-For", xff)
+		r := p.Send(req)
+		if err := testkit.CheckResponseHeaders(r.Status, r.Header, r.Body); err != nil {
+			t.Errorf("%s from %s: %d: %v", token[:8], xff, r.Status, err)
+		}
+		seen[r.Status] = true
+		seen429 = seen429 || r.Status == 429
+	}
+	send(tok3, "unknown")       // 400 invalid_request
+	send(tok3, "203.0.113.1")   // 200
+	send(tok3, "203.0.113.1")   // 429 per token
+	send(aToken, "203.0.113.2") // 401
+	send(aToken, "203.0.113.2") // 429 address gate
+	p.Stop()
+	if !seen429 {
+		t.Error("no 429 was checked")
+	}
+	for _, s := range []int{200, 201, 400, 401, 403, 404, 405, 413, 415, 429, 503} {
 		if !seen[s] {
 			t.Errorf("no %d response was checked", s)
 		}

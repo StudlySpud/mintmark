@@ -144,7 +144,7 @@ of a few small files every 30 s costs nothing.
   `auth_failures_per_ip_per_minute` attempts are written singly; later ones are counted. At the
   end of the minute (the reload loop's 30 s tick is too coarse, so a 1 s ticker in the audit
   writer) one `attempts_summary` per address carries `client`, `minute`, `count` and counts per
-  code. The map is capped at 10,000 addresses; beyond that one summary with `client: "other"`
+  code. The map is capped at 1,000 addresses (10,000 until the phase 4 re-review, which bounded a many-address flood to about 1,600 lines a minute); beyond that one summary with `client: "other"`
   counts the rest. The same lines go to stdout, so a flood does not flood the container log either.
 - **Size guard** (approved 2026-12-14): the reload loop stats `audit.jsonl`; past 100 MB (10^8
   bytes) it logs `audit_file_large` once a day and `/readyz` adds the warning and shows the size.

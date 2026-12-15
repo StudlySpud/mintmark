@@ -10,8 +10,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"time"
+
+	"golang.org/x/net/netutil"
 
 	"github.com/StudlySpud/mintmark/internal/audit"
 	"github.com/StudlySpud/mintmark/internal/clock"
@@ -39,25 +42,64 @@ type Server struct {
 	rl reloadMemory // what the reload loop last saw; startup and the loop only (reload.go)
 
 	attempts *audit.Summariser // refused attempts per address per minute (auth.go)
+	limits   *limiters         // the three rate limits (limits.go)
+	slots    chan struct{}     // the request cap: one entry per request in progress
 }
 
-// Fixed HTTP limits until milestone 5 makes them configurable (research R7).
-const (
+// newServer is a Server with its limits and request cap made; the caller fills in the rest.
+func newServer(log *Logger) *Server {
+	return &Server{log: log, clock: clock.Real{}, attempts: audit.NewSummariser(), limits: newLimiters(),
+		slots: make(chan struct{}, maxRequests)}
+}
+
+// The fixed HTTP limits of research R3, one budget: WriteTimeout runs from the end of the
+// headers, so it covers the body read, the mint and writing the response, and a mint that
+// completes is never cut off. Variables only so in-process tests can shorten them; the binary
+// never changes them.
+var (
 	readHeaderTimeout = 5 * time.Second
-	readTimeout       = 15 * time.Second
-	writeTimeout      = 30 * time.Second
+	readTimeout       = 15 * time.Second // headers and body
+	writeTimeout      = 50 * time.Second // readTimeout + mintTimeout + 10 s to write
 	idleTimeout       = 60 * time.Second
-	maxHeaderBytes    = 8 << 10
-	shutdownGrace     = 10 * time.Second
+	maxConnections    = 256 // open connections; past it Accept waits
+	maxRequests       = 32  // requests in progress; past it 429 at once
+)
+
+const (
+	maxHeaderBytes = 8 << 10
+	shutdownGrace  = 10 * time.Second
+	httpErrorEvery = 10 * time.Second // at most one http_error line this often
+	capRetryAfter  = 1                // Retry-After, in seconds, when the request cap is full
 )
 
 // httpErrorLog takes net/http's own error lines (a failed TLS or header read, a panic a handler
 // did not recover) and logs one JSON event with fixed text instead: their text can quote
-// whatever a client sent, or a panic's value (N2, N17, phase 6 review L3).
-type httpErrorLog struct{ log *Logger }
+// whatever a client sent, or a panic's value (N2, N17, phase 6 review L3). At most one line is
+// written per httpErrorEvery; the next one says how many were suppressed in between, so a
+// scanner cannot flood the log (FR-006).
+type httpErrorLog struct {
+	log *Logger
+	now func() time.Time
 
-func (h httpErrorLog) Write(p []byte) (int, error) {
-	h.log.Warn("http_error", F("message", "the HTTP server reported an error on a connection; its text is not logged"))
+	mu         sync.Mutex
+	last       time.Time
+	suppressed int
+}
+
+func (h *httpErrorLog) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	now := h.now()
+	if !h.last.IsZero() && now.Sub(h.last) < httpErrorEvery {
+		h.suppressed++
+		h.mu.Unlock()
+		return len(p), nil
+	}
+	h.last = now
+	n := h.suppressed
+	h.suppressed = 0
+	h.mu.Unlock()
+	h.log.Warn("http_error", F("message", "the HTTP server reported an error on a connection; its text is not logged"),
+		F("suppressed", n))
 	return len(p), nil
 }
 
@@ -74,7 +116,7 @@ func (s *Server) httpServer() *http.Server {
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
-		ErrorLog:          log.New(httpErrorLog{s.log}, "", 0),
+		ErrorLog:          log.New(&httpErrorLog{log: s.log, now: time.Now}, "", 0),
 		// OPTIONS * reaches ServeHTTP, so it gets the usual bodiless 404 with no-store rather
 		// than net/http's own 200 (phase 7 review L1).
 		DisableGeneralOptionsHandler: true,
@@ -84,6 +126,9 @@ func (s *Server) httpServer() *http.Server {
 // serve answers HTTP on l until ctx ends, then lets in-flight requests finish.
 func (s *Server) serve(ctx context.Context, l net.Listener, hup <-chan os.Signal) int {
 	srv := s.httpServer()
+	// The connection cap: past it Accept waits, so no goroutine is spent on an extra connection,
+	// and Go's own fixed-text answers are bounded too (research R3, issue #25).
+	l = netutil.LimitListener(l, maxConnections)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	uctx, stopUsage := context.WithCancel(ctx)
@@ -128,7 +173,9 @@ var routes = map[string]string{
 
 // ServeHTTP routes exactly the milestone's endpoints (contract mint-api.md): anything else is
 // 404, a routed path with another method 405 with Allow, both with an empty body. Every response
-// says Cache-Control: no-store, and none names the server (N9).
+// says Cache-Control: no-store, and none names the server (N9). Then the order of research R11:
+// a request slot (429 at once when the cap is full), the open endpoints, and for token routes
+// the client address (400 for a trusted proxy's malformed headers) and the rest in mint.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	method, ok := routes[r.URL.Path]
@@ -141,12 +188,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		rid := requestID()
+		c, _ := clientOf(r, s.config().TrustedProxies) // on a bad header, the peer is recorded
+		s.attempt(r, c, rid, "rate_limited", "", "the request cap is full")
+		tooMany(w, capRetryAfter, rid)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/signing-key":
 		s.signingKey(w)
 	case "/v1/mint":
 		s.mint(w, r)
 	}
+}
+
+// tooMany writes the one 429 of the limits, with Retry-After in whole seconds.
+func tooMany(w http.ResponseWriter, retry int, rid string) {
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests; retry later", rid)
 }
 
 // signingKey answers GET /v1/signing-key: the minter's name and public key, even when not ready.

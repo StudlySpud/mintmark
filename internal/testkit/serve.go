@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -406,6 +407,11 @@ func CheckResponseHeaders(status int, h http.Header, body []byte) error {
 	}
 	if status == http.StatusMethodNotAllowed && h.Get("Allow") == "" {
 		problems = append(problems, "a 405 without Allow")
+	}
+	if status == http.StatusTooManyRequests {
+		if n, err := strconv.Atoi(h.Get("Retry-After")); err != nil || n < 1 || strconv.Itoa(n) != h.Get("Retry-After") {
+			problems = append(problems, fmt.Sprintf("a 429 with Retry-After %q, want whole seconds of at least 1", h.Get("Retry-After")))
+		}
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))

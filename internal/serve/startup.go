@@ -21,8 +21,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
-	"github.com/StudlySpud/mintmark/internal/audit"
-	"github.com/StudlySpud/mintmark/internal/clock"
 	"github.com/StudlySpud/mintmark/internal/config"
 	"github.com/StudlySpud/mintmark/internal/sign"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
@@ -150,8 +148,9 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 		return nil, nil, fatalf("cannot listen on %s: %v", cfg.Listen, err)
 	}
 	log.SetRecordDir(o.DataDir)
-	s := &Server{log: log, key: key, opts: o, lock: lock, clock: clock.Real{}, attempts: audit.NewSummariser(),
-		tokens: tokens.NewCache(o.DataDir), usage: newUsageRecorder(o.DataDir, log)}
+	s := newServer(log)
+	s.key, s.opts, s.lock = key, o, lock
+	s.tokens, s.usage = tokens.NewCache(o.DataDir), newUsageRecorder(o.DataDir, log)
 	s.cfg.Store(cfg)
 	s.rl.cfgSeen = contentHash(cfgData)
 	// 7. Trust. Not being ready is logged and leaves the process up; the reload loop tries again.

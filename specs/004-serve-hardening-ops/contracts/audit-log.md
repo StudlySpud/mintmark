@@ -34,11 +34,13 @@ request body, header value or private key, at any level (N2).
  "minute":"2026-12-14T19:31:00Z","count":4512,"errors":{"unauthorized":4400,"rate_limited":112}}
 ```
 
-`client` is the address, or the /64 for IPv6, or `other` when more than 10,000 addresses were
+`client` is the address, or the /64 for IPv6, or `other` when more than 1,000 addresses were
 seen in the minute. `path` is one of the routed paths, or `other`. An `attempt` names
 `token_id` (after `error`) when the token's id exists in the store but the token was refused
-(wrong secret, revoked, expired). `error` is `unauthorized`, or `not_ready` while the token store
-cannot be read; phase 5 adds `rate_limited`.
+(wrong secret, revoked, expired). `error` is `unauthorized`; `not_ready` while the token store
+cannot be read; `rate_limited` when the request cap is full or the address has used up its
+failed authentications; `invalid_request` for a trusted proxy's malformed `X-Forwarded-For` or
+`X-Forwarded-Proto`.
 
 Admin events carry: `token_id`, `token_name`, `hosts`, `expires` (create, rotate with
 `replaced_token_id`); `token_id`, `token_name` (revoke); `count` (revoke all); `key_name`,
@@ -51,7 +53,8 @@ command's own event in `audit.jsonl` is the record.
 
 Audit events (the `audit.jsonl` column) and the minter's echoes go to stdout at any `log.level`.
 Single `attempt` lines are capped at 600 a minute across all addresses; past that, attempts are
-counted into each address's `attempts_summary`.
+counted into each address's `attempts_summary`. With at most 1,000 addresses a minute before
+`other`, a flood from many addresses writes at most about 1,600 lines a minute.
 
 `audit_file_large`: `file`, `size_bytes`, `action`. `audit_write_failed` (stdout only, level
 `error`): `file`, `error` (`no space left`, `permission denied` or `write failed`), `action`.

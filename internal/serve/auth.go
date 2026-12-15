@@ -19,17 +19,21 @@ const usageFlushEvery = time.Minute
 // stored, matching in constant time, neither expired nor revoked. Every failure is the one 401,
 // whatever the cause; the cause goes to the log only. A token store that cannot be read makes
 // the minter not ready (503) for as long as it stays unreadable. The token is never logged.
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rid string) (*tokens.Token, bool) {
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, c client, lim config.Limits, rid string) (*tokens.Token, bool) {
+	fail := func(tokenID, reason string) {
+		s.limits.authFailed(c.String(), lim, s.clock.Now()) // the address's failure bucket (FR-005)
+		s.unauthorized(w, r, c, rid, tokenID, reason)
+	}
 	tok, ok := bearer(r)
 	if !ok {
-		s.unauthorized(w, r, rid, "", "no Authorization header of one bearer token in the token's form")
+		fail("", "no Authorization header of one bearer token in the token's form")
 		return nil, false
 	}
 	id, _ := tokens.ParseToken(tok)
 	store, err := s.tokens.Get()
 	s.noteStore(err)
 	if err != nil {
-		s.attempt(r, rid, "not_ready", "", "the token store cannot be read")
+		s.attempt(r, c, rid, "not_ready", "", "the token store cannot be read")
 		writeError(w, http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log", rid)
 		return nil, false
 	}
@@ -42,13 +46,13 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rid string
 	now := time.Now()
 	switch {
 	case t == nil:
-		s.unauthorized(w, r, rid, "", "unknown token id")
+		fail("", "unknown token id")
 		return nil, false
 	case !matches:
-		s.unauthorized(w, r, rid, t.ID, "wrong secret for the token id")
+		fail(t.ID, "wrong secret for the token id")
 		return nil, false
 	case t.Status(now) != tokens.Active:
-		s.unauthorized(w, r, rid, t.ID, "token "+t.Status(now))
+		fail(t.ID, "token "+t.Status(now))
 		return nil, false
 	}
 	s.usage.seen(t.ID, now)
@@ -57,8 +61,8 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rid string
 
 // unauthorized answers the one 401 of section 5.4 and records why as a refused attempt.
 // tokenID is given only for a token that exists.
-func (s *Server) unauthorized(w http.ResponseWriter, r *http.Request, rid, tokenID, reason string) {
-	s.attempt(r, rid, "unauthorized", tokenID, reason)
+func (s *Server) unauthorized(w http.ResponseWriter, r *http.Request, c client, rid, tokenID, reason string) {
+	s.attempt(r, c, rid, "unauthorized", tokenID, reason)
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token", rid)
 }
@@ -147,8 +151,8 @@ func (u *usageRecorder) flush() {
 // attempt records a request on a token route refused before a valid token was accepted
 // (contract audit-log.md): singly up to the address's auth_failures_per_ip_per_minute in a
 // minute, then counted into that minute's attempts_summary. Never in audit.jsonl (FR-016).
-func (s *Server) attempt(r *http.Request, rid, code, tokenID, reason string) {
-	client := clientAddr(r)
+func (s *Server) attempt(r *http.Request, c client, rid, code, tokenID, reason string) {
+	client := c.String()
 	single, ended := s.attempts.Note(s.clock.Now(), audit.ClientKey(client), code, s.config().Limits.AuthFailuresPerIPPerMinute)
 	s.writeSummaries(ended)
 	if !single {

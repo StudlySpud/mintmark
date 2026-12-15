@@ -8,7 +8,9 @@ import (
 )
 
 // MaxKeys bounds the addresses counted in one minute; past it, the rest share the key Other.
-const MaxKeys = 10000
+// With MaxSingles it bounds the attempts record of a flood from many addresses to about 1,600
+// lines a minute (phase 4 re-review).
+const MaxKeys = 1000
 
 // Other is the key that counts every address past MaxKeys in a minute.
 const Other = "other"

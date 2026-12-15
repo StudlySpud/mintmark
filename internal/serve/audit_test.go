@@ -85,15 +85,20 @@ func TestServe_US5_AC1_OneMintEventPerRequest(t *testing.T) {
 
 // TestServe_US5_AC6_AttemptsNotInAudit: requests refused before a valid token are refused
 // attempts, on stdout and in attempts.jsonl, never in audit.jsonl; past the address's
-// auth_failures_per_ip_per_minute they are counted into a summary instead (N18, N20, US5 AC7).
+// auth_failures_per_ip_per_minute they are counted into a summary instead (N18, N20, US5 AC7),
+// and the address gate answers them 429 (FR-005).
 func TestServe_US5_AC6_AttemptsNotInAudit(t *testing.T) {
 	f := newFixture(t)
 	f.config += "limits:\n  auth_failures_per_ip_per_minute: 3\n"
 	m := f.start()
 	const n = 8
 	for i := 0; i < n; i++ {
-		if r := m.Mint(aToken, []byte(oneSecret)); r.Status != 401 {
-			t.Fatalf("junk token: %d", r.Status)
+		want := 401
+		if i >= 3 {
+			want = 429
+		}
+		if r := m.Mint(aToken, []byte(oneSecret)); r.Status != want {
+			t.Fatalf("junk token %d: %d, want %d", i, r.Status, want)
 		}
 	}
 	m.Stop() // ends the minute: its summary is written at shutdown
@@ -102,12 +107,14 @@ func TestServe_US5_AC6_AttemptsNotInAudit(t *testing.T) {
 		switch l["event"] {
 		case "attempt":
 			singles++
-			if l["client"] != "127.0.0.1" || l["path"] != "/v1/mint" || l["error"] != "unauthorized" || l["reason"] != "unknown token id" {
+			// rate_limited only if a minute boundary fell after the gate closed
+			okErr := (l["error"] == "unauthorized" && l["reason"] == "unknown token id") || l["error"] == "rate_limited"
+			if l["client"] != "127.0.0.1" || l["path"] != "/v1/mint" || !okErr {
 				t.Errorf("attempt: %v", l)
 			}
 		case "attempts_summary":
 			counted += int(l["count"].(float64))
-			if l["client"] != "127.0.0.1" || asString(l["errors"]) != asString(map[string]any{"unauthorized": l["count"]}) || l["minute"] == nil {
+			if l["client"] != "127.0.0.1" || l["errors"].(map[string]any)["unauthorized"] != nil || l["minute"] == nil {
 				t.Errorf("summary: %v", l)
 			}
 		default:

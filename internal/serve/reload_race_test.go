@@ -79,8 +79,8 @@ func newInProcess(t *testing.T) *inProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{log: log, key: key, opts: o, clock: clock.Real{}, tokens: tokens.NewCache(data), usage: newUsageRecorder(data, log),
-		attempts: audit.NewSummariser()}
+	s := newServer(log)
+	s.key, s.opts, s.tokens, s.usage = key, o, tokens.NewCache(data), newUsageRecorder(data, log)
 	s.cfg.Store(cfg)
 	s.rl.cfgSeen = contentHash(mustReadFile(t, cfgPath))
 	s.loadTrust()

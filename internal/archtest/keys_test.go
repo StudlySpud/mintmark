@@ -211,13 +211,16 @@ func TestNoFeatureSpecNumbersInOutput(t *testing.T) {
 // F1). The minter's HTTP server and its sockets live in internal/serve alone, and no product
 // code brings in another server stack (x/net, gRPC), so no other package grows an endpoint; and
 // no product code imports math/rand, so every minted value and token comes from crypto/rand.
-// A path confines itself and everything under it (net/http covers net/http/httptest).
+// A path confines itself and everything under it (net/http covers net/http/httptest). The one
+// part of x/net allowed is netutil, for the minter's connection cap, in internal/serve only
+// (research R3); the longest entry wins, so the rest of x/net stays refused there.
 var confinedImports = map[string][]string{
-	"net":                    {"internal/serve/"},
-	"net/http":               {"internal/serve/"},
-	"golang.org/x/net":       nil,
-	"google.golang.org/grpc": nil,
-	"math/rand":              nil,
+	"net":                      {"internal/serve/"},
+	"net/http":                 {"internal/serve/"},
+	"golang.org/x/net":         nil,
+	"golang.org/x/net/netutil": {"internal/serve/"},
+	"google.golang.org/grpc":   nil,
+	"math/rand":                nil,
 }
 
 // confinedRule is the rule of confinedImports that covers path, if any: the longest entry that
@@ -319,6 +322,11 @@ func TestConfinedImportsIsLive(t *testing.T) {
 		{"internal/verify/verify.go", "google.golang.org/grpc/credentials", true},
 		{"internal/verify/verify.go", "math/rand/v2", true},
 		{"internal/verify/verify.go", "golang.org/x/netx", false},
+		{"internal/serve/http.go", "golang.org/x/net/netutil", false},
+		{"internal/verify/verify.go", "golang.org/x/net/netutil", true},
+		{"cmd/mintmark/main.go", "golang.org/x/net/netutil", true},
+		{"internal/serve/http.go", "golang.org/x/net/http2/h2c", true},
+		{"internal/serve/http.go", "golang.org/x/net/websocket", true},
 	} {
 		if got := len(importViolations(c.file, []string{c.path})) > 0; got != c.bad {
 			t.Errorf("%s importing %s: refused %v, want %v", c.file, c.path, got, c.bad)

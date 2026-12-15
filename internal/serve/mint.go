@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -18,8 +17,9 @@ import (
 	"github.com/StudlySpud/mintmark/internal/tokens"
 )
 
-// mintTimeout bounds one mint, every secret's signing included.
-const mintTimeout = 25 * time.Second
+// mintTimeout bounds one mint, every secret's signing included, from the end of the body read
+// (research R3). A variable only so in-process tests can shorten it.
+var mintTimeout = 25 * time.Second
 
 // mintFiles is mint.Mint; a test replaces it to prove a panic is logged as one mint line.
 var mintFiles = mint.Mint
@@ -35,17 +35,12 @@ type mintEvent struct {
 	secrets []map[string]string
 }
 
-func (s *Server) newMintEvent(r *http.Request, rid string) *mintEvent {
-	return &mintEvent{s: s, start: time.Now(), fields: []Field{F("request_id", rid), F("client", clientAddr(r))}}
-}
-
-// clientAddr is the address the request came from.
-func clientAddr(r *http.Request) string {
-	client, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return ""
+func (s *Server) newMintEvent(c client, rid string) *mintEvent {
+	fields := []Field{F("request_id", rid), F("client", c.String())}
+	if c.scheme != "" {
+		fields = append(fields, F("scheme", c.scheme))
 	}
-	return client
+	return &mintEvent{s: s, start: time.Now(), fields: fields}
 }
 
 func (e *mintEvent) add(f ...Field) { e.fields = append(e.fields, f...) }
@@ -73,7 +68,16 @@ func (e *mintEvent) done(outcome, errCode string, extra ...Field) {
 // (500 on any failure, with no file). Exactly one mint line is logged per request (N18).
 func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 	rid := requestID()
-	ev := s.newMintEvent(r, rid)
+	// The configuration is read once, here, and this request uses only it: a reload during the
+	// request changes nothing it sees (FR-011).
+	cfg := s.config()
+	c, err := clientOf(r, cfg.TrustedProxies)
+	if err != nil {
+		s.attempt(r, c, rid, "invalid_request", "", err.Error())
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error(), rid)
+		return
+	}
+	ev := s.newMintEvent(c, rid)
 	// A panic is one failed mint line with the fixed cause "panic", never the panic's value or
 	// a stack, which could hold anything (N2, N17, N18), and a 500 (phase 6 review L3).
 	defer func() {
@@ -89,25 +93,40 @@ func (s *Server) mint(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal", "internal error", rid)
 		}
 	}()
-	t, ok := s.authenticate(w, r, rid)
+	// The address gate: an address that has used up its failed authentications gets 429 before
+	// any token it presents is looked at, so guessing is held to the limit (FR-005).
+	if len(r.Header.Values("Authorization")) > 0 {
+		if retry, blocked := s.limits.addressBlocked(c.String(), cfg.Limits, s.clock.Now()); blocked {
+			ev.logged = true // a refused attempt, not a mint (FR-016)
+			s.attempt(r, c, rid, "rate_limited", "", "too many failed authentications from this address")
+			tooMany(w, retry, rid)
+			return
+		}
+	}
+	t, ok := s.authenticate(w, r, c, cfg.Limits, rid)
 	if !ok {
 		ev.logged = true // a refused attempt, recorded by authenticate, not a mint (FR-016)
 		return
 	}
 	ev.add(F("token_id", t.ID), F("token_name", t.Name))
+	if retry, ok := s.limits.tokenAllowed(t.ID, cfg.Limits, s.clock.Now()); !ok {
+		ev.done("refused", "rate_limited")
+		tooMany(w, retry, rid)
+		return
+	}
 	refuse := func(status int, code, detail string, extra ...Field) {
 		ev.done("refused", code, extra...)
 		writeError(w, status, code, detail, rid)
 	}
-	// The trust and configuration are read once, here, and this request uses only these: a
-	// reload during the mint changes neither (FR-011).
+	// The trust is taken once, here, and this request uses only it: a reload during the mint
+	// changes nothing it sees (FR-011).
 	held := s.acquireTrust()
 	if held == nil {
 		refuse(http.StatusServiceUnavailable, "not_ready", "the minter is not ready; see its log")
 		return
 	}
 	defer held.release()
-	trust, cfg := held.loaded, s.config()
+	trust := held.loaded
 	if !jsonContentType(r.Header.Values("Content-Type")) {
 		refuse(http.StatusUnsupportedMediaType, "unsupported_media_type", "the body must be application/json")
 		return
