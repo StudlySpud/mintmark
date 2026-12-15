@@ -93,17 +93,17 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
-- [ ] T013 [P] [US1] Request-building tests: `--secret`, `--comment`, `--rotation` (global and per name, missing, conflicting), section 5.2 rules, token sources (`MINTMARK_TOKEN`, `--token-file`, both, neither, a malformed file never echoed) (US1 AC2, FR-002, FR-007), in `cmd/mintmark/mint_args_test.go`
-- [ ] T014 [P] [US1] Response-check tests with a fake server (`httptest`): path escape, absolute path, `..`, symlinked parent outside the checkout, wrong host, duplicate paths, receipt fields differing from the request, bad signature with and without `allowed_signers`, wrong recipients against the checkout's `.sops.yaml`, CRLF, oversized body; each exits 3 and writes nothing (US1 AC4, FR-003, FR-004), in `internal/client/mint_test.go`
-- [ ] T015 [P] [US1] End-to-end tests against `testkit.StartServe`: a three-secret mint with the index created (US1 AC1), `--replace` and its absence (AC3), `--dry-run`, `--json` on success and each failure kind (AC5), plain HTTP refused (AC6), `401` with no token (AC7), `--list-hosts` and `--list-types` with F82's hashes (AC8), exit codes 0 to 4, the leak scan on every run, in `cmd/mintmark/mint_test.go`
-- [ ] T016 [P] [US1] Interruption test: a failure injected after some temporary files are written leaves only temporary files, removed by the next run; a set left half-renamed fails `verify` (research R5), in `internal/client/write_test.go`
+- [X] T013 [P] [US1] Request-building tests: `--secret`, `--comment`, `--rotation` (global and per name, missing, conflicting), section 5.2 rules, token sources (`MINTMARK_TOKEN`, `--token-file`, both, neither, a malformed file never echoed) (US1 AC2, FR-002, FR-007), in `cmd/mintmark/mint_args_test.go`
+- [X] T014 [P] [US1] Response-check tests with a fake server (`httptest`): path escape, absolute path, `..`, symlinked parent outside the checkout, wrong host, duplicate paths, receipt fields differing from the request, bad signature with and without `allowed_signers`, wrong recipients against the checkout's `.sops.yaml`, CRLF, oversized body; each exits 3 and writes nothing (US1 AC4, FR-003, FR-004), in `internal/client/mint_test.go`
+- [X] T015 [P] [US1] End-to-end tests against `testkit.StartServe`: a three-secret mint with the index created (US1 AC1), `--replace` and its absence (AC3), `--dry-run`, `--json` on success and each failure kind (AC5), plain HTTP refused (AC6), `401` with no token (AC7), `--list-hosts` and `--list-types` with F82's hashes (AC8), exit codes 0 to 4, the leak scan on every run, in `cmd/mintmark/mint_test.go`
+- [X] T016 [P] [US1] Interruption test: a failure injected after some temporary files are written leaves only temporary files, removed by the next run; a set left half-renamed fails `verify` (research R5), in `internal/client/write_test.go`
 
 ### Implementation
 
-- [ ] T016a [US1] Add `testkit.Mint` (runs `mintmark mint` through `RunEnv` with the leak scan), in `internal/testkit/mint.go`
-- [ ] T017 [US1] Add `verify`'s in-memory single-file entry point for the client (checks 1 to 6 and 10 on files at their target paths; check 2 only with signers) (research R4), in `internal/verify/single.go`
-- [ ] T018 [US1] Implement the mint request, the API call and error mapping, the response checks and the all-or-nothing write with index upkeep and creation from `GET /v1/hosts`'s template (research R4 to R6), in `internal/client/mint.go`, `internal/client/write.go`
-- [ ] T019 [US1] Implement `mintmark mint` (flags, `--list-hosts`, `--list-types`, text and JSON output, exit codes, terminal-safe printing of server text, `--help` complete enough to use alone, F55), in `cmd/mintmark/mint.go`
+- [X] T016a [US1] Add `testkit.MintClient` (built under this name: `testkit.Mint` already writes receipts by hand; runs `mintmark mint` through `RunEnv` with the leak scan), in `internal/testkit/mint.go`
+- [X] T017 [US1] Add `verify`'s in-memory single-file entry point for the client (checks 1 to 6 and 10 on files at their target paths; check 2 only with signers) (research R4), in `internal/verify/single.go`
+- [X] T018 [US1] Implement the mint request, the API call and error mapping, the response checks and the all-or-nothing write with index upkeep and creation from `GET /v1/hosts`'s template (research R4 to R6), in `internal/client/mint.go`, `internal/client/write.go`
+- [X] T019 [US1] Implement `mintmark mint` (flags, `--list-hosts`, `--list-types`, text and JSON output, exit codes, terminal-safe printing of server text, `--help` complete enough to use alone, F55), in `cmd/mintmark/mint.go`
 
 **Checkpoint**: quickstart part 1 works. Stop for review.
 

@@ -20,8 +20,9 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
 - `--ca-file`, else `MINTMARK_CA_FILE`: PEM certificates added to the system's (research R2).
 - Plain HTTP: research R3. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
 - `--secret` and `--comment` follow section 5.2's rules exactly; `TYPE` and `SIZE` as
-  `GET /v1/types` lists them (`hex:32`, `base64:32`, `alphanumeric:32`, ...); SIZE omitted takes the
-  type's default. `--rotation allowed|forbidden` sets every secret; `--rotation NAME=...` one; a
+  `GET /v1/types` lists them (`hex:32`, `base64:32`, `alphanumeric:32`, ...); SIZE omitted is 32
+  (bytes for base64, base64url and hex; characters for alphanumeric), the client's own default,
+  which `--list-types` shows; uuid takes no SIZE. `--rotation allowed|forbidden` sets every secret; `--rotation NAME=...` one; a
   secret left without one, or set twice to different values, is a usage error naming it (F44).
 - `--repo`: the checkout the files are written into (default: current directory); must be the
   top of a Git checkout. The client never runs a Git command that writes (F53).
@@ -30,9 +31,10 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
 
 1. Parse and check locally (section 5.2 rules, duplicates, F64 prefix is the minter's to judge
    and is not repeated). Any failure: exit 2, nothing sent.
-2. Unless `--replace`: refuse (exit 2) when a target path already holds a file. The target path
-   is known only after the response, so this check runs at step 5 as well; with `--dry-run` it
-   runs on the dry-run's paths.
+2. Unless `--replace`: refuse (exit 2, nothing sent) when a target path already holds a file,
+   the paths taken from the checkout's own `.mintmark/policy.yaml` template when it has one
+   (unsigned is fine: this only saves a wasted mint). The minter's answer is checked again at
+   step 6, so a checkout without a policy is still protected (exit 2, nothing written).
 3. `POST /v1/mint` (one request; no retry). Network failure, TLS failure, a redirect, or a
    response that is not the API's JSON: exit 4.
 4. A `4xx`/`5xx` with the API's error body: print its `error` and `detail` (filtered to
@@ -65,7 +67,7 @@ minted 3 secrets for app-host-02/myapp (request 3f1c...):
   hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops      rotation: allowed  (replaced)
   ...
 index updated: hosts/app-host-02/secrets/mintmark.index
-receipt signatures: checked against .mintmark/allowed_signers
+receipt signatures: checked against allowed_signers
 next: run `mintmark verify`, then commit these files exactly as written
 ```
 
@@ -76,11 +78,13 @@ Errors (stderr): `mintmark mint: <what was wrong>` then `  hint: <what to do>`.
 ```json
 {"result":"minted","request_id":"...","host":"app-host-02","service":"myapp","dry_run":false,
  "files":[{"name":"MYAPP_DATA_KEY","rotation":"forbidden","path":"...","receipt_path":"...","replaced":false}],
- "index":"hosts/app-host-02/secrets/mintmark.index","signatures_checked":true,
+ "index":["hosts/app-host-02/secrets/mintmark.index"],"signatures_checked":true,
  "error":null}
 ```
 
-`result` is one of `minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`;
+`index` lists the indexes written or created (empty when none changed). `result` is one of
+`minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`; on `bad_response`
+`error.code` names the failed check;
 `error` is `null` or `{"code":"...","detail":"...","hint":"..."}`.
 
 `--list-hosts`: each host, its path template, then the loaded policy's and `.sops.yaml`'s SHA-256

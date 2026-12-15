@@ -1,0 +1,256 @@
+package client
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/StudlySpud/mintmark/internal/index"
+)
+
+// tmpMark is in every temporary file's name: .<name>.mintmark-tmp-<random> (research R5).
+const tmpMark = ".mintmark-tmp-"
+
+// Exists is the refusal to overwrite secret files without --replace (F52).
+type Exists struct{ Paths []string }
+
+func (e *Exists) Error() string {
+	return "already exists: " + strings.Join(e.Paths, ", ")
+}
+
+// injectAfterTemp, when set by a test, runs after the i-th temporary file is written; an error
+// from it stands for a crash or a full disk at that point.
+var injectAfterTemp func(i int) error
+
+// Written is one minted file as written.
+type Written struct {
+	MintedFile
+	Replaced bool // a file was at its path before
+}
+
+// WriteMinted writes a checked mint response into root, all or nothing as far as a filesystem
+// allows (research R5): leftovers of an interrupted earlier run in the target folders are
+// removed; every file and receipt goes to a temporary name beside its target and is synced;
+// only when all are written are they renamed into place, receipts first. A failure before the
+// first rename removes the temporary files. Without replace, a target that already exists is
+// an *Exists and nothing is written.
+func WriteMinted(root string, files []MintedFile, replace bool) ([]Written, error) {
+	out := make([]Written, len(files))
+	var exists []string
+	for i, f := range files {
+		out[i].MintedFile = f
+		for _, p := range []string{f.Path, f.ReceiptPath} {
+			if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+				out[i].Replaced = true
+				if !replace && p == f.Path {
+					exists = append(exists, p)
+				}
+			}
+		}
+	}
+	if len(exists) > 0 {
+		return nil, &Exists{Paths: exists}
+	}
+	dirs := map[string]bool{}
+	for _, f := range files {
+		dirs[filepath.Join(root, filepath.FromSlash(path.Dir(f.Path)))] = true
+	}
+	for d := range dirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return nil, fmt.Errorf("cannot create %s: %v", d, err)
+		}
+		removeLeftovers(d)
+	}
+
+	type pending struct{ tmp, final string }
+	var temps []pending
+	cleanup := func() {
+		for _, p := range temps {
+			os.Remove(p.tmp)
+		}
+	}
+	n := 0
+	write := func(rel string, data []byte) error {
+		final := filepath.Join(root, filepath.FromSlash(rel))
+		tmp, err := writeTemp(final, []byte(data))
+		if err != nil {
+			return fmt.Errorf("cannot write %s: %v", rel, err)
+		}
+		temps = append(temps, pending{tmp, final})
+		n++
+		if injectAfterTemp != nil {
+			return injectAfterTemp(n)
+		}
+		return nil
+	}
+	for _, f := range files {
+		if err := write(f.ReceiptPath, []byte(f.Receipt)); err != nil {
+			cleanup()
+			return nil, err
+		}
+		if err := write(f.Path, []byte(f.File)); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	// Receipts were queued first in each pair; rename every receipt, then every file.
+	for pass := 0; pass < 2; pass++ {
+		for i, p := range temps {
+			if i%2 != pass {
+				continue
+			}
+			if err := os.Rename(p.tmp, p.final); err != nil {
+				return nil, fmt.Errorf("cannot rename into %s: %v; run mintmark mint again with --replace for these secrets, then mintmark verify", p.final, err)
+			}
+		}
+	}
+	for d := range dirs {
+		syncDir(d)
+	}
+	return out, nil
+}
+
+// writeTemp writes data to a new temporary file beside final, mode 0644, synced.
+func writeTemp(final string, data []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(final), "."+filepath.Base(final)+tmpMark+"*")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	fail := func(err error) (string, error) {
+		f.Close()
+		os.Remove(name)
+		return "", err
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
+// removeLeftovers removes temporary files an interrupted mint left in dir.
+func removeLeftovers(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") && strings.Contains(e.Name(), tmpMark) && e.Type().IsRegular() {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+}
+
+// UpdateIndex keeps the secrets index current after a mint (F81, research R6): every index
+// that owns a written path is rewritten; a path no index owns gets one, in the folder folder
+// names (from the policy's path template, read only when needed). It returns the indexes it
+// changed or made, and "" for folder when none can be made (the template puts services at the
+// repository's root).
+func UpdateIndex(root string, paths []string, folder func() (string, error)) ([]string, error) {
+	r, err := index.Load(root)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list the checkout's files for the secrets index: %v", err)
+	}
+	var create []string
+	for _, p := range paths {
+		if index.Owner(p, r.Indexes) != "" {
+			continue
+		}
+		d, err := folder()
+		if err != nil {
+			return nil, err
+		}
+		if d == "" {
+			continue
+		}
+		ix := d + "/" + index.FileName
+		if !strings.HasPrefix(p, d+"/") {
+			return nil, fmt.Errorf("%s is not under %s, where the path template puts this host's services", p, d)
+		}
+		if !contains(create, ix) {
+			create = append(create, ix)
+		}
+	}
+	var changed []string
+	for _, ix := range create {
+		r.AddIndex(ix)
+	}
+	for _, ix := range create {
+		ch, err := r.Write(ix)
+		if err != nil {
+			return changed, err
+		}
+		if ch {
+			changed = append(changed, ix)
+		}
+	}
+	ch, err := r.Refresh(paths)
+	changed = append(changed, ch...)
+	return changed, err
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// errNoHost is TemplateFolder's refusal when the template names no folder for a host.
+var errNoHost = errors.New("the path template has no folder for the host")
+
+// TemplateFolder is the folder a host's services sit in under a path template with {host}
+// already filled in, as GET /v1/hosts gives it (research R6): the folders before the {service}
+// segment or, where {service} comes before the host's own segment, the folders up to that
+// segment. It is "" when that is the repository's root.
+func TemplateFolder(template, host, service string) (string, error) {
+	segs := strings.Split(template, "/")
+	si := -1
+	for i, s := range segs {
+		if strings.Contains(s, "{service}") {
+			si = i
+			break
+		}
+	}
+	if si < 0 {
+		return "", errNoHost
+	}
+	hi := -1
+	for i := si + 1; i < len(segs)-1; i++ {
+		if strings.Contains(segs[i], host) {
+			hi = i
+			break
+		}
+	}
+	end := si
+	if hi > si {
+		end = hi + 1
+	}
+	folder := strings.ReplaceAll(strings.Join(segs[:end], "/"), "{service}", service)
+	if strings.Contains(folder, "{") {
+		return "", errNoHost
+	}
+	return folder, nil
+}

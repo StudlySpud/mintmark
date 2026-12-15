@@ -18,7 +18,8 @@ Becomes part of `docs/reference/test-kit.md`.
 
 ## `internal/testkit`
 
-- `Mint(t, args...)`: runs `mintmark mint` through `RunEnv`, with the leak scan.
+- `MintClient(t, dir, env, args...)`: runs `mintmark mint` through `RunEnv`, with the leak scan
+  (named so because `Mint` already writes a receipt by hand).
 - `Render(t, dir, opts)`: runs `mintmark render` with throwaway pinned files and ledger, and
   `SOPS_AGE_KEY_FILE` set to a throwaway host key; leak scan includes the `.env` path's
   neighbours, the ledger and all output; the `.env` itself is the one place values may appear.
