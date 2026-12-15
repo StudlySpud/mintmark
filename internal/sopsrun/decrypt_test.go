@@ -33,10 +33,11 @@ func never(string) bool { return false }
 // error carries no value.
 func TestDecrypt_T024(t *testing.T) {
 	r, keyFile, rel, values := decryptRepo(t)
+	data := r.ReadFile(rel)
 
 	t.Run("host key", func(t *testing.T) {
 		t.Setenv("SOPS_AGE_KEY_FILE", keyFile)
-		out, err := Decrypt(context.Background(), r.Dir, rel, never)
+		out, err := Decrypt(context.Background(), r.Dir, rel, data, never)
 		if err != nil {
 			t.Fatalf("decrypt: %v", err)
 		}
@@ -46,11 +47,26 @@ func TestDecrypt_T024(t *testing.T) {
 		}
 	})
 
+	t.Run("decrypts the bytes given, not the file", func(t *testing.T) {
+		t.Setenv("SOPS_AGE_KEY_FILE", keyFile)
+		r.WriteFile(rel, []byte("NOT_SOPS=1\n"))
+		defer r.WriteFile(rel, data)
+		out, err := Decrypt(context.Background(), r.Dir, rel, data, never)
+		if err != nil || !strings.Contains(string(out), values[0]) {
+			t.Fatalf("decrypt read the file on disk, not the bytes given: %v", err)
+		}
+		clear(out)
+		// A path that looks like a flag reaches sops only inside --filename-override.
+		if _, err := Decrypt(context.Background(), r.Dir, "--help", data, never); err != nil {
+			t.Fatalf("a path starting with - : %v", err)
+		}
+	})
+
 	other, _ := testkit.NewAgeKey(t, true)
 	for name, key := range map[string]string{"no key": "", "wrong key": other} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("SOPS_AGE_KEY_FILE", key)
-			out, err := Decrypt(context.Background(), r.Dir, rel, never)
+			out, err := Decrypt(context.Background(), r.Dir, rel, data, never)
 			if err == nil || out != nil {
 				t.Fatalf("decrypt without the host key succeeded")
 			}
@@ -64,7 +80,7 @@ func TestDecrypt_T024(t *testing.T) {
 
 	t.Run("message hidden when leaks says so", func(t *testing.T) {
 		t.Setenv("SOPS_AGE_KEY_FILE", other)
-		_, err := Decrypt(context.Background(), r.Dir, rel, func(string) bool { return true })
+		_, err := Decrypt(context.Background(), r.Dir, rel, data, func(string) bool { return true })
 		if err == nil || !strings.Contains(err.Error(), "its message is not shown") {
 			t.Fatalf("error %v: message not replaced when leaks reports a value", err)
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -332,6 +333,95 @@ func TestRender_LockTimeout_Include(t *testing.T) {
 		if res.Code != 2 {
 			t.Errorf("%s: exit %d\n%s", name, res.Code, res.Stderr)
 		}
+	}
+}
+
+// TestRender_Review5_M1_Swap: a file swapped between verify and decrypt (here by a stand-in sops
+// that replaces it, then runs the real one) never reaches the .env: render decrypts the bytes it
+// verified. The swapped file is encrypted to the host's public key with a value the minter
+// never made.
+func TestRender_Review5_M1_Swap(t *testing.T) {
+	e := newRenderHost(t)
+	p := e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	evil := testkit.Canary("swapped")
+	testkit.Encrypt(t, e.r, renderDir+"/swap.env.sops", "MYAPP_JWT_SECRET", evil)
+	swap := filepath.Join(t.TempDir(), "swap")
+	os.WriteFile(swap, e.r.ReadFile(renderDir+"/swap.env.sops"), 0o600)
+	os.Remove(e.r.Path(renderDir + "/swap.env.sops"))
+	real, err := exec.LookPath("sops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncp '" + swap + "' '" + e.r.Path(p) + "'\nexec '" + real + "' \"$@\"\n"
+	os.WriteFile(filepath.Join(bin, "sops"), []byte(script), 0o755)
+	e.h.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	res := e.render(t, "--init-ledger")
+	if res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	if got := e.env(t)["MYAPP_JWT_SECRET"]; got != e.vals["MYAPP_JWT_SECRET"] {
+		t.Fatal("the .env holds a value other than the verified file's (the swapped file was decrypted)")
+	}
+}
+
+// TestRender_Review5_M2_OutInRepo: an --out inside the checkout that Git does not ignore is
+// refused before anything is done; once ignored, render works and keeps working.
+func TestRender_Review5_M2_OutInRepo(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	e.out = e.r.Path(renderDir + "/.env")
+	res := e.render(t, "--init-ledger")
+	if out := string(res.Stderr); res.Code != 2 || !strings.Contains(out, "not ignored by Git") || !strings.Contains(out, ".gitignore") {
+		t.Fatalf("not ignored: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if _, err := os.Stat(e.h.Ledger); err == nil {
+		t.Error("a ledger was written")
+	}
+	e.r.WriteFile(".gitignore", []byte(".env\n"))
+	for i := range 2 {
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("ignored, render %d: exit %d\n%s", i+1, res.Code, res.Stderr)
+		}
+	}
+}
+
+// TestRender_Review5_L2_Duplicate: two files encrypted to different recipient sets (so verify's
+// own duplicate check does not apply) defining one name: render refuses, naming both.
+func TestRender_Review5_L2_Duplicate(t *testing.T) {
+	e := newRenderHost(t)
+	_, other := testkit.NewAgeKey(t, true)
+	e.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/extra/`, Age: []string{e.h.Recipient, other}},
+		testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{e.h.Recipient}})
+	testkit.SignFile(t, e.r, ".sops.yaml", e.op.Signer(), testkit.NSSops)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	e.sealed(t, renderDir+"/extra/dup.env.sops", "MYAPP_JWT_SECRET")
+	res := e.render(t, "--init-ledger")
+	out := string(res.Stderr)
+	if res.Code != 1 || !strings.Contains(out, "is defined in both") || !strings.Contains(out, "dup.env.sops") || !strings.Contains(out, "MYAPP_JWT_SECRET.env.sops") {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	if _, err := os.Stat(e.out); err == nil {
+		t.Error(".env written")
+	}
+}
+
+// TestRender_Review5_L4_LedgerFolder: a missing ledger folder is exit 2 naming it; with
+// --init-ledger render creates it, mode 0700.
+func TestRender_Review5_L4_LedgerFolder(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	dir := filepath.Join(e.h.Dir, "var", "lib", "mintmark")
+	e.h.Ledger = filepath.Join(dir, "ledger.json")
+	res := e.render(t)
+	if out := string(res.Stderr); res.Code != 2 || !strings.Contains(out, dir+" does not exist") || !strings.Contains(out, "--init-ledger") {
+		t.Fatalf("missing folder: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("--init-ledger: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("ledger folder: %v %v", fi, err)
 	}
 }
 

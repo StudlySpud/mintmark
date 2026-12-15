@@ -17,6 +17,7 @@ type HostKeys struct {
 	AllowedSigners  string // the pinned minter keys
 	OperatorSigners string // the pinned operator keys
 	Ledger          string
+	Env             []string // more environment for render, such as a PATH with a stand-in tool
 }
 
 // NewHostKeys makes a host with empty pinned files; Pin fills them.
@@ -50,7 +51,7 @@ func (h *HostKeys) Render(t testing.TB, dir string, args ...string) Result {
 	t.Helper()
 	full := append([]string{"render", "--allowed-signers", h.AllowedSigners, "--operator-signers", h.OperatorSigners,
 		"--ledger", h.Ledger}, args...)
-	res := RunEnv(t, dir, []string{"SOPS_AGE_KEY_FILE=" + h.AgeKeyFile}, full...)
+	res := RunEnv(t, dir, append([]string{"SOPS_AGE_KEY_FILE=" + h.AgeKeyFile}, h.Env...), full...)
 	out := ""
 	for i, a := range args {
 		if a == "--out" && i+1 < len(args) {

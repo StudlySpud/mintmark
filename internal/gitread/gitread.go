@@ -249,6 +249,25 @@ func WorkingFiles(dir string) ([]string, error) {
 	return paths, nil
 }
 
+// Ignored reports whether Git ignores the path p (absolute, or relative to dir) in the checkout
+// at dir: a tracked file is not ignored, whatever .gitignore says.
+func Ignored(dir, p string) (bool, error) {
+	cmd := gitCmd(dir, nil, "check-ignore", "-q", "--", p)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	case errors.As(err, &exit):
+		return false, fmt.Errorf("git check-ignore: %s", strings.TrimSpace(stderr.String()))
+	}
+	return false, gitMissing(err)
+}
+
 // gitCmd builds a git command that ignores system configuration, never prompts and never runs
 // a filesystem monitor (research R8). No shell is involved.
 func gitCmd(dir string, env []string, args ...string) *exec.Cmd {

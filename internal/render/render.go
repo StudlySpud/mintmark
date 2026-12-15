@@ -5,9 +5,11 @@
 package render
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/gitread"
 	"io/fs"
 	"os"
 	"path"
@@ -101,6 +103,14 @@ func Render(ctx context.Context, o Options) *Result {
 	if err := checkOut(o.Out); err != nil {
 		return r.fail(ExitCannotRun, "out", o.Out, "", "%v", err)
 	}
+	if f := checkOutIgnored(o.Repo, o.Out); f != nil {
+		r.Failure, r.Code, r.Result = f, ExitCannotRun, "error"
+		return r
+	}
+	if f := ledgerFolder(o); f != nil {
+		r.Failure, r.Code, r.Result = f, ExitCannotRun, "error"
+		return r
+	}
 	timeout := o.LockTimeout
 	if timeout == 0 {
 		timeout = DefaultLockTimeout
@@ -170,7 +180,7 @@ func Render(ctx context.Context, o Options) *Result {
 	var lines [][]byte
 	seen := map[string]string{}
 	for _, s := range scope {
-		b, err := sopsrun.Decrypt(ctx, o.Repo, s.Path, leaks)
+		b, err := sopsrun.Decrypt(ctx, o.Repo, s.Path, s.Data, leaks)
 		if err != nil {
 			return r.fail(ExitCannotRun, "sops", s.Path, "check the host's age key (sops finds it, as SOPS_AGE_KEY_FILE or its default place) and that the file is encrypted to it", "%v", err)
 		}
@@ -197,19 +207,60 @@ func Render(ctx context.Context, o Options) *Result {
 		r.Variables += len(f.Variables)
 	}
 
-	// 8. The .env, then the ledger.
+	// 8. The ledger, then the .env: a failure between the two leaves the ledger ahead of the
+	// host, which can only cause an extra refusal later, never let a change past the ledger.
 	var env []byte
 	for _, l := range lines {
 		env = append(append(env, l...), '\n')
 	}
 	defer clear(env)
-	if err := writeEnv(o.Out, env); err != nil {
-		return r.fail(ExitCannotRun, "out", o.Out, "", "cannot write %s: %v", o.Out, err)
-	}
 	if err := ledger.Write(o.Ledger, &next); err != nil {
-		return r.fail(ExitCannotRun, "ledger", o.Ledger, "render again: the .env was written, the ledger was not", "cannot write the ledger %s: %v", o.Ledger, err)
+		return r.fail(ExitCannotRun, "ledger", o.Ledger, "", "cannot write the ledger %s: %v (nothing was written)", o.Ledger, err)
+	}
+	if err := writeEnv(o.Out, env); err != nil {
+		return r.fail(ExitCannotRun, "out", o.Out, "fix the cause and render again: the ledger already records this render, the .env is the previous one",
+			"cannot write %s: %v", o.Out, err)
 	}
 	return r
+}
+
+// checkOutIgnored refuses an --out inside the checkout that Git does not ignore: a plaintext
+// .env there could be committed, and verify refuses it on the next render.
+func checkOutIgnored(repo, out string) *Failure {
+	inside, err := verify.InsideDir(repo, out)
+	if err != nil || !inside {
+		return nil
+	}
+	ignored, err := gitread.Ignored(repo, out)
+	switch {
+	case err != nil:
+		return &Failure{Check: "out", Path: out, Detail: fmt.Sprintf("cannot ask Git whether %s is ignored: %v", out, err)}
+	case !ignored:
+		return &Failure{Check: "out", Path: out, Detail: out + " is inside the repository and not ignored by Git",
+			Hint: "add it to .gitignore, or write the .env outside the checkout"}
+	}
+	return nil
+}
+
+// ledgerFolder checks that the ledger's folder exists; with --init-ledger it creates it, 0700.
+func ledgerFolder(o Options) *Failure {
+	dir := filepath.Dir(o.Ledger)
+	fi, err := os.Stat(dir)
+	switch {
+	case err == nil && fi.IsDir():
+		return nil
+	case err == nil:
+		return &Failure{Check: "ledger", Path: dir, Detail: "the ledger's folder " + dir + " is not a folder"}
+	case errors.Is(err, fs.ErrNotExist) && o.InitLedger:
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return &Failure{Check: "ledger", Path: dir, Detail: fmt.Sprintf("cannot create the ledger's folder %s: %v", dir, err)}
+		}
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return &Failure{Check: "ledger", Path: dir, Detail: "the ledger's folder " + dir + " does not exist",
+			Hint: "on a new or rebuilt host run once with --init-ledger, which creates it; otherwise restore the ledger from backup"}
+	}
+	return &Failure{Check: "ledger", Path: dir, Detail: fmt.Sprintf("cannot read the ledger's folder %s: %v", dir, err)}
 }
 
 // checkOut refuses an --out whose folder is missing, or that is a symlink or not a regular file.
@@ -337,7 +388,7 @@ func parseDotenv(b []byte) (lines [][]byte, names []string, err error) {
 	n := 0
 	for len(b) > 0 {
 		n++
-		i := strings.IndexByte(string(b), '\n')
+		i := bytes.IndexByte(b, '\n')
 		l := b[:i]
 		b = b[i+1:]
 		switch {
@@ -346,7 +397,7 @@ func parseDotenv(b []byte) (lines [][]byte, names []string, err error) {
 		case slices.Contains(l, '\r') || slices.Contains(l, 0):
 			return nil, nil, fmt.Errorf("has a carriage return or NUL on line %d", n)
 		}
-		eq := strings.IndexByte(string(l), '=')
+		eq := bytes.IndexByte(l, '=')
 		if eq < 1 || !dotenvName.Match(l[:eq]) {
 			return nil, nil, fmt.Errorf("has a line %d that is not NAME=value", n)
 		}
@@ -358,8 +409,10 @@ func parseDotenv(b []byte) (lines [][]byte, names []string, err error) {
 
 // containsValue reports whether msg holds a value from the decrypted text b.
 func containsValue(msg string, b []byte) bool {
-	for _, l := range strings.Split(string(b), "\n") {
-		if _, v, ok := strings.Cut(l, "="); ok && len(v) >= 4 && strings.Contains(msg, v) {
+	for len(b) > 0 {
+		l, rest, _ := bytes.Cut(b, []byte{'\n'})
+		b = rest
+		if _, v, ok := bytes.Cut(l, []byte{'='}); ok && len(v) >= 4 && bytes.Contains([]byte(msg), v) {
 			return true
 		}
 	}

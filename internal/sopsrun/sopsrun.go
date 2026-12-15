@@ -6,6 +6,7 @@
 package sopsrun
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -90,15 +91,18 @@ const MaxDecrypted = 1 << 20
 // maxMessage caps sops's error text shown to the operator.
 const maxMessage = 2 << 10
 
-// Decrypt runs sops decrypt on the dotenv file rel, a path relative to the repository root dir,
-// and returns its plaintext (research R12). sops gets the environment unchanged, so it finds the
+// Decrypt runs sops decrypt on data, the dotenv file rel (a path relative to the repository
+// root dir) exactly as the caller verified it, given on standard input so that sops never reads
+// the file again, and returns its plaintext (research R12). rel reaches sops only as
+// --filename-override=<rel>, never as a bare argument. sops gets the environment unchanged, so it finds the
 // host's age key itself (invariant 2). On failure sops's standard error is returned filtered to
 // printable text and cut at 2 KiB, unless leaks says it holds a value read so far, or the
 // partial output; then a fixed message replaces it (invariant 3).
-func Decrypt(ctx context.Context, dir, rel string, leaks func(msg string) bool) ([]byte, error) {
+func Decrypt(ctx context.Context, dir, rel string, data []byte, leaks func(msg string) bool) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "sops", "--disable-version-check", "decrypt",
-		"--input-type", "dotenv", "--output-type", "dotenv", rel)
+		"--input-type", "dotenv", "--output-type", "dotenv", "--filename-override="+rel)
 	cmd.Dir = dir
+	cmd.Stdin = bytes.NewReader(data)
 	var out, stderr boundedBuffer
 	out.max, stderr.max = MaxDecrypted, 64<<10
 	cmd.Stdout, cmd.Stderr = &out, &stderr

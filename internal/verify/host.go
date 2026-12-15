@@ -27,6 +27,9 @@ type HostSecret struct {
 	Variables     []string // dotenv: the names the file defines, in order
 	// Approval is the path of a verified approval beside the file, "" when none.
 	Approval string
+	// Data is the file exactly as verified, so that render decrypts these bytes and never reads
+	// the file a second time (a file changed in between would otherwise reach the .env).
+	Data []byte
 }
 
 // hostSecrets lists the verified secret files in scope, sorted by path.
@@ -43,6 +46,9 @@ func (c *checker) hostSecrets() []HostSecret {
 		if f != nil {
 			hs.Variables = slices.Clone(f.Variables)
 		}
+		if e := c.tree.get(p); e != nil {
+			hs.Data = e.data
+		}
 		out = append(out, hs)
 	}
 	for _, sp := range sortedKeys(c.seals) {
@@ -52,6 +58,9 @@ func (c *checker) hostSecrets() []HostSecret {
 		}
 		s, sf := c.seals[sp], c.sealed[p]
 		hs := HostSecret{Path: p, Kind: KindSealedSecret, SignedAt: s.SealedAt, ContentSHA256: s.ContentSHA256}
+		if e := c.tree.get(p); e != nil {
+			hs.Data = e.data
+		}
 		if sf != nil && sf.dotenv != nil {
 			hs.Dotenv = isDotenvSecret(c.tree.get(p))
 			hs.Variables = slices.Clone(sf.dotenv.Variables)

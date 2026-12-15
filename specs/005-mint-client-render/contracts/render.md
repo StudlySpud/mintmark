@@ -17,9 +17,14 @@ mintmark render --dir <folder> --out <file>
   `--operator-signers` (default `/etc/mintmark/operator_signers`). Either missing or
   unparseable: exit 2. A file inside the repository is refused (exit 2): trust is never read from
   the repository on a host.
-- `--ledger` (default `/var/lib/mintmark/ledger.json`); lock `<ledger>.lock`.
+- `--ledger` (default `/var/lib/mintmark/ledger.json`); lock `<ledger>.lock`. A missing ledger
+  folder is exit 2 naming it; with `--init-ledger` `render` creates it, mode 0700.
 - `--lock-timeout` (default `60s`, at most `10m`).
-- `--out`: a regular file path whose folder exists; a symlink at the path is refused.
+- `--out`: a regular file path whose folder exists; a symlink at the path is refused. An `--out`
+  inside the checkout must be ignored by Git (`git check-ignore`), else exit 2 before the lock:
+  "`<out>` is inside the repository and not ignored by Git", hint "add it to .gitignore, or write
+  the .env outside the checkout". A plaintext `.env` Git does not ignore could be committed, and
+  verify refuses it on the next render.
 - Needs `git` and `sops` on `PATH`; the host's age key is `sops`'s business.
 
 ## Steps (stop at the first failure)
@@ -37,13 +42,16 @@ mintmark render --dir <folder> --out <file>
 5. Ledger rules (research R9, R10) for the secrets in scope. Refusal: exit 1, naming the secret,
    the rule, both content hashes, and the ways through (an approval: `mintmark accept <file>` on
    the operator's workstation; break glass: `mintmark ledger accept <name>` on this host).
-6. Decrypt each file in scope (research R12). `sops` failure: exit 2 with the file and
-   `sops`'s filtered message.
+6. Decrypt each file in scope (research R12): the bytes step 3 verified go to `sops` on standard
+   input (the path only as `--filename-override=<path>`), so a file changed on disk after verify
+   never reaches the `.env`. `sops` failure: exit 2 with the file and `sops`'s filtered message.
 7. Refuse a name defined in two files (exit 1, both files named).
-8. Write `--out` atomically, mode 0600; then write the ledger; release the lock; exit 0.
+8. Write the ledger; then write `--out` atomically, mode 0600; release the lock; exit 0.
 
-Nothing is written before step 8; any failure leaves the previous `.env` and ledger as they
-were.
+Nothing is written before step 8; a failure before it leaves the previous `.env` and ledger as
+they were. The ledger goes first so that a failure between the two writes leaves the ledger ahead
+of the host (the worst case is an extra refusal later), never a change the ledger did not see.
+The `.env` is owned by the user running `render`, so run it as the user that runs Compose.
 
 ## Exit status
 

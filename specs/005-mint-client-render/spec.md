@@ -121,7 +121,7 @@ refuses it, writes nothing, and names the file without any value.
 **Acceptance Scenarios**:
 
 1. **Given** a host folder with minted files, a sealed hand-written `.env.sops` and pinned keys,
-   **When** `render --dir <folder> --out <folder>/.env` runs, **Then** the `.env` holds every
+   **When** `render --dir <folder> --out <file outside the checkout>` runs, **Then** the `.env` holds every
    variable, has mode 0600 and LF endings, and the ledger records each secret.
 2. **Given** a secret file with no receipt or seal, a receipt signed by a key not pinned on the
    host, an edited file, wrong recipients, or an unsigned `.sops.yaml`, **When** `render` runs,
@@ -347,7 +347,10 @@ address and prints the warning; without it, each refuses.
   so it cannot be committed unnoticed; minting again with `--replace` repairs it.
 - `--dry-run` on the client: the minter validates and nothing is written.
 - `render --out` points outside `--dir`, at a directory, or at a symlink: allowed only for a
-  regular file path; a symlink at the destination is refused rather than followed.
+  regular file path; a symlink at the destination is refused rather than followed. An `--out`
+  inside the checkout must be ignored by Git, else `render` refuses before doing anything (exit 2),
+  saying to add it to `.gitignore` or write it outside the checkout: a plaintext `.env` that Git
+  does not ignore can be committed, and verify refuses it on the next render.
 - A ledger that does not parse, or that holds an unknown field: `render` refuses and says how to
   recover (restore from backup, or start again with `--init-ledger`, accepting the loss of
   protection until the next deploy).

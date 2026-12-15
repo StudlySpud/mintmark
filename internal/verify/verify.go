@@ -316,6 +316,9 @@ func Run(opts Options) *Verdict {
 	return v
 }
 
+// InsideDir reports whether the file at p, symlinks resolved, lies inside dir.
+func InsideDir(dir, p string) (bool, error) { return insideDir(dir, p) }
+
 // insideDir reports whether the file at p, symlinks resolved, lies inside dir.
 func insideDir(dir, p string) (bool, error) {
 	d, err := filepath.EvalSymlinks(dir)
