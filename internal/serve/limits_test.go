@@ -179,7 +179,11 @@ func TestLimits_US2_AC3_AuthFailureGateBeforeToken(t *testing.T) {
 	if w := l.do("", "198.51.100.7:4003"); w.Code != http.StatusUnauthorized {
 		t.Errorf("no token from the blocked address: %d, want 401", w.Code)
 	}
-	l.fc.Advance(7 * time.Second)
+	// That 401 is one more failure, so the bucket owes one: two refills of 6 s reopen the gate.
+	if ra := want429(t, l.do(l.tok, "198.51.100.7:4004"), "after the extra failure"); ra != 12 {
+		t.Errorf("Retry-After %d after a failure past the limit, want 12", ra)
+	}
+	l.fc.Advance(12 * time.Second)
 	wantOK(t, l.do(l.tok, "198.51.100.7:4004"), "after Retry-After")
 	// Past the address's 10 single attempt lines, the gate's 429s are counted into its summary.
 	l.s.writeSummaries(l.s.attempts.Flush(l.fc.Now().Add(time.Minute)))
@@ -189,7 +193,7 @@ func TestLimits_US2_AC3_AuthFailureGateBeforeToken(t *testing.T) {
 			gated, _ = e["errors"].(map[string]any)["rate_limited"].(float64)
 		}
 	}
-	if gated != 2 {
+	if gated != 3 {
 		t.Errorf("the gate's 429s were not recorded as attempts:\n%s", l.logs.String())
 	}
 }
@@ -335,4 +339,43 @@ func logEvents(t *testing.T, log, event string) []map[string]any {
 		}
 	}
 	return out
+}
+
+// TestLimits_M2_InFlightFailuresCounted: requests that pass the address gate together, up to the
+// request cap, are all counted when they fail: the bucket goes into debt and the gate stays shut
+// until it is paid off, so at most the limit plus one cap's worth are checked (phase 5 review M2).
+func TestLimits_M2_InFlightFailuresCounted(t *testing.T) {
+	ls := newLimiters()
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	lim := config.Limits{PerTokenPerMinute: 30, GlobalPerMinute: 120, AuthFailuresPerIPPerMinute: 10}
+	const client = "198.51.100.7"
+	for i := 0; i < 9; i++ {
+		ls.authFailed(client, lim, now)
+	}
+	for i := 0; i < maxRequests; i++ { // one failure left: every request in flight passes the gate
+		if _, blocked := ls.addressBlocked(client, lim, now); blocked {
+			t.Fatalf("gate shut with a failure left (request %d)", i)
+		}
+	}
+	for i := 0; i < maxRequests; i++ {
+		ls.authFailed(client, lim, now)
+	}
+	// 1 - 32 = -31: one failure is back after 32 refills of 6 s.
+	refill := 6 * time.Second
+	if ra, blocked := ls.addressBlocked(client, lim, now.Add(31*refill)); !blocked || ra != 6 {
+		t.Fatalf("after 31 refills: blocked %v, Retry-After %d; want blocked, 6", blocked, ra)
+	}
+	if _, blocked := ls.addressBlocked(client, lim, now.Add(32*refill)); blocked {
+		t.Fatal("still blocked once the debt was paid")
+	}
+	// Over the first minute: the 9 + 32 checked, and nothing more until the debt is paid.
+	checked := 9 + maxRequests
+	for s := time.Duration(0); s < time.Minute; s += time.Second {
+		if _, blocked := ls.addressBlocked(client, lim, now.Add(s)); !blocked {
+			checked++
+		}
+	}
+	if checked > lim.AuthFailuresPerIPPerMinute+maxRequests {
+		t.Errorf("%d tokens checked in a minute, want at most %d", checked, lim.AuthFailuresPerIPPerMinute+maxRequests)
+	}
 }

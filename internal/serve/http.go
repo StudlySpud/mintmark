@@ -44,6 +44,7 @@ type Server struct {
 	attempts *audit.Summariser // refused attempts per address per minute (auth.go)
 	limits   *limiters         // the three rate limits (limits.go)
 	slots    chan struct{}     // the request cap: one entry per request in progress
+	httpErr  *httpErrorLog     // net/http's error reports, throttled; set by httpServer
 }
 
 // newServer is a Server with its limits and request cap made; the caller fills in the rest.
@@ -86,6 +87,24 @@ type httpErrorLog struct {
 	suppressed int
 }
 
+// flush writes a line for reports suppressed since the last line, once httpErrorEvery has passed
+// since it, or at once when final (shutdown), so a burst followed by silence is still counted
+// (phase 5 review L1). Called by the minter's one-second ticker.
+func (h *httpErrorLog) flush(final bool) {
+	h.mu.Lock()
+	now := h.now()
+	if h.suppressed == 0 || (!final && now.Sub(h.last) < httpErrorEvery) {
+		h.mu.Unlock()
+		return
+	}
+	h.last = now
+	n := h.suppressed
+	h.suppressed = 0
+	h.mu.Unlock()
+	h.log.Warn("http_error", F("message", "the HTTP server reported errors on connections; their text is not logged"),
+		F("suppressed", n))
+}
+
 func (h *httpErrorLog) Write(p []byte) (int, error) {
 	h.mu.Lock()
 	now := h.now()
@@ -109,6 +128,7 @@ func (s *Server) Ready() bool { return s.ready() }
 // httpServer is the minter's http.Server: the fixed limits, and net/http's own errors logged
 // as one fixed JSON event (N2, N17).
 func (s *Server) httpServer() *http.Server {
+	s.httpErr = &httpErrorLog{log: s.log, now: time.Now}
 	return &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -116,7 +136,7 @@ func (s *Server) httpServer() *http.Server {
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
-		ErrorLog:          log.New(&httpErrorLog{log: s.log, now: time.Now}, "", 0),
+		ErrorLog:          log.New(s.httpErr, "", 0),
 		// OPTIONS * reaches ServeHTTP, so it gets the usual bodiless 404 with no-store rather
 		// than net/http's own 200 (phase 7 review L1).
 		DisableGeneralOptionsHandler: true,
@@ -165,6 +185,10 @@ func (s *Server) serve(ctx context.Context, l net.Listener, hup <-chan os.Signal
 	return ExitOK
 }
 
+// tokenRoutes are the routes that take a token: refusals on them before a valid token are
+// recorded as attempts; the open routes record none (FR-005, phase 5 review L2).
+var tokenRoutes = map[string]bool{"/v1/mint": true}
+
 // routes maps each routed path to its one method.
 var routes = map[string]string{
 	"/v1/mint":        http.MethodPost,
@@ -193,8 +217,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-s.slots }()
 	default:
 		rid := requestID()
-		c, _ := clientOf(r, s.config().TrustedProxies) // on a bad header, the peer is recorded
-		s.attempt(r, c, rid, "rate_limited", "", "the request cap is full")
+		if tokenRoutes[r.URL.Path] { // an attempt is a request on a token route (contract audit-log.md)
+			c, _ := clientOf(r, s.config().TrustedProxies) // on a bad header, the peer is recorded
+			s.attempt(r, c, rid, "rate_limited", "", "the request cap is full")
+		}
 		tooMany(w, capRetryAfter, rid)
 		return
 	}

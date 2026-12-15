@@ -137,8 +137,9 @@ func TestCaps_US2_AC6_RequestCap(t *testing.T) {
 			capped++
 		}
 	}
-	if capped != 2 {
-		t.Errorf("%d cap refusals recorded as attempts, want 2", capped)
+	// The mint's refusal only: /v1/signing-key is open, and its refusal is no attempt (review L2).
+	if capped != 1 {
+		t.Errorf("%d cap refusals recorded as attempts, want 1 (the mint's)", capped)
 	}
 }
 
@@ -257,3 +258,33 @@ func TestCaps_US2_AC7_GoAnswersBounded(t *testing.T) {
 }
 
 const realMintReq = `{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_X","type":"hex","bytes":16,"rotation":"allowed"}]}`
+
+// TestCaps_L1_SuppressedCountFlushed: a burst of http_error reports followed by silence is still
+// counted: the ticker's flush writes the suppressed count once 10 s have passed, and shutdown's
+// flush writes whatever is left (phase 5 review L1).
+func TestCaps_L1_SuppressedCountFlushed(t *testing.T) {
+	var logs syncBuffer
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	h := &httpErrorLog{log: NewLogger(&logs, config.LevelInfo), now: func() time.Time { return now }}
+	for i := 0; i < 50; i++ {
+		h.Write([]byte("x"))
+	}
+	now = now.Add(5 * time.Second)
+	h.flush(false)
+	if n := len(logEvents(t, logs.String(), "http_error")); n != 1 {
+		t.Fatalf("%d lines before 10 s passed, want 1", n)
+	}
+	now = now.Add(5 * time.Second)
+	h.flush(false)
+	lines := logEvents(t, logs.String(), "http_error")
+	if len(lines) != 2 || lines[1]["suppressed"] != float64(49) {
+		t.Fatalf("after silence: %v", lines)
+	}
+	h.flush(false)
+	h.Write([]byte("x")) // within 10 s of the flushed line: suppressed
+	h.flush(true)
+	lines = logEvents(t, logs.String(), "http_error")
+	if len(lines) != 3 || lines[2]["suppressed"] != float64(1) {
+		t.Fatalf("at shutdown: %v", lines)
+	}
+}

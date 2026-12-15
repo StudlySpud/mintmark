@@ -44,7 +44,10 @@ token bucket refilled at `N per minute` with a burst of `N`:
   draws from. A request that presents a token from an address whose bucket is empty gets `429`
   **before** its token is checked (FR-005), so guessing is held to the limit.
 
-`Retry-After` is the limiter's reservation delay rounded up to whole seconds (at least 1).
+`Retry-After` is the limiter's reservation delay rounded up to whole seconds (at least 1). A
+failure is counted by reserving, not allowing, so failures from requests that passed the gate
+together put the bucket into debt (at most one request cap's worth) and the gate stays shut until
+it is paid (phase 5 review M2).
 
 **IPv6 addresses are grouped by /64** for the per-address limit and the attempt summaries: one
 home or server connection usually holds a whole /64, so counting single IPv6 addresses would let

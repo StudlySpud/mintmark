@@ -117,12 +117,15 @@ func (ls *limiters) addressBlocked(client string, lim config.Limits, now time.Ti
 	return retryAfter(l, now), true
 }
 
-// authFailed draws one token from the client's failure bucket.
+// authFailed counts one failure against the client's bucket. It reserves rather than allows, so
+// a failure past an empty bucket puts it into debt: requests that passed the gate together, up to
+// the request cap, are all counted, and the gate stays shut until the debt is paid (phase 5 review
+// M2). The debt is bounded by maxRequests.
 func (ls *limiters) authFailed(client string, lim config.Limits, now time.Time) {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	ls.sweep(now)
-	ls.addrBucket(audit.ClientKey(client), lim.AuthFailuresPerIPPerMinute, now, true).AllowN(now, 1)
+	ls.addrBucket(audit.ClientKey(client), lim.AuthFailuresPerIPPerMinute, now, true).ReserveN(now, 1)
 }
 
 // tokenAllowed takes one request from both the global and the token's bucket, or neither: a

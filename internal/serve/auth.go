@@ -186,9 +186,15 @@ func (s *Server) runSummaries(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			s.writeSummaries(s.attempts.Flush(s.clock.Now().Add(time.Minute)))
+			if s.httpErr != nil {
+				s.httpErr.flush(true)
+			}
 			return
 		case <-t.C():
 			s.writeSummaries(s.attempts.Flush(s.clock.Now()))
+			if s.httpErr != nil {
+				s.httpErr.flush(false)
+			}
 		}
 	}
 }
