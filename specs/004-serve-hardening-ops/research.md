@@ -46,8 +46,10 @@ token bucket refilled at `N per minute` with a burst of `N`:
 
 `Retry-After` is the limiter's reservation delay rounded up to whole seconds (at least 1). A
 failure is counted by reserving, not allowing, so failures from requests that passed the gate
-together put the bucket into debt (at most one request cap's worth) and the gate stays shut until
-it is paid (phase 5 review M2).
+together put the bucket into debt and the gate stays shut until it is paid (phase 5 review M2).
+The debt stops at one request cap's worth (32), so an address is let in again within 33 refills,
+about 3.3 minutes at the default 10 a minute, however long a flood of failures was (phase 5
+re-review M4).
 
 **IPv6 addresses are grouped by /64** for the per-address limit and the attempt summaries: one
 home or server connection usually holds a whole /64, so counting single IPv6 addresses would let

@@ -420,3 +420,24 @@ func TestLimits_M3_RefusalsSummarised(t *testing.T) {
 		t.Errorf("%d lines in audit.jsonl, want 2 validated, 2 refused and 1 summary", lines)
 	}
 }
+
+// TestLimits_M4_DebtCapped: a flood of failures (requests without a token are not gated, so
+// they keep failing) leaves the bucket at most one request cap in debt: the address is let in
+// again after maxRequests+1 refills, a few minutes at the defaults, not hours (phase 5 re-review M4).
+func TestLimits_M4_DebtCapped(t *testing.T) {
+	ls := newLimiters()
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	lim := defaultLimits // 10 a minute: one refill every 6 s
+	const client = "198.51.100.7"
+	for i := 0; i < 1000; i++ {
+		ls.authFailed(client, lim, now)
+	}
+	refill := 6 * time.Second
+	ra, blocked := ls.addressBlocked(client, lim, now)
+	if !blocked || ra > (maxRequests+1)*6 {
+		t.Fatalf("after 1,000 failures: blocked %v, Retry-After %d s; want blocked, at most %d s", blocked, ra, (maxRequests+1)*6)
+	}
+	if _, blocked := ls.addressBlocked(client, lim, now.Add(time.Duration(maxRequests+1)*refill)); blocked {
+		t.Fatalf("still blocked after %s", time.Duration(maxRequests+1)*refill)
+	}
+}
