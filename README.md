@@ -81,9 +81,13 @@ milestones (section 14) are the build order. Built so far:
   over HTTP and gets back encrypted files and signed receipts that `verify` accepts. With it,
   API tokens (`mintmark token`) and the minter's signing key. See
   [running the minter](#running-the-minter).
+- **Milestone 5:** the minter **hardened for operation**: native TLS with certificate reload, or
+  a reverse proxy; rate limits, timeouts and connection caps; configuration and trust files
+  reloaded without a restart; `/healthz`, `/readyz` and `mintmark healthcheck`; an audit record
+  of every mint and admin change; API discovery for agents (`/v1/hosts`, `/v1/types`,
+  `/v1/openapi.json`); and `mintmark minter-status` to check what the minter has loaded.
 
-Rate limits, the other API endpoints and native TLS come in milestone 5, and `mintmark render`
-on deploy hosts in milestone 6. The exact formats and commands as built are in
+`mintmark mint` and `mintmark render` on deploy hosts come in milestone 6. The exact formats and commands as built are in
 [docs/reference/](docs/reference/README.md).
 
 ## Checking a repository with `mintmark verify`
@@ -218,7 +222,8 @@ than the hand check, never looser.
 `examples/local/setup.sh <dir>` makes a throwaway setup in one directory: keys, a signed policy
 and `.sops.yaml`, a test repository with a sealed file per host, and a minter with a token for
 every host. It needs the tools `scripts/install-tools.sh` installs, `curl`, and the built
-`mintmark` on `PATH`.
+`mintmark` on `PATH`. Add `--tls` for a minter that serves HTTPS with a throwaway certificate
+authority (`curl --cacert ~/mintmark-kit/minter/tls/ca.crt https://127.0.0.1:8787/...`).
 
 ```bash
 examples/local/setup.sh ~/mintmark-kit
@@ -244,17 +249,18 @@ of the product spec shows for compose:
 docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
   --cap-drop ALL --security-opt no-new-privileges --ulimit core=0 \
   --memory 256m --memory-swap 256m \
-  -v /srv/mintmark/config:/config:ro \
-  -v /srv/mintmark/repo/.sops.yaml:/repo/.sops.yaml:ro \
-  -v /srv/mintmark/repo/.sops.yaml.sig:/repo/.sops.yaml.sig:ro \
-  -v mintmark-data:/data -p 127.0.0.1:8080:8080 mintmark
+  -v /srv/mintmark/config:/config:ro -v /srv/mintmark/repo:/repo:ro \
+  -v mintmark-data:/data -p 127.0.0.1:8080:8080 \
+  mintmark serve --policy /repo/.mintmark/policy.yaml
 ```
 
-- **Configuration** is `/config/mintmark.yaml` (`name`, `repository`, and optionally `listen`)
-  beside the signed `policy.yaml` and `policy.yaml.sig`
-  ([reference](docs/reference/mintmark-config.md)). The signed `.sops.yaml` and its `.sig` go
-  where the policy's `sops_config_file` says, `/repo/.sops.yaml` in the examples, as mounted
-  above. The minter starts **not ready** and logs why
+- **Configuration** is `/config/mintmark.yaml` (`name`, `repository`, and optionally `listen`,
+  `tls`, `trusted_proxies`, `limits`, `log`; [reference](docs/reference/mintmark-config.md)).
+  The repository is mounted read-only at `/repo`, so the minter reads the signed policy and
+  `.sops.yaml` from it (the policy's `sops_config_file` is `/repo/.sops.yaml` in the examples).
+  Mount directories, not single files: the minter checks its files every 30 seconds (or at once
+  on `SIGHUP`) and loads changed ones without a restart, which a replaced file under a
+  single-file mount would hide. The minter starts **not ready** and logs why
   until it trusts an operator key (`docker exec mintmark mintmark operator-key add ...`) and has
   a validly signed policy and `.sops.yaml`.
 - **Its signing key** is generated on first start. `docker exec mintmark mintmark signing-key
@@ -266,8 +272,21 @@ docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,no
 - **Minting:** `POST /v1/mint` with `Authorization: Bearer <token>`
   ([API reference](docs/reference/mint-api.md)). The requester commits the files and receipts
   it gets back; CI's `verify --base` checks them.
-- **TLS:** put it behind a reverse proxy that terminates TLS for now; native TLS, with
-  certificate reload, comes in milestone 5. Keep it off the public internet either way.
+- **TLS:** either let the minter serve HTTPS itself (`tls: { cert_file, key_file }`; a renewed
+  certificate is loaded without a restart), or put it behind a reverse proxy and list the proxy
+  in `trusted_proxies`. Both are equally supported. If agents reach it from the internet,
+  forward only `/v1/*`: the health endpoints are for your own network.
+- **Discovery:** with its token, an agent can ask `GET /v1/hosts` (the hosts it may mint for and
+  where their files go) and `GET /v1/types`; `GET /v1/openapi.json` describes the whole API.
+- **Health and monitoring:** `/healthz` answers while the process runs; `/readyz` says whether
+  it can mint, which policy and `.sops.yaml` it has loaded, and any warnings (a certificate
+  expiring, the audit file large or not writable). The image's `HEALTHCHECK` runs
+  `mintmark healthcheck`, so Docker and Komodo show it healthy only when ready. After a re-key,
+  `mintmark minter-status --server <address>` says whether the minter has loaded the new files.
+- **Limits and the audit record:** each token, all tokens together, and failed logins per
+  address are rate limited (`limits`); requests and connections are capped. Every mint and
+  admin change is recorded in `/data/audit.jsonl`, and refused attempts in
+  `/data/attempts.jsonl`, never with a value or token.
 - **Its host:** the minter holds each value in memory for an instant. The flags above turn off
   crash dumps and swap for the container (`--memory` equal to `--memory-swap`). Some hosts
   ignore the swap limit silently: check that
@@ -276,8 +295,9 @@ docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,no
   swap off on the host or encrypt it. Root on the host can read the minter's
   memory, so treat the host like any that holds credentials.
 
-The [operator guide](docs/operator-guide.md) has the full first setup, and runbooks for issuing,
-rotating and revoking tokens and for replacing the minter's signing key.
+The [operator guide](docs/operator-guide.md) has the full first setup, how to run the minter
+behind proxies and monitor it, and runbooks for issuing, rotating and revoking tokens, reloading
+files, replacing the TLS certificate and replacing the minter's signing key.
 
 ## Please read before relying on it
 

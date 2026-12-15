@@ -456,7 +456,7 @@ func TestKit_F46_ForbiddenReplacedElsewhere(t *testing.T) {
 // restart. renew in a kit without TLS says so and fails.
 func TestKit_US1_TLSRenewal(t *testing.T) {
 	if _, err := exec.LookPath("openssl"); err != nil {
-		t.Skip("openssl is not on PATH")
+		t.Fatal("openssl is not on PATH: the kit's --tls needs it (AGENTS.md, Building and testing)")
 	}
 	k := startKit(t, "--tls")
 	ca := filepath.Join(k.dir, "minter", "tls", "ca.crt")

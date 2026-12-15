@@ -71,9 +71,11 @@ first, with the reasoning.
 
 ## Building and testing
 
-Milestones 2 to 4 are built: the receipt format and `mintmark verify`; the operator's side
-(signed policy and `.sops.yaml`, seals, approvals and the operator commands); and the minter,
-`mintmark serve`, with API tokens and the `Dockerfile` its image is built from. Milestone 1, a
+Milestones 2 to 5 are built: the receipt format and `mintmark verify`; the operator's side
+(signed policy and `.sops.yaml`, seals, approvals and the operator commands); the minter,
+`mintmark serve`, with API tokens and the `Dockerfile` its image is built from; and its
+hardening and operations (native TLS, limits, reload, health, the audit record, discovery,
+`healthcheck` and `minter-status`). Milestone 1, a
 throwaway spike, is recorded in
 [docs/decisions/0001-encrypt-with-sops-in-process.md](docs/decisions/0001-encrypt-with-sops-in-process.md).
 
@@ -89,9 +91,13 @@ throwaway spike, is recorded in
   binary only through `testkit.Verify`, `testkit.Run`/`RunEnv`, `testkit.RunPTY` or, for the
   minter, `testkit.StartServe` (whose `Minter.Do`/`Send` check every response's headers): they check
   every run for leaked values (and `Verify` also offline and in JSON mode). `internal/rotation` holds the replacement rule verify and accept share. `internal/archtest` tests the repository itself: no private-key APIs in product
-  code, the HTTP server only in `internal/serve`, no `math/rand`, pinned actions and tools.
+  code (the minter's TLS key is loaded only in `internal/tlskey`), `net`, `net/http` and
+  `golang.org/x/net` only in `internal/serve` (so the health and status clients live there too),
+  no `math/rand`, pinned actions and tools. Time-based minter code reads `internal/clock`, so
+  in-process tests drive limits, summaries and warnings with a fake clock.
 - Tests need `sops` 3.13.3, `age-keygen` 1.4.0 (for the local test kit's test), `ssh-keygen`,
-  `ssh-agent`, `ssh-add`, `script` (util-linux), `git` and `curl` (for the kit's `minter.sh`) on `PATH`; a missing one fails the
+  `ssh-agent`, `ssh-add`, `script` (util-linux), `git`, `curl` (for the kit's `minter.sh`) and
+  `openssl` (for the kit's `--tls`) on `PATH`; a missing one fails the
   test. `scripts/install-tools.sh` installs `sops`, `age` and `govulncheck` at the pinned
   versions; CI uses it too. The operator-key tests also use inotify, so they run on Linux. After a `sops`
   version change, `scripts/update-tool-sums.sh` pins the new checksums.
