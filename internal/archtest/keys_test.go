@@ -5,6 +5,8 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -387,6 +389,38 @@ func TestForbiddenInternalImports(t *testing.T) {
 			t.Errorf("%s imports %s, which it may not (research R1)", rel(p), bad)
 		}
 	}
+}
+
+// TestForbiddenInternalDeps: the same rule over every package a confined one depends on, however
+// indirectly (phase 1 review M1): a shared helper that imported the client would otherwise give
+// the minter outbound code unnoticed. TestForbiddenInternalImports keeps the per-file messages.
+func TestForbiddenInternalDeps(t *testing.T) {
+	for dir, refused := range forbiddenInternal {
+		pkg := "./" + strings.TrimSuffix(dir, "/") + "/..."
+		if _, err := os.Stat(filepath.Join(root, dir)); err != nil {
+			continue // a package a later phase creates
+		}
+		deps := goListDeps(t, pkg)
+		for _, d := range deps {
+			for _, f := range refused {
+				if d == module+f || strings.HasPrefix(d, module+f+"/") {
+					t.Errorf("%s depends on %s, which it may not, even indirectly (research R1)", pkg, d)
+				}
+			}
+		}
+	}
+}
+
+// goListDeps is every package pkg depends on, from go list -deps, test files excluded.
+func goListDeps(t *testing.T, pkg string) []string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-deps", pkg)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps %s: %v\n%s", pkg, err, out)
+	}
+	return strings.Fields(string(out))
 }
 
 // TestForbiddenInternalImportsIsLive: the rule refuses what it should.

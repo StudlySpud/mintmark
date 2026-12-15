@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -50,8 +49,8 @@ func FetchReadiness(ctx context.Context, server *Server, caFile string) (*status
 		return nil, fmt.Errorf("%s did not answer: %v", server.Host, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
-	if err != nil || len(body) > 64<<10 {
+	body, err := readBounded(resp.Body, 64<<10)
+	if err != nil {
 		return nil, errors.New("the answer could not be read, or is larger than 64 KiB")
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusServiceUnavailable {

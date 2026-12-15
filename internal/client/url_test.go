@@ -41,6 +41,7 @@ func TestServerURL_FR033_PlainHTTPRule(t *testing.T) {
 		{"https://mint.example.com/?a=b", false, "", false, "", "query"},
 		{"https://mint.example.com/#f", false, "", false, "", "fragment"},
 		{"", false, "", false, "", "URL"},
+		{"https://:443", false, "", false, "", "URL"},
 	} {
 		u, err := ServerURL(c.raw, c.flag, env(map[string]string{AllowHTTPEnv: c.env}))
 		if (err == nil) != c.ok {

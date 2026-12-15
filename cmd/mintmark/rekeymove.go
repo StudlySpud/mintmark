@@ -102,6 +102,9 @@ func runRekey(args []string, stdout, stderr io.Writer) int {
 			return usageError(stderr, fs.Name(), rekeyUsage, "%v", err)
 		}
 		ca := client.CAFileFrom(caFile.value, os.Getenv)
+		if err := client.CheckCAFile(ca); err != nil {
+			return usageError(stderr, fs.Name(), rekeyUsage, "%v", err)
+		}
 		o.CheckMinter = func(policyPath, sopsPath string) (status.Report, error) {
 			if w := u.Warning("checking", statusHTTPRisk); w != "" {
 				fmt.Fprintln(stderr, w)

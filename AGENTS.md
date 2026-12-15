@@ -92,7 +92,9 @@ throwaway spike, is recorded in
   minter, `testkit.StartServe` (whose `Minter.Do`/`Send` check every response's headers): they check
   every run for leaked values (and `Verify` also offline and in JSON mode). `internal/rotation` holds the replacement rule verify and accept share. `internal/archtest` tests the repository itself: no private-key APIs in product
   code (the minter's TLS key is loaded only in `internal/tlskey`), `net`, `net/http` and
-  `golang.org/x/net` only in `internal/serve` (so the health and status clients live there too),
+  `golang.org/x/net` only in `internal/serve`, except `net/http` also in `internal/client`, which
+  holds every outbound call (the status commands, and from milestone 6 the mint client and
+  `trust add`) and which the minter never depends on, even indirectly,
   no `math/rand`, pinned actions and tools. Time-based minter code reads `internal/clock`, so
   in-process tests drive limits, summaries and warnings with a fake clock.
 - Tests need `sops` 3.13.3, `age-keygen` 1.4.0 (for the local test kit's test), `ssh-keygen`,

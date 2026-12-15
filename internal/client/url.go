@@ -39,7 +39,7 @@ func ServerURL(raw string, allowFlag bool, getenv func(string) string) (*Server,
 		allowedBy = "--allow-http"
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Opaque != "" {
+	if err != nil || u.Hostname() == "" || u.Opaque != "" {
 		return nil, errors.New("--server must be a URL such as https://mint.example.com")
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {

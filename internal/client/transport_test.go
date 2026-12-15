@@ -108,31 +108,17 @@ func TestTransport_R2_RedirectRefused(t *testing.T) {
 }
 
 // TestTransport_R2_Proxy: the mint client's transport takes the proxy from the environment;
-// the status commands' does not.
+// the status commands' takes none. Only the wiring is checked: Go reads the proxy variables once
+// per process, so calling the function would depend on test order (phase 1 review I1).
 func TestTransport_R2_Proxy(t *testing.T) {
-	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
-	req, _ := http.NewRequest(http.MethodGet, "https://mint.example.com/v1/types", nil)
-	for _, c := range []struct {
-		proxy bool
-		want  string
-	}{{true, "proxy.invalid:3128"}, {false, ""}} {
-		cl, err := New(Options{Proxy: c.proxy})
+	for _, proxy := range []bool{true, false} {
+		cl, err := New(Options{Proxy: proxy})
 		if err != nil {
 			t.Fatal(err)
 		}
 		tr := cl.Transport.(*http.Transport)
-		got := ""
-		if tr.Proxy != nil {
-			u, err := tr.Proxy(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if u != nil {
-				got = u.Host
-			}
-		}
-		if got != c.want {
-			t.Errorf("Proxy %v: proxy %q, want %q", c.proxy, got, c.want)
+		if (tr.Proxy != nil) != proxy {
+			t.Errorf("Proxy %v: transport's proxy function set %v", proxy, tr.Proxy != nil)
 		}
 	}
 }

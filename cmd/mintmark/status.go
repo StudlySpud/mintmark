@@ -55,6 +55,9 @@ func runMinterStatus(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, fs.Name(), minterStatusUsage, "%v", err)
 	}
 	ca := client.CAFileFrom(caFile.value, os.Getenv)
+	if err := client.CheckCAFile(ca); err != nil {
+		return usageError(stderr, fs.Name(), minterStatusUsage, "%v", err)
+	}
 	policyPath, sopsPath, err := localTrustFiles(pol.value, sops.value)
 	if err != nil {
 		fmt.Fprintf(stderr, "mintmark minter-status: %v\n", err)

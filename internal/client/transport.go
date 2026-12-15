@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"time"
@@ -39,6 +38,16 @@ func CAFileFrom(flag string, getenv func(string) string) string {
 // ErrRedirect is the answer to any redirect: one could take a call, and its token, to another
 // server.
 var ErrRedirect = errors.New("the minter answered with a redirect, which Mintmark never follows")
+
+// CheckCAFile reports whether file is a readable PEM bundle holding a certificate, so a command
+// can refuse a bad --ca-file as a usage error before it does anything (phase 1 review L1).
+func CheckCAFile(file string) error {
+	if file == "" {
+		return nil
+	}
+	_, err := caPool(file)
+	return err
+}
 
 // New makes an HTTP client: TLS verified against the system's certificates and the CA file,
 // no redirects, no keep-alives, bounded in time.
@@ -78,8 +87,8 @@ func caPool(file string) (*x509.CertPool, error) {
 		return nil, fmt.Errorf("cannot read the CA file %s", file)
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxCAFile+1))
-	if err != nil || len(b) > maxCAFile {
+	b, err := readBounded(f, maxCAFile)
+	if err != nil {
 		return nil, fmt.Errorf("cannot read the CA file %s, or it is larger than 1 MiB", file)
 	}
 	pool, err := x509.SystemCertPool()
