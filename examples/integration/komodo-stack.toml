@@ -1,0 +1,23 @@
+# One app's Komodo stack, for a resource sync. Change: name, server, repo, run_directory and the
+# service name in pre_deploy. Set up the host first (docs/install/deploy-host.md, "With Komodo"):
+# mintmark and sops in Periphery's container, the pinned keys and the ledger mounted into it.
+#
+# The app's compose file is hosts/app-host-01/myapp/compose.yaml; its secrets are under
+# hosts/app-host-01/secrets/myapp/. render writes mintmark.env in the run directory, and Komodo
+# passes it to Compose with --env-file. It is NOT tracked: Komodo stores and shows a tracked env
+# file, which would put every value in its UI. Track the secrets index instead, so a new or rotated
+# secret redeploys the stack.
+[[stack]]
+name = "myapp"
+[stack.config]
+server = "app-host-01"
+git_provider = "github.com"
+repo = "acme/infra"
+branch = "main"
+run_directory = "hosts/app-host-01/myapp"
+file_paths = ["compose.yaml"]
+pre_deploy.command = "mintmark render --dir .. --service myapp --out mintmark.env"
+additional_env_files = [{ path = "mintmark.env", track = false }]
+config_files = [
+  { path = "../secrets/mintmark.index", requires = "Redeploy" },
+]

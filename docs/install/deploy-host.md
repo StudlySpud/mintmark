@@ -157,6 +157,8 @@ The first render prints each secret as `new` and writes the `.env` with mode `06
 
 ## Where to go next
 
+- Files to copy (a Komodo stack, a plain deploy script, `.gitignore`):
+  [integration examples](../../examples/integration/README.md).
 - A deploy stopped: [A deploy was refused](../operator-guide.md#a-deploy-was-refused).
 - A host is replaced or its disk lost: [Rebuilding a host](../operator-guide.md#rebuilding-a-host).
 - Every flag of `render` and the ledger: [render](../reference/render.md).

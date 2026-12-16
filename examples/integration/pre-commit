@@ -1,0 +1,6 @@
+#!/bin/sh
+# A pre-commit hook: checks exactly what is about to be committed (Git's index, not your working
+# copy) against the trust files of the commit you are on. Goes to .git/hooks/pre-commit, made
+# executable (chmod +x). Change: acme/infra to your repository, as the policy's repository: says.
+# It is a convenience, never the gate: CI's verify decides. To commit anyway, git commit --no-verify.
+exec mintmark verify --staged --base HEAD --repository acme/infra

@@ -131,6 +131,8 @@ with what `verify` prints), then lists no changes.
 
 ## Where to go next
 
+- Files to copy (the workflow, `CODEOWNERS`, `.gitattributes`, a pre-commit hook):
+  [integration examples](../../examples/integration/README.md).
 - Adopting Mintmark in your repository, trust files first: [First setup](../operator-guide.md#first-setup).
 - A CI failure you do not recognise: [If this happens](../operator-guide.md#if-this-happens).
 - What `verify` checks and why: [How it works](../how-it-works.md#what-each-check-trusts).
