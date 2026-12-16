@@ -60,10 +60,14 @@ jobs:
       - name: The version's image does not exist yet
         env:
           TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_API: users/studlyspud/packages/container/mintmark
         run: |
           set -eu
-          if docker buildx imagetools inspect "ghcr.io/studlyspud/mintmark:$TAG" >/dev/null 2>&1; then
-            echo "::error::ghcr.io/studlyspud/mintmark:$TAG already exists. A version is never reused once published: release the next patch version (docs/releasing.md)."
+          # Fails closed: a registry error is not taken for "unused" (scripts/image-tag-state.sh).
+          state=$(scripts/image-tag-state.sh "ghcr.io/studlyspud/mintmark:$TAG")
+          if [ "$state" != absent ]; then
+            echo "::error::ghcr.io/studlyspud/mintmark:$TAG already exists. A version is never reused once its image is pushed: release the next patch version (docs/releasing.md)."
             exit 1
           fi
 
@@ -92,7 +96,15 @@ jobs:
           cache: false # a release builds from nothing
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          # The image the action would pull as "latest" and run privileged, pinned (Renovate raises it).
+          # renovate: datasource=docker depName=tonistiigi/binfmt
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The image the action would pull by a moving tag, pinned (Renovate raises it).
+          # renovate: datasource=docker depName=moby/buildkit
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -108,8 +120,17 @@ jobs:
       - name: Build, sign and upload a draft release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_API: users/studlyspud/packages/container/mintmark
         run: |
           set -eu
+          # Checked again here, in the job that pushes: "Re-run failed jobs" re-runs this job but
+          # not the gate, and GoReleaser pushes the image before it uploads the draft.
+          state=$(scripts/image-tag-state.sh "$IMAGE:$TAG")
+          if [ "$state" != absent ]; then
+            echo "::error::$IMAGE:$TAG already exists: this version's image was pushed by an earlier run. Never reuse it: release the next patch version (docs/releasing.md, When a release fails)."
+            exit 1
+          fi
           scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
           goreleaser release --clean --release-notes "$RUNNER_TEMP/notes.md"
 
@@ -134,17 +155,26 @@ jobs:
           [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::no single draft release for $TAG"; exit 1; }
           echo "RELEASE_ID=$id" >> "$GITHUB_ENV"
           gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"' > assets
-          for name in checksums.txt checksums.txt.sigstore.json "mintmark_${v}_linux_amd64.tar.gz"; do
-            aid=$(awk -v n="$name" '$2 == n { print $1 }' assets)
-            [[ "$aid" =~ ^[0-9]+$ ]] || { echo "::error::the draft has no $name"; exit 1; }
+          # Every asset is downloaded and checked: each file is in checksums.txt and matches it,
+          # and checksums.txt names nothing the draft lacks.
+          while read -r aid name; do
+            [[ "$aid" =~ ^[0-9]+$ && "$name" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::unexpected asset: $aid $name"; exit 1; }
             gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > "$name"
-          done
+          done < assets
+          [ -s checksums.txt ] && [ -s checksums.txt.sigstore.json ] || { echo "::error::the draft has no checksums.txt or its signature"; exit 1; }
           cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
             --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
-          sha256sum --check --ignore-missing --strict checksums.txt
+          sha256sum --check --strict checksums.txt
+          while read -r _ name; do
+            case "$name" in checksums.txt | checksums.txt.sigstore.json) continue ;; esac
+            awk '{ print $2 }' checksums.txt | grep -qxF "$name" || { echo "::error::$name is not in checksums.txt"; exit 1; }
+          done < assets
           for os in linux darwin; do for arch in amd64 arm64; do
-            grep -q " mintmark_${v}_${os}_${arch}.tar.gz\$" checksums.txt || { echo "::error::no $os/$arch archive"; exit 1; }
+            [ -f "mintmark_${v}_${os}_${arch}.tar.gz" ] || { echo "::error::no $os/$arch archive"; exit 1; }
           done; done
+          for f in "mintmark_${v}_amd64.deb" "mintmark_${v}_arm64.deb" "mintmark-${v}-1.x86_64.rpm" "mintmark-${v}-1.aarch64.rpm"; do
+            [ -f "$f" ] || { echo "::error::the draft has no $f"; exit 1; }
+          done
           tar -xzf "mintmark_${v}_linux_amd64.tar.gz" mintmark
           got=$(./mintmark version --json)
           [ "$(echo "$got" | jq -r .version)" = "$TAG" ] || { echo "::error::binary reports $got"; exit 1; }
@@ -154,16 +184,21 @@ jobs:
             --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null
           # Only the version's own tag exists: no floating tag (N21).
           for floating in latest "${v%%.*}" "${v%.*}"; do
-            if docker buildx imagetools inspect "$IMAGE:$floating" >/dev/null 2>&1; then
-              echo "::error::floating tag $IMAGE:$floating exists"; exit 1
-            fi
+            state=$("$GITHUB_WORKSPACE/scripts/image-tag-state.sh" "$IMAGE:$floating")
+            [ "$state" = absent ] || { echo "::error::floating tag $IMAGE:$floating exists"; exit 1; }
           done
 
       - name: The published image is hardened
         run: |
           set -eu
-          docker pull "$IMAGE@$DIGEST"
-          scripts/check-image.sh "$IMAGE@$DIGEST"
+          # Each platform's image is checked (arm64 runs under QEMU, set up above).
+          for platform in linux/amd64 linux/arm64; do
+            pd=$(docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{json .Manifest}}' |
+              jq -r --arg p "$platform" '.manifests[] | select((.platform.os + "/" + .platform.architecture) == $p) | .digest')
+            [[ "$pd" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no $platform image in $IMAGE@$DIGEST"; exit 1; }
+            docker pull --platform "$platform" "$IMAGE@$pd"
+            scripts/check-image.sh "$IMAGE@$pd"
+          done
 
       - name: Publish the release
         env:

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./..."},
+		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./...", "scripts/install-tools.sh --release-tools"},
 		"test":      {"scripts/install-tools.sh", "go test -race -count=1 ./..."},
 		"vulncheck": {"scripts/install-tools.sh", "govulncheck ./..."},
 		"image": {"docker/build-push-action@", "examples/local/setup.sh", "container.sh\" up", "mintmark verify --base",
@@ -268,6 +269,10 @@ func TestWorkflows_CISkipsOnlyFilesNoTestReads(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	// A change to the install script tries the release tools' pins before merge (Phase 1 review M3).
+	if !slices.Contains(filters["releasetools"], "scripts/install-tools.sh") {
+		t.Errorf("the changes job's releasetools filter %v does not watch scripts/install-tools.sh", filters["releasetools"])
 	}
 	if len(filters["code"]) == 0 || len(filters["testdocs"]) == 0 {
 		t.Fatalf("no code and testdocs filters in the changes job: %v", filters)

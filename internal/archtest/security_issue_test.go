@@ -103,8 +103,14 @@ func TestSecurityIssue_FR009_Trivy(t *testing.T) {
 		t.Errorf("findings, no open issue: exit %d\n%s", code, out)
 	}
 	out, code = runSecurityIssue(t, trivyFindings, existing, "trivy", "v0.1.1")
-	if code != 0 || !strings.Contains(out, "commenting on issue #8") || strings.Contains(out, "#7") {
+	if code != 0 || !strings.Contains(out, "commenting on issue #8") || strings.Contains(out, "#7") ||
+		!strings.Contains(out, "would: PATCH issues/8 title=Image scan: fixable High/Critical in v0.1.1") {
 		t.Errorf("findings, open issue: exit %d\n%s", code, out)
+	}
+	// Same release, issue already named for it: no rename.
+	out, code = runSecurityIssue(t, trivyFindings, existing, "trivy", "v0.1.0")
+	if code != 0 || !strings.Contains(out, "commenting on issue #8") || strings.Contains(out, "PATCH") {
+		t.Errorf("findings, same release: exit %d\n%s", code, out)
 	}
 	out, code = runSecurityIssue(t, trivyClean, existing, "trivy", "v0.1.1")
 	if code != 0 || !strings.Contains(out, "closing issue #8") || strings.Contains(out, "#7") {

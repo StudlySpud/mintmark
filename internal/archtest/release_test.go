@@ -239,4 +239,55 @@ func TestRelease_ImageScan_FR009(t *testing.T) {
 	if strings.Contains(raw, "latest") {
 		t.Error("image-scan.yml mentions latest: scan an exact release tag")
 	}
+	if strings.Contains(raw, "    env:\n      GH_TOKEN") {
+		t.Error("image-scan.yml gives the issue-writing token to the whole job: only the steps calling GitHub need it")
+	}
+}
+
+// TestRelease_ReuseCheckedWhereThePushIs: the image-tag check runs in the same step as
+// goreleaser release, before it, because "Re-run failed jobs" skips a passed gate and
+// GoReleaser pushes the image before the draft exists (Phase 1 review M1). Every version-reuse
+// and floating-tag check goes through scripts/image-tag-state.sh, which fails closed (M2), and
+// the images the setup actions pull are pinned by digest (M4).
+func TestRelease_ReuseCheckedWhereThePushIs(t *testing.T) {
+	raw := readFile(t, ".github/workflows/release.yml")
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run  string            `yaml:"run"`
+				Uses string            `yaml:"uses"`
+				With map[string]string `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, st := range wf.Jobs["release"].Steps {
+		if g := strings.Index(st.Run, "goreleaser release"); g >= 0 {
+			c := strings.Index(st.Run, "scripts/image-tag-state.sh")
+			found = c >= 0 && c < g
+		}
+		switch {
+		case strings.HasPrefix(st.Uses, "docker/setup-qemu-action@"):
+			if !strings.Contains(st.With["image"], "@sha256:") {
+				t.Errorf("setup-qemu-action image %q is not pinned by digest", st.With["image"])
+			}
+		case strings.HasPrefix(st.Uses, "docker/setup-buildx-action@"):
+			if !strings.Contains(st.With["driver-opts"], "@sha256:") {
+				t.Errorf("setup-buildx-action driver-opts %q does not pin BuildKit by digest", st.With["driver-opts"])
+			}
+		}
+	}
+	if !found {
+		t.Error("the release job does not check the image tag with scripts/image-tag-state.sh before goreleaser release, in the same step")
+	}
+	// An existence check that throws away the registry's error reads every failure as "absent".
+	if regexp.MustCompile(`imagetools inspect[^\n]*>/dev/null 2>&1`).MatchString(raw) {
+		t.Error("release.yml checks a tag with its error discarded: use scripts/image-tag-state.sh, which fails closed")
+	}
+	if n := strings.Count(raw, "image-tag-state.sh"); n < 3 {
+		t.Errorf("image-tag-state.sh used %d times: the gate, the release step and the floating-tag check", n)
+	}
 }

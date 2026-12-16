@@ -55,7 +55,15 @@ func newActionFixture(t *testing.T) *actionFixture {
 		t.Skip("builds a release binary")
 	}
 	f := &actionFixture{t: t, release: t.TempDir(), bin: t.TempDir(), version: "v0.9.9"}
-	for name, body := range map[string]string{"gh": fakeGH, "cosign": fakeCosign} {
+	// git: the real one, after noting whether it was given the download token (it must not be).
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitWrap := "#!/usr/bin/env bash\n" +
+		`if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then echo token >> "$FAKE_RELEASE/git-saw-token"; fi` + "\n" +
+		`exec "` + realGit + `" "$@"` + "\n"
+	for name, body := range map[string]string{"gh": fakeGH, "cosign": fakeCosign, "git": gitWrap} {
 		if err := os.WriteFile(filepath.Join(f.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -148,6 +156,11 @@ func TestAction_FR007_GoodReleaseRunsVerify(t *testing.T) {
 	}
 	if code != 2 { // this bare repository has no Mintmark setup: verify cannot run (exit 2)
 		t.Errorf("exit %d, want verify's own 2:\n%s", code, out)
+	}
+	// The token is for the download only: neither verify nor any Git after the download sees it
+	// (Phase 1 review L1).
+	if _, err := os.Stat(filepath.Join(f.release, "git-saw-token")); err == nil {
+		t.Error("git ran with the download token in its environment")
 	}
 	// A base given in full is used as given.
 	out, _ = f.run("MM_BASE=refs/heads/main")

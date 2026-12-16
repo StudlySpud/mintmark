@@ -15,7 +15,8 @@ Each release `vX.Y.Z` publishes, all built from the tagged commit:
 - `checksums.txt`, the SHA-256 of every file above, and `checksums.txt.sigstore.json`, a cosign
   signature bundle for it. Checking that one signature and then the checksums checks everything.
 - The minter's image, `ghcr.io/studlyspud/mintmark:vX.Y.Z`, for amd64 and arm64, signed with
-  cosign and carrying a signed SBOM attestation. There is no `latest` or other moving tag: a
+  cosign and carrying a signed SBOM attestation. The SBOM is taken from the amd64 image; the
+  arm64 image is built from the same Dockerfile and the same Debian packages. There is no `latest` or other moving tag: a
   deployment names the exact version.
 
 The release notes are the version's section of `CHANGELOG.md`. Versions below 1.0.0 are marked
@@ -48,8 +49,10 @@ as pre-releases.
    1. refuses a tag that is not `vX.Y.Z`, is not on `main`, has no `CHANGELOG.md` section, or
       whose image tag already exists, before building anything;
    2. builds everything, signs it, pushes the image and uploads a **draft** release;
-   3. checks the draft as a user would (the signature, every checksum, all four archives, the
-      binary's `mintmark version`, the image's signature, SBOM attestation and hardening);
+   3. checks the draft as a user would: downloads every file, checks the signature and every
+      checksum, that all four archives and the four packages are there, the binary's
+      `mintmark version`, the image's signature and SBOM attestation, and the hardening of both
+      the amd64 and arm64 images;
    4. publishes the release only if every check passed.
 
    A run that ends green has published the release.
@@ -57,19 +60,27 @@ as pre-releases.
 
 ## When a release fails
 
-What to do depends on whether anything was published.
+What to do depends on one thing: **whether the version's image tag exists.** GoReleaser pushes
+the image part-way through the step "Build, sign and upload a draft release", before the draft
+appears, so which step failed does not tell you. Ask the registry (logged in to `ghcr.io` with a
+token that can read the package):
 
-- **The run failed before the image was pushed** (in the gate, or before the step "Build, sign
-  and upload a draft release" finished): nothing was published. If the cause was outside the code
-  (a setting, an outage), fix it and re-run the failed jobs from the Actions tab. If the code
-  needs a fix, delete the draft release if there is one and release the fix as the next patch
-  version: the tag already names the broken commit, and the tag ruleset stops it moving.
-- **The image tag `vX.Y.Z` exists, or the release was published:** someone may already have
-  downloaded or pulled it. Never reuse the version. Delete the draft release if one is left, fix
-  the cause, and release the next patch version (`vX.Y.Z+1`). The gate refuses to rebuild a
-  version whose image exists, so this cannot happen by accident.
-- **A published release turns out to be broken:** mark it as such in its release notes (the
-  notes can be edited; the files cannot), and release the next patch version with the fix.
+```sh
+docker buildx imagetools inspect ghcr.io/studlyspud/mintmark:vX.Y.Z
+```
+
+- **"not found": nothing was published.** If the cause was outside the code (a setting, an
+  outage), re-run the failed jobs from the Actions tab. If the code needs a fix, delete the draft
+  release if there is one and release the fix as the next patch version: the tag already names
+  the broken commit, and the tag ruleset stops it moving.
+- **The image is shown, or the release was published:** someone may already have pulled or
+  downloaded it. Never reuse the version. Delete the draft release if one is left, fix the cause,
+  and release the next patch version (`vX.Y.Z+1`). The workflow checks the image tag both in its
+  gate and again just before it builds, so a re-run refuses to push over an existing image.
+- **Any other answer** (refused, an error): find out why before doing anything. The workflow
+  treats "cannot tell" the same way and stops.
+- **A published release turns out to be broken:** say so in its release notes (the notes can be
+  edited; the files cannot), and release the next patch version with the fix.
 
 ## Checking a release
 

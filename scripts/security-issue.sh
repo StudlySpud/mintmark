@@ -107,6 +107,12 @@ Found $today${run_link:+ by $run_link}."
 	if [ ${#open[@]} -gt 0 ]; then
 		echo "security-issue: commenting on issue #${open[0]}"
 		api POST "issues/${open[0]}/comments" "body=$body"
+		# An image issue opened for an older release is renamed for the one now scanned.
+		old_title=$(jq -r --argjson n "${open[0]}" '.[] | select(.number == $n) | .title' <<<"$open_json")
+		if [ "$old_title" != "$title" ]; then
+			echo "security-issue: renaming issue #${open[0]} to \"$title\""
+			api PATCH "issues/${open[0]}" "title=$title"
+		fi
 	else
 		echo "security-issue: opening \"$title\""
 		if [ "${DRY_RUN:-}" != 1 ]; then

@@ -46,6 +46,8 @@ if ! gh release download "$version" --repo "$mintmark_repo" --dir "$work" \
 	sed 's/^/  /' "$work/download.log" >&2
 	fail "could not download Mintmark $version. If the Mintmark repository is private, pass a read-only token in the action's 'token' input (docs/install/ci.md)."
 fi
+# The token was for the download only: nothing after this, verify and Git included, sees it.
+unset GH_TOKEN GITHUB_TOKEN
 
 # 1. The signature on checksums.txt is Mintmark's release workflow at exactly this tag.
 cosign verify-blob "$work/checksums.txt" --bundle "$work/checksums.txt.sigstore.json" \
