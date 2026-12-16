@@ -125,5 +125,5 @@ verify it, and the host decrypts as it always has.
 ## Security, contributing, license
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md); please do not open a public issue.
-Issues are welcome; pull requests are considered case by case, after a talk in an issue
-([CONTRIBUTING.md](CONTRIBUTING.md)). Licensed [Apache-2.0](LICENSE).
+Issues are welcome. Pull requests are considered case by case, so open an issue first; a change
+keeps the rules in [AGENTS.md](AGENTS.md). Be kind and assume good faith. Licensed [Apache-2.0](LICENSE).

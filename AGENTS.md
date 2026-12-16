@@ -80,5 +80,4 @@ with the reasoning.
   what the change does. An error that has a runbook names it through `internal/runbook`.
 - Update [CHANGELOG.md](CHANGELOG.md) under *Unreleased* for changes to the software: its
   behaviour, commands, API or file formats. One short line each.
-- Releases are described in [docs/releasing.md](docs/releasing.md); see also
-  [CONTRIBUTING.md](CONTRIBUTING.md).
+- Releases are described in [docs/releasing.md](docs/releasing.md).

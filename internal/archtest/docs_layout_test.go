@@ -15,14 +15,11 @@ import (
 // link resolves, and every install guide ends by saying where to go next (FR-018 to FR-020,
 // FR-040 to FR-043).
 
-// userDocs are the maintained Markdown files: README.md, SECURITY.md, CONTRIBUTING.md, docs/
+// userDocs are the maintained Markdown files: README.md, SECURITY.md, docs/
 // (not history/, and not decisions/, which are dated records), skills/ and examples/.
 func userDocs(t *testing.T) []string {
 	t.Helper()
 	files := []string{"README.md", "SECURITY.md"}
-	if _, err := os.Stat(filepath.Join(root, "CONTRIBUTING.md")); err == nil {
-		files = append(files, "CONTRIBUTING.md")
-	}
 	for _, dir := range []string{"docs", "skills", "examples"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
