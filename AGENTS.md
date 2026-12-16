@@ -7,12 +7,12 @@ Guidance for anyone working on Mintmark, agents and people alike.
 A self-hosted Go service and command-line tool that mints random secrets, encrypts them to a
 host's SOPS age recipients, and signs a receipt, so an agent can provision secrets it never sees.
 
-**Read [docs/product-spec.md](docs/product-spec.md) first.** It is the product-level source of
+**Read [docs/history/product-spec-v1.md](docs/history/product-spec-v1.md) first.** It is the product-level source of
 truth. Section 3 opens with the principle everything serves: make ciphertext reviewable.
 
 ## How work is organised
 
-- **The product spec** (`docs/product-spec.md`) says what Mintmark is and what v1 must do. Its
+- **The product spec** (`docs/history/product-spec-v1.md`, frozen at milestone 7) says what Mintmark is and what v1 must do. Its
   numbered requirements (F1, N1, ...) are the reference for every change.
 - **Feature specs** (`specs/`) are made with [Spec Kit](https://github.com/github/spec-kit), one per
   milestone in section 14 of the product spec, in order. A feature spec refers to the product

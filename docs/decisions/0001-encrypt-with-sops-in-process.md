@@ -1,7 +1,7 @@
 # 0001: Encrypt with SOPS in-process, as a library
 
 - **Status:** accepted, 2026-12-03
-- **Settles:** open question 1 in the [product spec](../product-spec.md) (section 12)
+- **Settles:** open question 1 in the [product spec](../history/product-spec-v1.md) (section 12)
 - **Evidence:** milestone 1, a throwaway spike (section 14). Measured with Go 1.27.4, SOPS 3.13.3
   and age 1.4.0 on linux/amd64; sizes and counts will drift with versions.
 

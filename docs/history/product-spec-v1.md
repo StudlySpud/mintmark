@@ -1,3 +1,11 @@
+> **History: not maintained.** This is Mintmark's product spec as it stood when version 1's
+> design was finished and built (milestones 1 to 7, December 2026). It is kept unchanged as the
+> record of what was specified and why. Mintmark as it is now is described by
+> [docs/how-it-works.md](../how-it-works.md) and [docs/reference/](../reference/README.md),
+> which are the source of truth; where they differ from this document, they are right. Its
+> requirement numbers (F14, N3, ...) are used only here and in the feature specs beside it
+> ([specs/](specs/)). How it was built: [README.md](README.md).
+
 # Mintmark: product spec
 
 **Status:** Draft v0.4, 2026-12-06. Nothing is built yet. Changes between drafts are listed in

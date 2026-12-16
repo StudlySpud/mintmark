@@ -1,5 +1,5 @@
 // Command mintmark mints random secrets encrypted to a host's SOPS age recipients, signs a
-// receipt for each, and verifies them. See docs/product-spec.md.
+// receipt for each, and verifies them. See docs/how-it-works.md.
 package main
 
 import (

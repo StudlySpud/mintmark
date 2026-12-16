@@ -1,7 +1,7 @@
 # Security policy
 
 Mintmark is a personal project and is not independently audited. Read the threat model in
-[docs/product-spec.md](docs/product-spec.md) (section 9) before relying on it.
+[docs/how-it-works.md](docs/how-it-works.md#threat-model) before relying on it.
 
 ## Reporting a vulnerability
 

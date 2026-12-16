@@ -1,12 +1,11 @@
 # Reference
 
-The exact formats and interfaces of Mintmark as built, one file each. The product spec
-([docs/product-spec.md](../product-spec.md)) says why; these say precisely what. Requirement
-numbers (F14, N3, ...) refer to the product spec.
+The exact formats and interfaces of Mintmark as built, one file each. With
+[how-it-works.md](../how-it-works.md), which says why, they are the source of truth: these say
+precisely what.
 
-Each milestone adds the contracts it shipped when it merges (product spec section 14). The formats
-marked *permanent* never change once files in that format exist: a new version is added beside
-them instead (F61).
+The formats marked *permanent* never change once files in that format exist: a new version is
+added beside them instead, so a file written today can still be checked by any later Mintmark.
 
 | Document | What it covers | Since |
 |---|---|---|

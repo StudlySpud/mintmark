@@ -185,4 +185,21 @@ An OpenAPI 3.1 description of every route above, `application/json; charset=utf-
 the binary: the same file on every install, with relative paths only (no `servers` URL), so it
 holds nothing about a deployment. Its source is
 [internal/serve/openapi.json](../../internal/serve/openapi.json); a test fails if it differs from
-the router, the error codes of 5.4, or the request rules.
+the router, the error codes below, or the request rules.
+
+## Errors
+
+Errors are JSON, `{"error": "<code>", "detail": "<safe message>", "request_id": "..."}`. A detail
+may name the field that failed and the rule it broke. It never echoes a submitted value back,
+and never includes internal paths, stack traces or configuration.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_request` | Schema or validation failure |
+| 401 | `unauthorized` | Missing, malformed, unknown, expired or revoked token (one response for all) |
+| 403 | `host_not_permitted` | Host unknown, or not permitted for this token (one response for both) |
+| 413 | `too_large` | Body over the limit |
+| 415 | `unsupported_media_type` | Not JSON |
+| 429 | `rate_limited` | Over a rate limit; `Retry-After` set |
+| 500 | `internal` | Anything else; the detail is generic, the log has the cause |
+| 503 | `not_ready` | No valid signed policy, or configuration or signing key unavailable |
