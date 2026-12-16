@@ -29,7 +29,7 @@ func newOpRepo(t *testing.T) *opRepo {
 		testkit.Rule{PathRegex: `^hosts/app-host-02/`, Age: []string{r.b, r.op}},
 		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
 	)
-	r.WritePolicy(r.policy()) // after .sops.yaml: it records its hash (F86)
+	r.WritePolicy(r.policy()) // after .sops.yaml: it records its hash
 	return r
 }
 

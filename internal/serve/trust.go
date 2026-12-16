@@ -33,7 +33,7 @@ func (s *Server) loadTrust() {
 		s.log.Warn("not_ready", F("reasons", reasons), F("action", notReadyAction))
 		return
 	}
-	s.putInForce(loaded) // before the log line, so "ready" is never ahead of readiness (F3)
+	s.putInForce(loaded) // before the log line, so "ready" is never ahead of readiness
 	s.logReady(loaded)
 	s.rl.trustLoaded = true
 }
@@ -59,7 +59,7 @@ func (s *Server) tryLoadTrust() (*policy.Loaded, []string) {
 		reason = err.Error()
 	case out == serialFirst:
 		s.log.Info("policy_serial_first", F("serial", loaded.Policy.Serial), F("policy_sha256", loaded.PolicyAt.SHA256),
-			F("note", "no serial record: this policy is accepted as the first; check its serial and hash against the repository (F82, F86)"))
+			F("note", "no serial record: this policy is accepted as the first; check its serial and hash against the repository"))
 	}
 	if reason != "" {
 		_ = loaded.Close()

@@ -67,7 +67,7 @@ const (
 // Options are the verifier's inputs.
 type Options struct {
 	Repo string // repository root
-	Base string // --base: compare with this ref, and read trust files from it (F59)
+	Base string // --base: compare with this ref, and read trust files from it
 	// Repository is --repository: the repository CI is checking, from outside the change (such
 	// as $GITHUB_REPOSITORY). The policy must name it (F86). Required with Base.
 	Repository     string
@@ -76,7 +76,7 @@ type Options struct {
 	// OperatorSigners is a file outside the repository; empty means DefaultOperatorSigners, and
 	// without that file the operator check is skipped (FR-012, FR-013).
 	OperatorSigners string
-	AllowClassic    bool // --allow-classic-recipients (F66)
+	AllowClassic    bool // --allow-classic-recipients
 	// Policy is --policy: the policy check 8 checks, with its signature at Policy+".sig". Empty
 	// means DefaultPolicy when present. MINTMARK_POLICY is never read here (FR-006).
 	Policy string
@@ -128,7 +128,7 @@ type Verdict struct {
 	Base          *Base      // nil without --base
 	Changes       []Change   // nil without --base, or when a check before rotation failed
 	Signatures    []SignedBy // check 8's signers, in the order checked
-	Warnings      []string   // policy check warnings: printed, never failing (F68, F74)
+	Warnings      []string   // policy check warnings: printed, never failing
 	// TrustChanges are the trust files this change alters that were accepted because an
 	// operator key from the base signed them (F59): nil without --base.
 	TrustChanges []string
@@ -197,7 +197,7 @@ func Run(opts Options) *Verdict {
 	}
 	switch {
 	case opts.Base != "" && opts.Repository == "":
-		return usageError("--base needs --repository, the repository CI is checking, such as --repository \"$GITHUB_REPOSITORY\":\na signed policy names its repository, so one copied from another repository is refused (F86)")
+		return usageError("--base needs --repository, the repository CI is checking, such as --repository \"$GITHUB_REPOSITORY\":\na signed policy names its repository, so one copied from another repository is refused")
 	case opts.Repository != "" && !policy.ValidRepository(opts.Repository):
 		return usageError("--repository %q is not a repository name such as acme/app", opts.Repository)
 	}

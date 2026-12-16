@@ -125,7 +125,7 @@ func (l *Ledger) judge(s Secret, at time.Time, inScope func(kind, identity strin
 			return ReportByHand, nil
 		}
 		return "", refuse("forbidden-to-allowed", false, true,
-			"%s was deployed as rotation: forbidden, and its receipt now says rotation: allowed: a forbidden secret never becomes allowed (F46). Mint it again as forbidden, or accept it by hand on this host", id)
+			"%s was deployed as rotation: forbidden, and its receipt now says rotation: allowed: a forbidden secret never becomes allowed. Mint it again as forbidden, or accept it by hand on this host", id)
 	}
 	if old.ContentSHA256 == s.ContentSHA256 {
 		e.SignedAt, e.How = old.SignedAt, old.How

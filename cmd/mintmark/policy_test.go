@@ -68,7 +68,7 @@ func TestPolicyCheck_F62_FindingsAndExit(t *testing.T) {
 		testkit.Rule{PathRegex: `^hosts/lab-host/`, Age: []string{r.lab, r.op}},
 		testkit.Rule{PathRegex: `^shared/`, Age: []string{r.op}},
 	)
-	r.StampPolicy() // as sign would: the policy names the edited .sops.yaml (F86)
+	r.StampPolicy() // as sign would: the policy names the edited .sops.yaml
 	res := mm(t, "policy", "check", "--repo", r.Dir)
 	wantCode(t, res, exitFailed, "classic recipient")
 	wantOut(t, res, "classic recipient", "error: check 4", "app-host-01", "warning: check 8", "^shared/", "1 error, 1 warning")

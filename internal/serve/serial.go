@@ -65,10 +65,10 @@ func serialVerdict(rec *serialRecord, serial uint64, hash string) (serialOutcome
 	case serial == rec.Serial && hash == rec.PolicySHA256:
 		return serialSame, ""
 	case serial == rec.Serial:
-		return serialRefused, fmt.Sprintf("the policy has serial %d, as the last policy this minter loaded, but other content (F86): "+
+		return serialRefused, fmt.Sprintf("the policy has serial %d, as the last policy this minter loaded, but other content: "+
 			"two policies were signed with one serial; sign the policy again with mintmark sign, which sets the next serial", serial)
 	default:
-		return serialRefused, fmt.Sprintf("the policy has serial %d, lower than %d, the greatest this minter has loaded (F86): "+
+		return serialRefused, fmt.Sprintf("the policy has serial %d, lower than %d, the greatest this minter has loaded: "+
 			"an older policy may have been restored; deploy the current one", serial, rec.Serial)
 	}
 }
@@ -89,7 +89,7 @@ func readSerial(path string) (*serialRecord, error) {
 		return nil, fmt.Errorf("cannot read %s: too large or unreadable", path)
 	}
 	bad := func() (*serialRecord, error) {
-		return nil, fmt.Errorf("%s is not a valid serial record: restore it from a backup, or, only if the policy in use is the one meant, remove it (F86)", path)
+		return nil, fmt.Errorf("%s is not a valid serial record: restore it from a backup, or, only if the policy in use is the one meant, remove it", path)
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil || len(raw) != 2 {

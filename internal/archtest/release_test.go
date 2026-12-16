@@ -86,7 +86,7 @@ func TestRelease_GoReleaserConfig_M7(t *testing.T) {
 	}
 	d := cfg.Dockers[0]
 	if strings.Join(d.Images, ",") != "ghcr.io/studlyspud/mintmark" || strings.Join(d.Tags, ",") != "{{ .Tag }}" {
-		t.Errorf("image %v tags %v: want ghcr.io/studlyspud/mintmark with only the exact tag (N21)", d.Images, d.Tags)
+		t.Errorf("image %v tags %v: want ghcr.io/studlyspud/mintmark with only the exact tag", d.Images, d.Tags)
 	}
 	if !contains(d.Flags, "--target=release") {
 		t.Errorf("image flags %v: want --target=release", d.Flags)
@@ -98,7 +98,7 @@ func TestRelease_GoReleaserConfig_M7(t *testing.T) {
 		t.Error("the release is not created as a draft: the workflow must check it before publishing")
 	}
 	if strings.Contains(raw, "latest") {
-		t.Error(".goreleaser.yaml mentions latest: no floating tag (N21)")
+		t.Error(".goreleaser.yaml mentions latest: no floating tag")
 	}
 }
 

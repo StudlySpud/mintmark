@@ -86,8 +86,8 @@ func TestVerify_US2_1_F46_ForbiddenSecretGivenNewContent(t *testing.T) {
 		p := f.mint("MYAPP_DB_KEY", forbidden)
 		f.commitBase()
 		f.mint("MYAPP_DB_KEY", forbidden)
-		expectFail(t, f.verify("--base", "main"), CheckRotation, p, msg, "F83")
-		expectOK(t, f.verify(), 1) // without --base, history is not compared (F48)
+		expectFail(t, f.verify("--base", "main"), CheckRotation, p, msg, "mintmark accept")
+		expectOK(t, f.verify(), 1) // without --base, history is not compared
 	})
 	t.Run("new file name", func(t *testing.T) {
 		f := newFixture(t)
@@ -295,7 +295,7 @@ func TestVerify_US2_F67_RecipientLinesRewrittenForSameSet(t *testing.T) {
 		s = swap(s, "sops_age__list_0__map_recipient", "sops_age__list_1__map_recipient")
 		return swap(s, "sops_age__list_0__map_enc", "sops_age__list_1__map_enc")
 	})
-	expectFail(t, f.verify("--base", "main"), CheckRotation, p, "recipient", "F67")
+	expectFail(t, f.verify("--base", "main"), CheckRotation, p, "recipient")
 	expectOK(t, f.verify(), 1) // a single tree cannot tell
 }
 

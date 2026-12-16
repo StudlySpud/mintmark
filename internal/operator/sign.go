@@ -26,8 +26,8 @@ import (
 type SignOptions struct {
 	Repo, Policy, Key, OperatorSigners string
 	Confirm                            ConfirmOptions
-	AllSeals                           bool // --all-seals: every seal in the repository (F70)
-	AllApprovals                       bool // --all-approvals: every approval in the repository (F70, F83)
+	AllSeals                           bool // --all-seals: every seal in the repository
+	AllApprovals                       bool // --all-approvals: every approval in the repository
 	Files                              []string
 }
 
@@ -111,7 +111,7 @@ func Sign(io *IO, o SignOptions) int {
 	var stamp policy.Stamp
 	if si >= 0 && pi < 0 {
 		return report(io, CannotRun("sign .sops.yaml together with the policy: mintmark sign %s %s. The policy records\n"+
-			".sops.yaml's hash, so signing .sops.yaml alone would leave the two unbound (F86). Nothing was signed.", displayPath(repo, policyPath), displayPath(repo, checkSops)))
+			".sops.yaml's hash, so signing .sops.yaml alone would leave the two unbound. Nothing was signed.", displayPath(repo, policyPath), displayPath(repo, checkSops)))
 	}
 	if needCheck {
 		if si < 0 {

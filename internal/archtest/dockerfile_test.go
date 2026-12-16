@@ -133,7 +133,7 @@ func TestRenovate_BaseImagesGrouped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Automerge == nil || *cfg.Automerge {
-		t.Error("renovate.json does not turn automerge off by default (N10)")
+		t.Error("renovate.json does not turn automerge off by default")
 	}
 	bases, image, tool := -1, -1, -1
 	imageGroup, toolGroup := "", ""

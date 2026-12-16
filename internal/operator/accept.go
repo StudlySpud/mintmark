@@ -165,7 +165,7 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 		if brc.Rotation == receipt.RotationForbidden && rc.Rotation != receipt.RotationForbidden {
 			return f, from, to, "", Failed("%s is rotation: forbidden at %s, and its new receipt says rotation: %s. A forbidden secret\n"+
 				"stays forbidden after a rotation, and verify refuses this change even with an approval: mint\n"+
-				"the replacement with \"rotation\": \"forbidden\" (F46). Nothing was written.", rel, baseRef, rc.Rotation)
+				"the replacement with \"rotation\": \"forbidden\". Nothing was written.", rel, baseRef, rc.Rotation)
 		}
 		f.MintedFor, f.Name = rc.MintedFor, rc.Name
 		from = version{bfile.ContentHash, brc.MintedAt, baseRef}

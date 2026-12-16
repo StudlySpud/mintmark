@@ -66,7 +66,7 @@ func TestToken_F21_OnlyHashStored(t *testing.T) {
 	out := s.Marshal()
 	secret := tok[len("mmk_"+id+"_"):]
 	if bytes.Contains(out, []byte(tok)) || bytes.Contains(out, []byte(secret)) {
-		t.Fatal("tokens.json holds the token or its secret part (F21)")
+		t.Fatal("tokens.json holds the token or its secret part")
 	}
 	if !bytes.Contains(out, []byte(`"sha256":"`+Hash(tok)+`"`)) {
 		t.Fatalf("tokens.json does not hold the token's SHA-256:\n%s", out)
@@ -113,7 +113,7 @@ func TestToken_N4_ConstantTimeAndDummyCompare(t *testing.T) {
 			t.Errorf("%s: Matches = %v, want %v", c.name, got, c.want)
 		}
 		if calls != 1 {
-			t.Errorf("%s: %d constant-time comparisons, want exactly 1 (N4)", c.name, calls)
+			t.Errorf("%s: %d constant-time comparisons, want exactly 1", c.name, calls)
 		}
 		if c.stored == "" && (len(against) != 1 || against[0] != dummyHash) {
 			t.Errorf("%s: an unknown id must be compared against the dummy hash", c.name)

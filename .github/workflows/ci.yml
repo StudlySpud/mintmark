@@ -11,7 +11,7 @@
 #   - Renovate's branches run once, for their pull request, not again for the push.
 #   - The changes job looks at what a branch or pull request changes. When it is only documents
 #     that no test reads (specs, CHANGELOG.md, ...) the four jobs are skipped; when it is only
-#     documents some test reads (docs/, README.md, a quickstart.md) only test runs. A skipped job
+#     documents some test reads (docs/, README.md, SECURITY.md, CONTRIBUTING.md, a quickstart.md) only test runs. A skipped job
 #     reports success, so main's required checks are still met. main, tags, the weekly run and
 #     a manual run always run everything, and so does every job if changes itself fails.
 #   - Each job keeps its own Go build cache, and the image build keeps its layers in the
@@ -81,6 +81,8 @@ jobs:
             testdocs:
               - "docs/**"
               - "README.md"
+              - "SECURITY.md"
+              - "CONTRIBUTING.md"
               - "specs/**/quickstart.md"
             releasetools:
               - "scripts/install-tools.sh"

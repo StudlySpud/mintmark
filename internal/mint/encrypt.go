@@ -50,7 +50,7 @@ func Recipients(l *policy.Loaded, host, path string) ([]string, error) {
 			return nil, fmt.Errorf("%w: recipient %d: %v", ErrNotApproved, i+1, err)
 		}
 		if kind == recipient.Classic && !l.Policy.AllowClassic {
-			return nil, fmt.Errorf("%w: recipient %d is a classic X25519 key, which the policy does not allow (F66)", ErrNotApproved, i+1)
+			return nil, fmt.Errorf("%w: recipient %d is a classic X25519 key, which the policy does not allow", ErrNotApproved, i+1)
 		}
 	}
 	return rs, nil

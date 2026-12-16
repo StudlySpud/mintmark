@@ -193,7 +193,7 @@ func Move(io *IO, o MoveOptions) int {
 		}
 		plan.Add("updatekeys", it.dstRel, "for "+o.To)
 		if it.src.needsReseal() {
-			plan.Add("reseal", it.dstRel, "whole-file hash changes when re-keyed (F72)")
+			plan.Add("reseal", it.dstRel, "whole-file hash changes when re-keyed")
 		}
 		plan.Add("remove", it.src.rel, "and its "+strings.Join(present(repo, it.src.rel), ", "))
 	}

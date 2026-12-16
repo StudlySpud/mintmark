@@ -31,7 +31,7 @@ const MaxNames = 1024
 type Fields struct {
 	ContentSHA256 string
 	Names         []string // dotenv files only, sorted by byte value; nil otherwise
-	SealedBy      string   // the principal of the signing key's operator signer entry (F85)
+	SealedBy      string   // the principal of the signing key's operator signer entry
 	SealedAt      time.Time
 }
 

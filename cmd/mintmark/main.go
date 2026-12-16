@@ -28,6 +28,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return exitCannotRun
 	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		usage(stdout)
+		return exitOK
+	}
 	cmd, ok := subcommands[args[0]]
 	if !ok {
 		fmt.Fprintf(stderr, "mintmark: unknown command %q\n", args[0])
@@ -46,5 +50,6 @@ The minter:      serve, healthcheck, minter-status, signing-key show, operator-k
 CI and hosts:    verify, trust, index, render, ledger
 The operator:    policy check, sign, seal, accept, edit, rekey, move
 
-Run mintmark <command> --help for a command's flags. With no command, nothing starts (N23).`)
+Run mintmark <command> --help for a command's flags. With no command, nothing starts.
+Documentation: https://github.com/StudlySpud/mintmark (start with docs/getting-started.md).`)
 }

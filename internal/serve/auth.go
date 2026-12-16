@@ -42,7 +42,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, c client, 
 	if t != nil {
 		stored = t.SHA256
 	}
-	matches := tokens.Matches(tok, stored) // one comparison, also for an unknown id (N4)
+	matches := tokens.Matches(tok, stored) // one comparison, also for an unknown id
 	now := time.Now()
 	switch {
 	case t == nil:

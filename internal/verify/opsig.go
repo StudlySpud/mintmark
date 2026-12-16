@@ -117,7 +117,7 @@ func (c *checker) checkOperatorSignatures() *Failure {
 	sopsSig := c.tree.files[".sops.yaml.sig"]
 	if sopsSig == nil {
 		return fail(CheckOperatorSignatures, ".sops.yaml", "has no signature: .sops.yaml.sig is missing.\n"+
-			"Review .sops.yaml, then sign it with mintmark sign .sops.yaml (F42).")
+			"Review .sops.yaml, then sign it with mintmark sign .sops.yaml.")
 	}
 	if f := c.checkSigned(".sops.yaml", sops.data, sopsSig.data, sopsSig.symlink, NSSops, keys); f != nil {
 		return f
@@ -132,7 +132,7 @@ func (c *checker) checkOperatorSignatures() *Failure {
 	}
 	if p.sig == nil {
 		return fail(CheckOperatorSignatures, p.name, "has no signature: %s.sig is missing.\n"+
-			"Run mintmark policy check, then sign it with mintmark sign %s (F43).", p.name, p.name)
+			"Run mintmark policy check, then sign it with mintmark sign %s.", p.name, p.name)
 	}
 	if f := c.checkSigned(p.name, p.data, p.sig, false, NSPolicy, keys); f != nil {
 		return f
@@ -167,32 +167,32 @@ func (c *checker) checkOperatorSignatures() *Failure {
 // a base policy that cannot be read is a failure, never first setup.
 func (c *checker) checkF86(p *policyFile, pol *policy.Policy, sops []byte) *Failure {
 	if err := policy.CheckSopsConfig(pol, sops); err != nil {
-		return fail(CheckOperatorSignatures, ".sops.yaml", "%v.\nAn older signed .sops.yaml may have been restored; if this one is meant, sign it with the policy (F86).", err)
+		return fail(CheckOperatorSignatures, ".sops.yaml", "%v.\nAn older signed .sops.yaml may have been restored; if this one is meant, sign it with the policy.", err)
 	}
 	if c.repository != "" {
 		if err := policy.CheckRepository(pol, c.repository); err != nil {
-			return fail(CheckOperatorSignatures, p.name, "%v (F86).", err)
+			return fail(CheckOperatorSignatures, p.name, "%v.", err)
 		}
 	}
 	if c.base == nil {
 		return nil
 	}
 	if p.rel == "" {
-		return fail(CheckOperatorSignatures, p.name, "is outside the repository, so with --base its serial cannot be compared with the base's (F86):\ngive --policy a file inside the repository.")
+		return fail(CheckOperatorSignatures, p.name, "is outside the repository, so with --base its serial cannot be compared with the base's:\ngive --policy a file inside the repository.")
 	}
 	e := c.base.files[p.rel]
 	if e == nil || bytes.Equal(e.data, p.data) {
 		return nil // first setup, or unchanged
 	}
 	if e.symlink {
-		return fail(CheckOperatorSignatures, p.name, "at %s is a symbolic link, so its serial cannot be compared (F86).", c.baseRef)
+		return fail(CheckOperatorSignatures, p.name, "at %s is a symbolic link, so its serial cannot be compared.", c.baseRef)
 	}
 	basePol, err := policy.Parse(e.data)
 	if err != nil {
-		return fail(CheckOperatorSignatures, p.name, "at %s does not parse (%v), so the new policy's serial cannot be compared with it (F86).", c.baseRef, err)
+		return fail(CheckOperatorSignatures, p.name, "at %s does not parse (%v), so the new policy's serial cannot be compared with it.", c.baseRef, err)
 	}
 	if err := policy.CheckOrder(basePol, pol); err != nil {
-		return fail(CheckOperatorSignatures, p.name, "%v (F86). Sign the policy again with mintmark sign, which sets the next serial.", err)
+		return fail(CheckOperatorSignatures, p.name, "%v. Sign the policy again with mintmark sign, which sets the next serial.", err)
 	}
 	return nil
 }
@@ -259,10 +259,10 @@ func (c *checker) baseRulesHint(p string, got []string) string {
 	}
 	if c.base.files[p] == nil {
 		return "these are the recipients the base's .sops.yaml assigns to this path; this change edits\n" +
-			".sops.yaml. The minter has probably not loaded the new .sops.yaml yet (F82): update the\n" +
+			".sops.yaml. The minter has probably not loaded the new .sops.yaml yet: update the\n" +
 			"minter, then mint this secret again."
 	}
 	return "these are the recipients the base's .sops.yaml assigns to this path; this change edits\n" +
 		".sops.yaml but has not re-keyed this file. Run mintmark rekey, which re-keys every file the\n" +
-		"change affects and signs .sops.yaml (F78)."
+		"change affects and signs .sops.yaml."
 }

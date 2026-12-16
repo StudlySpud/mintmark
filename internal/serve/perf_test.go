@@ -76,10 +76,10 @@ func TestServe_SC004_Performance(t *testing.T) {
 	time.Sleep(time.Second) // idle
 	total, working := logMemory(t, m, "after the mints")
 	if working > maxIdleWorking {
-		t.Errorf("idle working memory after the mints: %d MB, want under %d MB (N23)", working>>20, maxIdleWorking>>20)
+		t.Errorf("idle working memory after the mints: %d MB, want under %d MB", working>>20, maxIdleWorking>>20)
 	}
 	if total > maxIdleTotal {
-		t.Errorf("idle memory after the mints: %d MB in total, want under %d MB (N23)", total>>20, maxIdleTotal>>20)
+		t.Errorf("idle memory after the mints: %d MB in total, want under %d MB", total>>20, maxIdleTotal>>20)
 	}
 }
 

@@ -41,7 +41,7 @@ const tokenRotateUsage = `usage: mintmark token rotate [--expires <n>d|<n>h | --
                            [--sops-config <file>] [--data-dir <dir>] <name>
 
 Replaces the token holding <name> in one step: a new token with the same name and hosts, each
-still in the validly signed policy, and the old one revoked (F25). The new token is printed once,
+still in the validly signed policy, and the old one revoked. The new token is printed once,
 as by create; its new id tells it apart from the old in receipts and logs. --expires is 1h to
 3650d, default 365d. The other flags default as for create. Runbook: docs/operator-guide.md, "Rotating a
 token".`
@@ -50,9 +50,9 @@ const tokenCreateUsage = `usage: mintmark token create --name <name> --hosts <h1
                            [--config <file>] [--policy <file>] [--sops-config <file>] [--data-dir <dir>]
 
 Creates a token that may mint for the named hosts, each of which must be in the validly signed
-policy, loaded as mintmark serve loads it (F22). --name is held by one token at a time: it can
-be issued again once its token is revoked, or replaced with rotate (F19). --expires is
-1h to 3650d, default 365d (F23). The token is printed once and only its hash is kept (F21):
+policy, loaded as mintmark serve loads it. --name is held by one token at a time: it can
+be issued again once its token is revoked, or replaced with rotate. --expires is
+1h to 3650d, default 365d. The token is printed once and only its hash is kept:
 when standard output is not a terminal, it gets the token alone and the rest goes to standard
 error. --config, --sops-config and --data-dir default as for mintmark serve; --policy to the first
 of /config/policy.yaml and /repo/.mintmark/policy.yaml that exists. Runbook:
@@ -61,13 +61,13 @@ docs/operator-guide.md, "Issuing a token".`
 const tokenListUsage = `usage: mintmark token list [--json] [--data-dir <dir>]
 
 Lists every token ever created, oldest first: id, name, hosts, created, expires, last used and
-status (active, expired or revoked). Never a token or its hash (F26). Runbook:
+status (active, expired or revoked). Never a token or its hash. Runbook:
 docs/operator-guide.md, "Issuing a token".`
 
 const tokenRevokeUsage = `usage: mintmark token revoke [--data-dir <dir>] <id>
        mintmark token revoke --all [--yes] [--data-dir <dir>]
 
-Revokes one token, or with --all every active token, the emergency stop (F24). A running minter
+Revokes one token, or with --all every active token, the emergency stop. A running minter
 refuses a revoked token from its next request. --all asks first unless --yes is given. Runbook:
 docs/operator-guide.md, "Revoking a token".`
 
@@ -212,7 +212,7 @@ func (p *policyFlags) loadPolicy(cmd string, stderr io.Writer) (dataDir string, 
 		return "", nil, exitCannotRun
 	}
 	if loaded == nil {
-		fmt.Fprintf(stderr, "%s: no validly signed policy, so the hosts cannot be checked (F22). Nothing was changed.\n", cmd)
+		fmt.Fprintf(stderr, "%s: no validly signed policy, so the hosts cannot be checked. Nothing was changed.\n", cmd)
 		for _, r := range reasons {
 			fmt.Fprintf(stderr, "  %s\n", r)
 		}

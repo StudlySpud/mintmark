@@ -35,7 +35,7 @@ type Fields struct {
 	FromSHA256 string
 	ToSHA256   string
 	Reason     string
-	AcceptedBy string // the principal of the signing key's operator signer entry (F85)
+	AcceptedBy string // the principal of the signing key's operator signer entry
 	AcceptedAt time.Time
 }
 

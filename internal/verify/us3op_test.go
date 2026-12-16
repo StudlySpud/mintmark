@@ -176,7 +176,7 @@ func TestVerify_Issue20_SignedTrustChangesListed(t *testing.T) {
 	res = f.verify("--base", "main")
 	expectOKBase(t, res)
 	if !strings.Contains(string(res.Stdout), "TRUST FILES CHANGED, accepted because an operator key from the base signed them") ||
-		!strings.Contains(string(res.Stdout), "history (F59):\n  .sops.yaml\n") {
+		!strings.Contains(string(res.Stdout), "history:\n  .sops.yaml\n") {
 		t.Errorf("the signed .sops.yaml change is not listed:\n%s", res.Stdout)
 	}
 	var got []string

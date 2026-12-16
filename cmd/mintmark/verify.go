@@ -65,14 +65,14 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	var repo, base, repository, allowedSigners, operatorSigners, policyFile, signedBy onceString
 	var allowClassic, jsonOut onceBool
 	fs.Var(&repo, "repo", "repository root")
-	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it (F59)")
-	fs.Var(&repository, "repository", "the repository being checked, as CI names it; the policy must name it (F86). Required with --base")
+	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it")
+	fs.Var(&repository, "repository", "the repository being checked, as CI names it; the policy must name it. Required with --base")
 	fs.Var(&allowedSigners, "allowed-signers", "the minter's public keys")
 	fs.Var(&operatorSigners, "operator-signers", "the operator's public keys")
 	fs.Var(&policyFile, "policy", "the policy to check; default .mintmark/policy.yaml (MINTMARK_POLICY is not read)")
-	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients (F66)")
+	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients")
 	fs.Var(&jsonOut, "json", "machine-readable output")
-	fs.Var(&signedBy, "signed-by", "list what the key with this fingerprint signed (F70)")
+	fs.Var(&signedBy, "signed-by", "list what the key with this fingerprint signed")
 
 	usageErr := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "mintmark verify: %s\n%s\n", fmt.Sprintf(format, a...), verifyUsage)

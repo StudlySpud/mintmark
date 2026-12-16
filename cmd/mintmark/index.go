@@ -16,7 +16,7 @@ const indexUsage = `usage: mintmark index [--repo <dir>] [<folder> ...]
 Rewrites the secrets index, mintmark.index, of each folder named, from the secret files under it,
 creating it where there is none; with no folder, rewrites every index in the repository. An index
 lists each secret file under its folder with its content hash, so a deploy tool that watches it
-redeploys when a secret changes (F81). verify's check 11 fails when an index is out of date.
+redeploys when a secret changes. verify's check 11 fails when an index is out of date.
 Needs no key and decrypts nothing. Reference: docs/reference/index-format.md.`
 
 func runIndex(args []string, stdout, stderr io.Writer) int {

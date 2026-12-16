@@ -51,9 +51,9 @@ func Parse(s string) (Kind, error) {
 	case strings.HasPrefix(s, "age1") && strings.Count(s, "1") == 1:
 		kind = Classic
 	case strings.HasPrefix(s, "age1"):
-		return 0, errors.New("plugin recipients are not supported (F29)")
+		return 0, errors.New("plugin recipients are not supported")
 	default:
-		return 0, errors.New("not an age recipient (F29)")
+		return 0, errors.New("not an age recipient")
 	}
 	if _, err := sopsage.MasterKeyFromRecipient(s); err != nil {
 		return 0, errors.New("malformed age recipient")

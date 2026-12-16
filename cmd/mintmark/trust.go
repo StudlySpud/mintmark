@@ -41,7 +41,7 @@ there, or the dry run passed; 1 refused; 2 could not run. Runbook: docs/operator
 
 trust add-operator adds an operator's public key to an operator signers file: a deploy host's pinned
 /etc/mintmark/operator_signers, or the repository's .mintmark/operator_signers. Shows the key's
-type and fingerprint and asks first; adding a key already there changes nothing (F58). The entry
+type and fingerprint and asks first; adding a key already there changes nothing. The entry
 is for the operator namespaces only, so the key is never taken for a minter key. Runbook:
 docs/operator-guide.md, "Adding or retiring an operator key".`
 

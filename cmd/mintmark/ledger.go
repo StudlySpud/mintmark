@@ -22,7 +22,7 @@ const ledgerUsage = `usage: mintmark ledger accept --dir <folder> [--service <se
                               [--yes | --dry-run] <NAME | path of a sealed file>
        mintmark ledger show [--ledger <file>] [--json]
 
-ledger accept is the break glass on a deploy host (F73): when render refused a secret because
+ledger accept is the break glass on a deploy host: when render refused a secret because
 the host ledger forbids the change (a rotation of a rotation: forbidden secret, a rollback, a
 forbidden secret turned allowed, a forbidden secret's name taken by a hand-written file), it
 records that you, at this host, accept exactly the content the repository now holds. The next

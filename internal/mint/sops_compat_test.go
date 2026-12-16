@@ -142,7 +142,7 @@ func TestMint_F5_PartialEncryptionRulesIgnored(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(file), value) || !strings.Contains(string(file), "MYAPP_API_KEY=ENC[AES256_GCM,") {
-			t.Errorf("%s: the value is not encrypted (F5)", extra)
+			t.Errorf("%s: the value is not encrypted", extra)
 		}
 		if metaValue(file, "sops_unencrypted_suffix") != "_unencrypted" || len(metaKeys(file)) != len(metaKeys(mustEncrypt(t, pq))) {
 			t.Errorf("%s: the rule's setting reached the file's metadata", extra)

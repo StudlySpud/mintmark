@@ -45,3 +45,31 @@ func TestHelp_F80_NamesRunbook(t *testing.T) {
 		}
 	}
 }
+
+// TestHelp_NoRequirementNumbers: help text is read without the frozen product spec, so it
+// names no requirement number (F14, N3, ...); and mintmark --help prints the command list.
+func TestHelp_NoRequirementNumbers(t *testing.T) {
+	reqNum := regexp.MustCompile(`\b[FN][0-9]{1,2}\b`)
+	top := mm(t, "--help")
+	if top.code != exitOK || !strings.Contains(top.stdout, "usage: mintmark <command>") {
+		t.Errorf("mintmark --help: exit %d\n%s%s", top.code, top.stdout, top.stderr)
+	}
+	for _, cmd := range [][]string{{"--help"},
+		{"mint"}, {"version"}, {"serve"}, {"healthcheck"}, {"minter-status"}, {"signing-key", "show"},
+		{"operator-key"}, {"operator-key", "add"}, {"operator-key", "remove"}, {"operator-key", "list"},
+		{"token"}, {"token", "create"}, {"token", "list"}, {"token", "rotate"}, {"token", "revoke"},
+		{"verify"}, {"trust"}, {"trust", "add"}, {"trust", "add-operator"}, {"index"}, {"render"},
+		{"ledger"}, {"ledger", "accept"}, {"ledger", "show"}, {"policy", "check"}, {"sign"}, {"seal"},
+		{"accept"}, {"edit"}, {"rekey"}, {"move"},
+	} {
+		args := cmd
+		if cmd[0] != "--help" {
+			args = append(append([]string{}, cmd...), "--help")
+		}
+		res := mm(t, args...)
+		out := res.stdout + res.stderr
+		if m := reqNum.FindString(out); m != "" {
+			t.Errorf("mintmark %s names requirement number %s: say what it means instead\n%s", strings.Join(args, " "), m, out)
+		}
+	}
+}

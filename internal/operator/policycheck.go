@@ -181,7 +181,7 @@ func CheckPolicyData(io *IO, policyPath string, data []byte, sopsPath string, so
 	}
 	e, w := fs.Count()
 	if hashErr != nil {
-		fmt.Fprintf(io.Stdout, "error: F86: %v\n", hashErr)
+		fmt.Fprintf(io.Stdout, "error: %v\n", hashErr)
 		e++
 	}
 	fmt.Fprintf(io.Stdout, "\npolicy check: %s, %s\n", plural(e, "error"), plural(w, "warning"))

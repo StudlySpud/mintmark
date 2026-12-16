@@ -18,8 +18,9 @@ const (
 	SeverityWarning = "warning"
 )
 
-// checkRef is the product spec requirement behind each check, by number (policy-format.md).
-var checkRef = map[int]string{1: "F29", 2: "F28", 3: "F28", 4: "F66", 5: "F68", 6: "F74", 7: "F74", 8: ".sops.yaml rules"}
+// checkRef names what each check is about, by number (docs/reference/policy-format.md).
+var checkRef = map[int]string{1: "age recipients", 2: "host recipients", 3: "inline matches .sops.yaml",
+	4: "classic recipients", 5: "operator recipients", 6: "separate hosts", 7: "shared recipients", 8: ".sops.yaml rules"}
 
 // Finding is one problem the checks found (data-model.md Findings). Message names the hosts and
 // recipients concerned; Fix says what to do (SC-007).
