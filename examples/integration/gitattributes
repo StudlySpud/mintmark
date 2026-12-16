@@ -1,0 +1,13 @@
+# Goes to .gitattributes. Change nothing. Git must never convert line endings or otherwise touch
+# these files: a receipt or seal covers their exact bytes, so one changed byte fails verify.
+*.env.sops      -text
+.env.sops       -text
+*.sops.yaml     -text
+*.sops.json     -text
+*.mint          -text
+*.seal          -text
+*.accept        -text
+*.delete        -text
+mintmark.index  -text
+*.sig           -text
+.mintmark/**    -text

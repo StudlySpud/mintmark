@@ -73,7 +73,7 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 		if opData, err = readLimited(o.OperatorSigners, sshsig.MaxAllowedSignersSize, o.OperatorSigners); err != nil {
 			return nil, fmt.Errorf("reading --operator-signers: %v", err)
 		}
-	} else if opData, err = optionalTrustFile(root, nil, DefaultOperatorSigners, sshsig.MaxAllowedSignersSize); err != nil {
+	} else if opData, err = optionalTrustFile(root, nil, nil, DefaultOperatorSigners, sshsig.MaxAllowedSignersSize); err != nil {
 		return nil, err
 	}
 	if opData != nil {

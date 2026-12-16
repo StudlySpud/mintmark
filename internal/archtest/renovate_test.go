@@ -2,14 +2,20 @@ package archtest
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
 type renovateConfig struct {
-	Extends        []string `json:"extends"`
-	Automerge      *bool    `json:"automerge"`
+	Extends    []string `json:"extends"`
+	Automerge  *bool    `json:"automerge"`
+	VulnAlerts *struct {
+		Labels    []string `json:"labels"`
+		Automerge *bool    `json:"automerge"`
+	} `json:"vulnerabilityAlerts"`
+	OSVAlerts      bool `json:"osvVulnerabilityAlerts"`
 	CustomManagers []struct {
 		ManagerFilePatterns []string `json:"managerFilePatterns"`
 	} `json:"customManagers"`
@@ -41,6 +47,15 @@ func TestRenovate_FR023(t *testing.T) {
 		if r.Automerge != nil && *r.Automerge && !digestOnly {
 			t.Errorf("a package rule turns automerge on: %v", r.MatchPackageNames)
 		}
+	}
+	// A security fix arrives as a pull request labelled "security", never merged by itself, and
+	// OSV's database is read too (FR-010; docs/releasing.md, *When to release*).
+	if cfg.VulnAlerts == nil || !slices.Contains(cfg.VulnAlerts.Labels, "security") ||
+		cfg.VulnAlerts.Automerge == nil || *cfg.VulnAlerts.Automerge {
+		t.Error("renovate.json vulnerabilityAlerts must label pull requests security and not automerge them")
+	}
+	if !cfg.OSVAlerts {
+		t.Error("renovate.json does not turn on osvVulnerabilityAlerts")
 	}
 	if !slices.Contains(cfg.Extends, "helpers:pinGitHubActionDigests") {
 		t.Error("renovate.json does not pin GitHub Action digests")
@@ -81,5 +96,23 @@ func TestRenovate_InstallScriptAnnotated(t *testing.T) {
 	}
 	if n == 0 {
 		t.Error("no versions found in install-tools.sh")
+	}
+}
+
+// TestRenovate_ActionCosignTracked: the cosign the Action installs is annotated for Renovate and
+// matches the version the install script pins, so releases are signed and checked alike.
+func TestRenovate_ActionCosignTracked(t *testing.T) {
+	action := readFile(t, "action.yml")
+	tools := readFile(t, "scripts/install-tools.sh")
+	m := regexp.MustCompile(`(?m)^COSIGN_VERSION=(\S+)$`).FindStringSubmatch(tools)
+	if m == nil {
+		t.Fatal("no COSIGN_VERSION in install-tools.sh")
+	}
+	want := "# renovate: datasource=github-releases depName=sigstore/cosign\n        cosign-release: v" + m[1] + "\n"
+	if !strings.Contains(action, want) {
+		t.Errorf("action.yml does not install cosign v%s under a renovate annotation", m[1])
+	}
+	if !strings.Contains(readFile(t, "renovate.json"), `"/^action\\.yml$/"`) {
+		t.Error("renovate.json does not watch action.yml")
 	}
 }

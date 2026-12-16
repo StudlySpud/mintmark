@@ -1,5 +1,5 @@
 // Package receipt parses and emits mintmark/v1 receipts exactly as
-// specs/001-receipt-verify-ci/contracts/receipt-format.md fixes them (F11, F12, F13, F45, F61,
+// docs/reference/receipt-format.md fixes them (F11, F12, F13, F45, F61,
 // F84). Parse checks the grammar only; the signature is checked by package sshsig.
 package receipt
 

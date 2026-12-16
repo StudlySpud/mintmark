@@ -23,8 +23,9 @@ func expectFail(t *testing.T, res testkit.Result, check, path string, mentions .
 	if len(lines) < 2 || !strings.HasPrefix(lines[1], "  ") || strings.TrimSpace(lines[1]) == "" {
 		t.Errorf("no explanation after the FAILED line:\n%s", res.Stdout)
 	}
-	if check == CheckLineEndings && !strings.Contains(string(res.Stdout), "*.env.sops -text") {
-		t.Errorf("line-endings failure without the .gitattributes fix (F60):\n%s", res.Stdout)
+	if check == CheckLineEndings && (!strings.Contains(string(res.Stdout), "*.env.sops -text") ||
+		!strings.Contains(string(res.Stdout), "*.sig -text") || !strings.Contains(string(res.Stdout), ".mintmark/** -text")) {
+		t.Errorf("line-endings failure without the .gitattributes fix:\n%s", res.Stdout)
 	}
 	for _, m := range mentions {
 		if !strings.Contains(string(res.Stdout), m) {
@@ -45,7 +46,7 @@ func expectOK(t *testing.T, res testkit.Result, secretFiles int) {
 	}
 	want := operatorSkippedLine +
 		"verified: " + plural(secretFiles, "secret file") + ", " + plural(secretFiles, "receipt") + "\n" +
-		"rotation check skipped: no --base given, so history was not compared (F48)\n"
+		"rotation check skipped: no --base given, so history was not compared\n"
 	if string(res.Stdout) != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", res.Stdout, want)
 	}

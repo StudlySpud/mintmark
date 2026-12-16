@@ -29,7 +29,7 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		v.writeSummary(stdout)
 		if len(v.TrustChanges) > 0 {
 			fmt.Fprintln(stdout, "TRUST FILES CHANGED, accepted because an operator key from the base signed them. Review them: a")
-			fmt.Fprintln(stdout, "signed file can also be an older version restored from history (F59):")
+			fmt.Fprintln(stdout, "signed file can also be an older version restored from history:")
 			for _, p := range v.TrustChanges {
 				fmt.Fprintf(stdout, "  %s\n", p)
 			}
@@ -56,7 +56,7 @@ func (v *Verdict) WriteText(stdout, stderr io.Writer) {
 		fmt.Fprintf(stdout, "verified: %s, %s%s\n",
 			plural(v.Counts.SecretFiles, "secret file"), plural(v.Counts.Receipts, "receipt"), seals)
 		if v.RotationCheck == "skipped" {
-			fmt.Fprintln(stdout, "rotation check skipped: no --base given, so history was not compared (F48)")
+			fmt.Fprintln(stdout, "rotation check skipped: no --base given, so history was not compared")
 		}
 	}
 }

@@ -12,7 +12,7 @@
   itself; where it needs a signature, it MUST hand that to `ssh-keygen`. Mintmark passes the
   environment through and never opens a key file or reads a key from its environment.
   One named exception: the minter's own TLS private key, when the operator
-  chooses native TLS (product spec N22), is loaded by Go's standard TLS library in one package
+  chooses native TLS, is loaded by Go's standard TLS library in one package
   and nowhere else, never logged, and refused when readable by group or others. It protects the
   connection only: it decrypts no secret and signs nothing that verification trusts.
 - No secret value may ever appear in logs at any level, errors, receipts, seals, approvals,
@@ -25,7 +25,7 @@
 Rationale: Mintmark exists so that requesters, including untrusted agents, can provision secrets
 they never see, and so that every secret a host decrypts can be trusted. Any path by which a
 value leaves, a chosen value enters, or a key passes through Mintmark's own code ends that
-promise. Product spec N1, N2, F2, F8, F71, section 4.15.
+promise.
 
 ### II. Trust comes only from the operator (NON-NEGOTIABLE)
 
@@ -42,7 +42,7 @@ promise. Product spec N1, N2, F2, F8, F71, section 4.15.
 
 Rationale: every chain of checks must end at something a requester cannot write. A change that
 could name its own recipients, vouch for its own signature or approve its own exception would
-defeat the design. Product spec F5, F28, F34, F58, F59, F70, F72, F83, section 4.8.
+defeat the design.
 
 ### III. Reject, never repair
 
@@ -51,7 +51,7 @@ defeat the design. Product spec F5, F28, F34, F58, F59, F70, F72, F83, section 4
 - The client MUST treat the server's response as untrusted input in the same way.
 
 Rationale: repairing input means guessing what was meant, and a guess is where injection and
-path tricks get through. Product spec N3, F51.
+path tricks get through.
 
 ### IV. Promises are tested
 
@@ -61,8 +61,7 @@ path tricks get through. Product spec N3, F51.
 - A change that weakens a guarantee without a test that failed before it and passes after it is
   not mergeable.
 
-Rationale: in a security tool, the tests are the evidence that the claims are real. Product spec
-N12.
+Rationale: in a security tool, the tests are the evidence that the claims are real.
 
 ### V. Focused on one job
 
@@ -70,8 +69,8 @@ N12.
   agents and other requesters with less authority than the operator can deploy new services
   whose secrets are generated, delivered and checked by that process, without ever seeing them.
   A feature belongs in Mintmark only if it serves that job.
-- Only what product spec v1 requires. Anything listed under *Out of scope for v1* needs the
-  product spec changed first.
+- A new feature is specified against `docs/how-it-works.md` first; what is out of scope stays
+  out until that document says otherwise.
 - One Go module, one static binary for every role, a minimal pinned dependency set. Mintmark
   builds on the tools the environment already uses (SOPS, age, OpenSSH signatures, Git, the
   deploy tool) and never replaces them.
@@ -79,19 +78,21 @@ N12.
 
 Rationale: every feature and dependency is attack surface and maintenance. A tool with one
 clearly stated job can be understood, reviewed and trusted, however many commands that job
-needs. Product spec N7, N10, N23, section 10.
+needs.
 
-### VI. The product spec is the source of truth
+### VI. The as-built documentation is the source of truth
 
-- `docs/product-spec.md` defines what Mintmark is.
-- Feature specs under `specs/` each cover one milestone (product spec section 14), in order, and
-  cite requirement numbers instead of restating them.
-- If a feature spec and the product spec disagree, the product spec is fixed first.
-- This holds until v1 is released. From then on, the as-built documentation (README, operator
-  guide, reference) describes Mintmark, and the product spec is kept as the historical record of
-  the design, no longer edited.
+- `docs/how-it-works.md` and `docs/reference/` say what Mintmark is and does, as built. Each fact
+  has one owner there; the README, install guides and operator guide link to it.
+- A change to behaviour, a command, the API or a file format updates them in the same change.
+- New work is specified against them: a feature spec cites their sections instead of restating
+  them, and if a feature spec and they disagree, they are fixed first.
+- The v1 product spec (`docs/history/product-spec-v1.md`) and the milestone specs
+  (`docs/history/specs/`) are the frozen record of the design: never edited, never cited as
+  current.
 
-Rationale: two documents saying the same thing drift apart. One owner per fact keeps them honest.
+Rationale: two documents saying the same thing drift apart. One owner per fact keeps them honest,
+and the owner is the document a user reads.
 
 ## Additional Constraints
 
@@ -119,11 +120,14 @@ Rationale: two documents saying the same thing drift apart. One owner per fact k
 - `AGENTS.md` mirrors principles I and II for tools that do not read this file, and MUST be kept
   consistent with it.
 
-**Version**: 3.1.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-14
+**Version**: 4.0.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-16
+
+4.0.0: principle VI redefined. With milestone 7 the product spec was frozen into `docs/history/`
+and `docs/how-it-works.md` with `docs/reference/` became the source of truth, so that the
+documents users read are the ones that are kept right.
 
 3.1.0: the container image constraint names a Debian slim base with distribution packages in
-place of distroless, preferring mainstream, updated packages to hand-copied libraries (product
-spec N8).
+place of distroless, preferring mainstream, updated packages to hand-copied libraries.
 
 3.0.0: principle I names one exception to "no command handles a private key": the minter's own
 TLS key, for native TLS offered as an equal choice to a reverse proxy. MAJOR, because it narrows

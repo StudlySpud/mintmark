@@ -3,369 +3,122 @@
 Runbooks for the operator: the person who holds the operator key, signs the policy and
 `.sops.yaml`, seals hand-written secret files and approves deliberate changes. Each runbook says
 when to use it, what you need, the exact commands, what each step changes, what to commit, how
-CI and the hosts react, how to tell it worked, and what to do if it stops halfway (product spec
-F80).
+CI and the hosts react, how to tell it worked, and what to do if it stops halfway.
 
-Every command here that changes files can be run with `--dry-run` first, and asks before it changes
-anything unless given `--yes`. Every command that changes the repository finishes by running
-`mintmark verify`, and running it again after an interruption is safe.
+Day to day, none of them are needed: an agent mints, CI verifies, and each host renders on
+deploy. They are here for the rare day something is refused or a key may have leaked, and each
+one can be followed start to finish without help. To install the pieces, see the
+[install guides](../README.md#get-started); for how it all fits, [How it works](how-it-works.md).
 
-Examples use the hosts `app-host-01`, `app-host-02` and `lab-host` of the
-[local test kit](#trying-it-locally). This guide covers the operator's workstation, CI, the
-minter (`mintmark serve`) with native TLS, reload, health checks and the audit record, and the
-deploy hosts (`mintmark render` and the host ledger).
+Every command here that changes files can be run with `--dry-run` first, and asks before it
+changes anything unless given `--yes`. Every command that changes the repository finishes by
+running `mintmark verify`, and running it again after an interruption is safe. Examples use the
+hosts `app-host-01`, `app-host-02` and `lab-host` of the [local test kit](reference/test-kit.md),
+against which every runbook can be tried.
 
-Day to day, none of the recovery runbooks below are needed: an agent mints, CI verifies, and each
-host renders on deploy. They are there for the rare day something is refused or a key may have
-leaked, and each one is written to be followed start to finish without help.
+## If this happens
 
-## Contents
+Find what you see, and follow the link. A refusal or error that has a runbook also names it in
+its own message (`docs/operator-guide.md, "<runbook>"`).
 
-- [Before you start](#before-you-start)
-  - [Your operator key](#your-operator-key)
-  - [Where the policy lives](#where-the-policy-lives)
-  - [Trying it locally](#trying-it-locally)
-  - [The minter's host](#the-minters-host)
-- [Running the minter](#running-the-minter)
-  - [HTTPS: native TLS or a reverse proxy](#https-native-tls-or-a-reverse-proxy)
-  - [What the internet may reach](#what-the-internet-may-reach)
-  - [Behind a chain of proxies](#behind-a-chain-of-proxies)
-  - [Monitoring](#monitoring)
-  - [The audit record](#the-audit-record)
-- [First setup](#first-setup)
-- [Adding a host](#adding-a-host)
-- [Deploying with render](#deploying-with-render)
-- [A deploy was refused](#a-deploy-was-refused)
-- [Rebuilding a host](#rebuilding-a-host)
-- [Updating the minter after a re-key](#updating-the-minter-after-a-re-key)
-- [Reloading configuration and trust files](#reloading-configuration-and-trust-files)
-- [Replacing the TLS certificate](#replacing-the-tls-certificate)
-- [Editing a hand-written secret](#editing-a-hand-written-secret)
-  - [Choosing a hand-written value](#choosing-a-hand-written-value)
-- [Adding or retiring an operator key](#adding-or-retiring-an-operator-key)
-- [Replacing an operator key](#replacing-an-operator-key)
-- [Revoking a compromised operator key](#revoking-a-compromised-operator-key)
-- [Adding or replacing the master key](#adding-or-replacing-the-master-key)
-- [Issuing a token](#issuing-a-token)
-- [Rotating a token](#rotating-a-token)
-- [Revoking a token](#revoking-a-token)
-- [Replacing the minter's signing key](#replacing-the-minters-signing-key)
-- [Recovering an unreadable token store](#recovering-an-unreadable-token-store)
-- [Moving a service](#moving-a-service)
-- [Approving a forbidden rotation](#approving-a-forbidden-rotation)
-- [Deleting a forbidden secret or retiring a service](#deleting-a-forbidden-secret-or-retiring-a-service)
-- [Reusing a name a secret moved away from](#reusing-a-name-a-secret-moved-away-from)
+**CI (`mintmark verify --base`) failed**
 
-## Before you start
+- `trust-files`: "trust file changed: needs operator review": a change to `.mintmark/` or
+  `.sops.yaml` that the base branch's keys cannot vouch for. On a new repository:
+  [First setup](#first-setup). Adding or removing an operator key:
+  [Adding or retiring an operator key](#adding-or-retiring-an-operator-key). A new minter key:
+  [Replacing the minter's signing key](#replacing-the-minters-signing-key).
+- `rotation`: a `rotation: forbidden` secret has new content, or a secret's receipt is older than
+  the one it replaces: [Approving a forbidden rotation](#approving-a-forbidden-rotation). A
+  forbidden secret was deleted: [Deleting a forbidden secret or retiring a service](#deleting-a-forbidden-secret-or-retiring-a-service).
+  A new secret for a name a forbidden secret moved away from:
+  [Reusing a name a secret moved away from](#reusing-a-name-a-secret-moved-away-from).
+- `signature` on receipts after the minter's key changed:
+  [Replacing the minter's signing key](#replacing-the-minters-signing-key).
+- `signature`, `content-hash` or `names` on a hand-written file you edited:
+  [Editing a hand-written secret](#editing-a-hand-written-secret).
+- `recipients` after a host was added, rebuilt or moved: [Adding a host](#adding-a-host),
+  [Rebuilding a host](#rebuilding-a-host), [Moving a service](#moving-a-service).
+- "is shallow", or the base cannot be found: [CI setup](install/ci.md).
+- Anything else: [the verify reference](reference/verify.md#checks-in-order) lists every check.
 
-### Your operator key
+**A deploy stopped (`mintmark render` exited non-zero)**
 
-The operator key is an SSH key. Mintmark never reads it: it runs `ssh-keygen -Y sign`, which uses
-the key file or your `ssh-agent`. A security key is best, because every signature then needs a
-touch and the key cannot be copied (F39):
+- A ledger refusal (a forbidden secret changed, an older value came back, a deleted forbidden
+  name returned): [A deploy was refused](#a-deploy-was-refused).
+- "no ledger at": a new or rebuilt host needs its first render by hand:
+  [Rebuilding a host](#rebuilding-a-host), or for a new host [deploy hosts](install/deploy-host.md#4-start-the-ledger).
+- "permission denied" on the ledger, or "detected dubious ownership": `render` ran as the wrong
+  user: [deploy hosts](install/deploy-host.md#2-choose-the-deploy-user).
+- `compose-value`, a hand-written value Docker Compose would change:
+  [Editing a hand-written secret](#editing-a-hand-written-secret).
+- An `--out` or temporary file Git would commit: [Deploying with render](#deploying-with-render).
+- The host has a new age key: [Rebuilding a host](#rebuilding-a-host).
 
-```bash
-ssh-keygen -t ed25519-sk -f ~/.ssh/mintmark-operator     # or: -t ecdsa-sk, or plain -t ed25519
-export MINTMARK_OPERATOR_KEY=~/.ssh/mintmark-operator      # or pass --key to each command
-```
+**Minting failed (`mintmark mint`, or the API)**
 
-Your operator key is never your minter's signing key, and Mintmark refuses a key listed as both
-(invariant 7).
+- `401 unauthorized`: the token is wrong, revoked or expired:
+  [Rotating a token](#rotating-a-token), or [Issuing a token](#issuing-a-token).
+- `403 host_not_permitted`: the token does not cover that host, or the host's `.sops.yaml` rule
+  does not fit: [Issuing a token](#issuing-a-token), [Adding a host](#adding-a-host).
+- `503 not_ready`: see *The minter* below.
+- "already exists for <host> in <file> (moved there)": the name belongs to a secret that moved:
+  [Reusing a name a secret moved away from](#reusing-a-name-a-secret-moved-away-from).
+- CI refuses what the minter just minted, after a re-key:
+  [Updating the minter after a re-key](#updating-the-minter-after-a-re-key).
 
-To re-key, move or edit secret files you also need an age identity that can decrypt them: one of
-the policy's `operator_recipients`. `sops` finds it itself (for example through
-`SOPS_AGE_KEY_FILE`); Mintmark never reads it.
+**The minter**
 
-You are trusted in three places, kept in step by the runbooks below:
-
-| Where | File | Used by |
-|---|---|---|
-| The minter | `/data/operator_signers` in its container (`mintmark operator-key`) | the minter, to accept the policy and `.sops.yaml` |
-| Each deploy host | `/etc/mintmark/operator_signers`, pinned by hand (`mintmark trust add-operator`) | `render` and `ledger accept` |
-| The repository | `.mintmark/operator_signers` | `mintmark verify` in CI, read from the base branch |
-
-Each entry carries a name (`--name`). The minter shows the name of the key that signed its
-loaded policy and `.sops.yaml` to every token holder, in `GET /v1/hosts`, so use a role name such
-as `operator` or `alice`, not an email address.
-
-### Where the policy lives
-
-The policy says which hosts exist and who can decrypt their files (F38). There are two ways to
-keep it; pick one per repository.
-
-- **In the repository, at `.mintmark/policy.yaml` (recommended).** Nothing to set: every command
-  finds it, and CI checks its signature and runs `policy check` on every change. A change to it
-  passes CI when it is signed by an operator key already on the base branch.
-- **Elsewhere**, for example beside a minter you installed by hand. On your workstation set
-  `MINTMARK_POLICY=/path/to/policy.yaml` (read by `policy check`, `sign`, `rekey` and `move`), or
-  pass `--policy` to each command. `mintmark verify` never reads `MINTMARK_POLICY`, so that CI's
-  answer never depends on a workstation setting, and CI leaves the policy out of its checks.
-
-  > **Warning: this protects you less.** With no policy in the repository, CI cannot tell
-  > whether `.sops.yaml` is the one you last signed. A pull request that restores an older,
-  > validly signed `.sops.yaml` from Git history (for example one that still lists a key removed
-  > because it leaked) passes CI. Only the minter refuses it, when it next loads `.sops.yaml`, and
-  > until then the change can be merged and reach hosts through `render`. CI also cannot check
-  > the policy's own rules, signature or repository. `verify --base` refuses a `--policy` outside
-  > the repository, since it has no base copy to compare it with. Keep the policy in the
-  > repository unless you have a reason not to, and if you keep it elsewhere, review every
-  > `.sops.yaml` change by hand.
-
-Every command prints the policy it used, so a stale copy cannot go unnoticed.
-
-### Trying it locally
-
-`examples/local/setup.sh <dir>` makes a throwaway setup in `<dir>`, outside any repository:
-age keys for three hosts, the operator and a master key; an operator SSH key; a Git repository
-with a signed policy and `.sops.yaml` and a sealed hand-written file per host; and a minter
-(`minter/`) with its configuration, signing key, data directory trusting the operator key, and
-an API token in `minter/token` for all three hosts. It needs the tools
-`scripts/install-tools.sh` installs, plus `curl` and the built `mintmark` on `PATH`.
-
-```bash
-examples/local/setup.sh ~/mintmark-kit
-. ~/mintmark-kit/env.sh && cd ~/mintmark-kit/repo
-mintmark verify
-~/mintmark-kit/minter.sh start      # the minter on 127.0.0.1:8787
-```
-
-Then mint with `curl` as an agent would, commit the file and receipt it returns, and run
-`mintmark verify` again. `~/mintmark-kit/container.sh up` runs a second minter from the locally
-built image under `docker compose`, with the same protections as production (read-only root,
-no core dumps, no swap), on 127.0.0.1:8788. [The test kit reference](reference/test-kit.md) has
-the details.
-
-With `--tls`, the local minter serves HTTPS with a throwaway certificate authority
-(`minter/tls/ca.crt`), and `minter.sh renew` and `minter.sh reload` walk a certificate renewal.
-It refuses to run over an existing kit; `--fresh` deletes the kit and starts again. Its keys are
-throwaway: never use them for anything real. Every runbook below can be followed against it.
-
-### The minter's host
-
-For the instant between making a value and encrypting it, the minter holds it in memory. It
-overwrites the buffers it owns afterwards, but that is best effort: Go and SOPS keep copies it
-cannot overwrite until the memory is reused. So the protection is that nothing can read the
-minter's memory or write it to disk:
-
-- **Crash dumps** are off. The minter turns them off itself at startup and makes itself
-  non-dumpable, so other processes, even of the same user, cannot attach to it or read its
-  memory. Keep `ulimits: { core: 0 }` in compose anyway.
-- **Swap** is off for the container. Give it a memory limit with an equal memory-plus-swap
-  limit, so none of its memory is ever swapped to disk:
-
-  ```yaml
-      mem_limit: 256m
-      memswap_limit: 256m      # equal to mem_limit: no swap
-  ```
-
-  or, with plain Docker, `docker run --memory 256m --memory-swap 256m ...`. 256 MB is ample: the
-  minter idles at about 50 MB (its own working memory about 15 MB). Raise both together if the log shows it was killed for memory under
-  many concurrent mints. If you run the binary without a container, turn swap off on the host or
-  use encrypted swap.
-
-  Some hosts ignore the swap limit without telling a deploy tool. Check once after deploying:
-  `docker exec mintmark cat /sys/fs/cgroup/memory.swap.max` must print `0`, and `docker info`
-  must not warn "No swap limit support". If either fails, the kernel does not account for swap
-  (older cgroup v1 hosts need `swapaccount=1` on the kernel command line): turn swap off on the
-  host instead.
-- **Root on the host can still read the minter's memory.** No process can prevent that, so treat
-  the minter's host like any machine that holds credentials: few administrators, kept updated,
-  nothing else untrusted running on it.
-
-## Running the minter
-
-How the minter is reached, watched and recorded. The configuration keys are in
-[the configuration reference](reference/mintmark-config.md).
-
-**Mount directories, not single files,** for anything that changes while the minter runs: the
-repository with the signed policy and `.sops.yaml`, the configuration and the TLS pair. Most
-tools replace a file with a new one (Git, editors, certificate renewers), and under a
-single-file Docker mount the container keeps seeing the old file, so a reload never sees the
-change. Section 7.4 of the product spec mounts the repository read-only at `/repo` and the
-configuration directory at `/config`. The minter can read everything in that checkout, which
-by design is ciphertext and public files: keep it clean, with no rendered `.env` or other
-plaintext left in it.
-
-### HTTPS: native TLS or a reverse proxy
-
-Agents send their token with every request, so the minter must be reached over HTTPS. Two
-choices, equally supported:
-
-- **Native TLS:** the minter serves HTTPS itself. Put the certificate and key in the
-  configuration directory and name them in `mintmark.yaml`:
-
-  ```yaml
-  tls:
-    cert_file: /config/tls/server.crt     # the certificate, then any intermediates
-    key_file: /config/tls/server.key      # mode 0600, owned by the minter's user (65532)
-  ```
-
-  It then serves HTTPS only, with Go's defaults (TLS 1.2 and later). It refuses to start with a
-  key readable by group or others, a pair that does not match, or a certificate that is expired
-  or not yet valid. A renewed pair is loaded without a restart:
+- Not ready after a first start, or unhealthy in Docker: [First setup](#first-setup), step 7.
+- `token_store_unreadable`: [Recovering an unreadable token store](#recovering-an-unreadable-token-store).
+- `mintmark minter-status` or `rekey --server` says "out of date":
+  [Updating the minter after a re-key](#updating-the-minter-after-a-re-key).
+- A changed `mintmark.yaml`, policy or `operator_signers` not in use yet:
+  [Reloading configuration and trust files](#reloading-configuration-and-trust-files).
+- `tls_certificate_expiring`, or unhealthy after a certificate renewal:
   [Replacing the TLS certificate](#replacing-the-tls-certificate).
-- **A reverse proxy** (Caddy, Traefik, nginx) holds the certificate and passes plain HTTP to the
-  minter on a private network. List the proxy's own address in `trusted_proxies`, so the minter
-  takes the client's address from `X-Forwarded-For`:
+- `audit_file_large` or `audit_write_failing`: [the minter guide](install/minter.md#7-watch-it).
+- Its data directory is lost: [Replacing the minter's signing key](#replacing-the-minters-signing-key)
+  and [Recovering an unreadable token store](#recovering-an-unreadable-token-store).
 
-  ```yaml
-  trusted_proxies: [172.18.0.5/32]        # the proxy's own address: never 0.0.0.0/0
-  ```
+**A key or token may have leaked**
 
-  List the proxy's own address, not its network. Everything inside a listed range may choose the
-  client address the minter records and limits by, and a whole Docker network includes its
-  gateway (`172.18.0.1`), the address Docker uses for connections to a published port. Give the
-  proxy a fixed address on a network of its own with the minter (Compose `ipv4_address`). A range
-  wider than /8 (IPv4) or /16 (IPv6) is refused: any client could then claim any address and
-  escape the per-address limit.
+- An operator key: [Revoking a compromised operator key](#revoking-a-compromised-operator-key).
+- A token: [Revoking a token](#revoking-a-token) (`token revoke --all` stops every token at once).
+- The minter's signing key, or its data directory or a backup of it:
+  [Replacing the minter's signing key](#replacing-the-minters-signing-key).
+- A host's age key: [Rebuilding a host](#rebuilding-a-host), then rotate what it could read.
 
-The minter always serves at `/`. To serve it under a prefix such as `/mintmark/`, have the proxy
-strip it:
+**Planned changes**
 
-- Caddy: `handle_path /mintmark/* { reverse_proxy mintmark:8080 }`
-- Traefik: a `stripprefix` middleware, `traefik.http.middlewares.mintmark-strip.stripprefix.prefixes=/mintmark`
-- nginx: `location /mintmark/ { proxy_pass http://mintmark:8080/; }` (the trailing `/` strips it)
-
-Agents then use `https://<host>/mintmark` as the minter's address. `/v1/openapi.json` holds no
-server address, so it is right under any prefix.
-
-### What the internet may reach
-
-If agents reach the minter from the internet (a cloud agent, say), forward **only `/v1/*`**
-publicly, for example in Caddy:
-
-```text
-mint.example.com {
-    handle /v1/* {
-        reverse_proxy mintmark:8080
-    }
-    respond 404
-}
-```
-
-`/healthz` and `/readyz` stay on your own network: `/readyz` shows the loaded policy's hashes and
-signers and the audit file's size, which tell an outsider when you change things.
-`mintmark minter-status` and `mintmark rekey --server` read `/readyz`, so run them against the
-minter's LAN or VPN address.
-
-The minter accepts at most 256 open connections, shared by every client, and 32 requests in
-progress. One client holding many idle keep-alive connections can make others wait, so where the
-minter faces an untrusted network, have the reverse proxy limit connections per client too.
-
-Native TLS suits a LAN or VPN, or a tunnel that forwards only `/v1/*`. Do not open the minter's
-own port to the internet: `/readyz` would be public and nothing would limit connections per
-client. To reach the minter from the internet, put a reverse proxy or tunnel in front.
-
-### Behind a chain of proxies
-
-A common chain from the internet is Cloudflare, then a tunnel (Cloudflare Tunnel or Pangolin),
-then a reverse proxy on your own network, then the minter. Two rules make the minter see the real
-client address, which its per-address limit and audit lines need:
-
-1. **Only the hop that connects to the minter goes in `trusted_proxies`**: here the on-site
-   reverse proxy's address. The minter takes the rightmost address in `X-Forwarded-For` that is
-   not a trusted proxy, so listing the tunnel or Cloudflare's ranges is not needed and would trust
-   far more than you mean to.
-2. **Every hop must pass the real client address along.** Cloudflare sends it in
-   `CF-Connecting-IP`; the tunnel reaches the reverse proxy from its own address. Have the
-   reverse proxy put the client address in `X-Forwarded-For`, for example in Caddy, for a site
-   reached only through the tunnel:
-
-   ```text
-   reverse_proxy mintmark:8080 {
-       header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
-   }
-   ```
-
-   Check your proxy's documentation for the exact setting.
-3. **The tunnel's public entrance must accept connections only from Cloudflare.** Anyone who
-   reaches it some other way can set `CF-Connecting-IP` to any address: they choose the address
-   your audit lines record, and by sending wrong tokens with an agent's address they can lock
-   that agent out. Cloudflare hides the entrance's address but does not stop anyone who finds it,
-   and scanners find servers by their certificates.
-   - **Cloudflare Tunnel** needs nothing: the tunnel dials out, so it has no public entrance.
-   - **Pangolin** runs on a server with public ports 80 and 443. Firewall them to Cloudflare's
-     published IP ranges (<https://www.cloudflare.com/ips/>, which change now and then, so
-     update the rule), or use Cloudflare's Authenticated Origin Pulls, or have Pangolin's Traefik
-     trust forwarded headers only from those ranges. Without one of these, the client address
-     the minter sees is whatever the sender chose.
-
-Keep that on-site reverse proxy even when the tunnel could reach the minter directly (a Pangolin
-or Newt target, say): connecting straight to the minter, the tunnel would be the trusted hop and
-`X-Forwarded-For` would hold Cloudflare's edge address, so every client would look like
-Cloudflare. If `CF-Connecting-IP` is ever missing, the example above sends an empty
-`X-Forwarded-For`, which the minter refuses with `400`: it fails closed.
-
-If a hop drops the address, every request counts as the tunnel's address: one agent's failed
-logins could then block every agent. A `mint` line whose `client` is always the same address
-says this has happened.
-
-### Monitoring
-
-- **Docker and Komodo** show the container's health from the image's `HEALTHCHECK`, which runs
-  `mintmark healthcheck`: healthy while the minter is ready. It ignores warnings, with one
-  exception: with native TLS it also fails once the certificate has expired, since clients would
-  refuse it, so the container turns unhealthy even though `/readyz` still answers `200`.
-  With native TLS it also checks that the minter serves the certificate in `cert_file`. When a
-  renewal writes files the minter refuses (`tls_reload_refused` or a refused `config_reload` in
-  its log), the minter keeps serving the old certificate and agents notice nothing, but the
-  container turns unhealthy until the files are fixed. That is on purpose: it is the alert that
-  the renewal failed. Restarting does not help, because the minter would refuse to start on the
-  broken files; fix them, and the next check clears it.
-- **Gatus** (or any HTTP monitor) on the minter's LAN address: two endpoints on `/readyz`, one
-  for readiness, one for warnings.
-
-  ```yaml
-  endpoints:
-    - name: mintmark ready
-      url: "https://<minter's LAN address>:8080/readyz"
-      interval: 1m
-      conditions:
-        - "[STATUS] == 200"
-    - name: mintmark warnings
-      url: "https://<minter's LAN address>:8080/readyz"
-      interval: 1m
-      conditions:
-        - "len([BODY].warnings) == 0"
-  ```
-
-  Use `http://` when a reverse proxy serves TLS and the minter itself speaks plain HTTP. With
-  native TLS from your own certificate authority, give the monitor that CA.
-
-`/readyz` answers `503` when a check fails, and the minter's log says why. A warning keeps it
-`200`; each says what to do:
-
-| Warning | Meaning | What to do |
-|---|---|---|
-| `tls_certificate_expiring` | the served certificate expires within 14 days (also logged daily); once it expires, the healthcheck fails | renew it: [Replacing the TLS certificate](#replacing-the-tls-certificate) |
-| `audit_file_large` | `audit.jsonl` is over 100 MB | move it aside ([The audit record](#the-audit-record)) |
-| `audit_write_failing` | the minter's last write to `audit.jsonl` failed; minting continues, unrecorded | fix the disk space or permissions the `audit_write_failed` log line names, then send a dry-run mint (`"dry_run": true`) to clear it at once; otherwise the next mint clears it |
-
-### The audit record
-
-Two files in the data directory, both JSON lines and never holding a value or a token:
-
-- **`audit.jsonl`**: every request made with a valid token (each mint, refused ones too), every
-  token and operator-key change, every reload and TLS change. Mintmark never rotates or trims it.
-  To archive it, move it aside (`docker exec mintmark mv /data/audit.jsonl
-  /data/audit-2026-12.jsonl`, then copy that out); the next event starts a new file.
-- **`attempts.jsonl`**: refused attempts before a valid token (wrong or revoked tokens, the
-  request cap, the address limit). A flood of guesses becomes one summary line per address per
-  minute. It rotates by itself at 10 MiB, keeping five old files.
-
-The same events are on the minter's log at any log level. Back up `audit.jsonl` with the rest of
-`/data`. [The reference](reference/audit-log.md) has every event's fields.
+- Adopting Mintmark in a repository: [First setup](#first-setup).
+- A new deploy host: [Adding a host](#adding-a-host). A rebuilt one:
+  [Rebuilding a host](#rebuilding-a-host). Everyday deploys:
+  [Deploying with render](#deploying-with-render).
+- A service moving host: [Moving a service](#moving-a-service). Removing one:
+  [Deleting a forbidden secret or retiring a service](#deleting-a-forbidden-secret-or-retiring-a-service).
+- Changing a value a person sets by hand: [Editing a hand-written secret](#editing-a-hand-written-secret).
+- A forbidden secret must change, or a rotation be rolled back:
+  [Approving a forbidden rotation](#approving-a-forbidden-rotation).
+- Operator keys: [Adding or retiring an operator key](#adding-or-retiring-an-operator-key),
+  [Replacing an operator key](#replacing-an-operator-key). The master key:
+  [Adding or replacing the master key](#adding-or-replacing-the-master-key).
+- Tokens: [Issuing a token](#issuing-a-token), [Rotating a token](#rotating-a-token),
+  [Revoking a token](#revoking-a-token).
+- After merging a `.sops.yaml` or policy change:
+  [Updating the minter after a re-key](#updating-the-minter-after-a-re-key).
+- A new minter key on schedule: [Replacing the minter's signing key](#replacing-the-minters-signing-key).
 
 ## First setup
 
-**When:** adopting Mintmark in a repository that keeps SOPS-encrypted secrets (product spec
-section 8.1, steps 2 to 4, and pinning your key on each host).
+**When:** adopting Mintmark in a repository that keeps SOPS-encrypted secrets, up to pinning
+your key on each host.
 
 **You need:** your operator key; an age identity that is (or will be) an operator recipient;
 push access to the repository and the ability to merge a change that fails CI.
 
 **Why the order matters:** nothing on the base branch can vouch for the first operator key, so
-the first change of trust files fails CI by design (F59) and you merge it deliberately. After
+the first change of trust files fails CI by design and you merge it deliberately. After
 that, CI checks everything against the keys the base branch holds.
 
 1. **Write the trust files**, in a change of their own:
@@ -424,7 +177,10 @@ that, CI checks everything against the keys the base branch holds.
 
 5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
    (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
-   naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
+   naming you for `.sops.yaml`, `.mintmark/` and `.github/` (the workflows and `CODEOWNERS`
+   itself), and the branch rule's *Require review from Code Owners* on.
+   [The CI guide](install/ci.md) has the workflow (Mintmark's Action on GitHub, or a recipe for any
+   other CI) and the settings.
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
    repository:
@@ -435,8 +191,8 @@ that, CI checks everything against the keys the base branch holds.
 
    Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
 
-7. **Start the minter and trust your key on it.** Deploy the container as in section 7.4 of the
-   product spec, with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
+7. **Start the minter and trust your key on it.** Deploy the container as in
+   [install/minter.md](install/minter.md), with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
    Docker and Komodo show the container unhealthy until the minter is ready (warnings do not
    count). The test kit's `compose.yaml` is a working example. It starts, generates its signing key, and stays **not ready** until it trusts an operator key:
 
@@ -456,8 +212,8 @@ that, CI checks everything against the keys the base branch holds.
 
    prints its name, public key, fingerprint and the `allowed_signers` line. Note the fingerprint.
    Add the line to `.mintmark/allowed_signers` and merge it before any minted file (it is a
-   trust file, so CI asks for your review, F59). Deploy hosts pin the same key with `mintmark
-   trust add`, checking this fingerprint ([On the host itself](#on-the-host-itself)).
+   trust file, so CI asks for your review). Deploy hosts pin the same key with `mintmark
+   trust add`, checking this fingerprint ([deploy hosts](install/deploy-host.md#3-pin-the-minters-key-and-yours)).
 
 9. **Issue a token** for each requester: [Issuing a token](#issuing-a-token).
 
@@ -484,6 +240,28 @@ signatures valid; `mintmark verify` passes; the CI run of step 4 passes.
 **If it fails halfway:** every step can be run again. `seal --all` leaves a seal that still
 matches alone; `sign` replaces a signature. If `policy check` fails, fix the policy or
 `.sops.yaml` as its messages say and run `sign` again.
+
+### Where the policy lives
+
+The policy says which hosts exist and who can decrypt their files. Keep it **in the repository,
+at `.mintmark/policy.yaml`** (recommended): every command finds it, and CI checks its signature
+and rules on every change. A change to it passes CI when it is signed by an operator key already
+on the base branch.
+
+It can also live **elsewhere**, for example beside a minter installed by hand: set
+`MINTMARK_POLICY=/path/to/policy.yaml` on your workstation (read by `policy check`, `sign`,
+`rekey` and `move`), or pass `--policy`. `mintmark verify` never reads `MINTMARK_POLICY`, so CI's
+answer never depends on a workstation setting, and CI then leaves the policy out of its checks.
+
+> **Warning: this protects you less.** With no policy in the repository, CI cannot tell whether
+> `.sops.yaml` is the one you last signed. A pull request that restores an older, validly signed
+> `.sops.yaml` from Git history (one that still lists a key removed because it leaked, say)
+> passes CI. Only the minter refuses it, when it next loads `.sops.yaml`, and until then the
+> change can be merged and reach hosts through `render`. `verify --base` also refuses a
+> `--policy` outside the repository, having no base copy to compare it with. If you keep the
+> policy elsewhere, review every `.sops.yaml` change by hand.
+
+Every command prints the policy it used, so a stale copy cannot go unnoticed.
 
 ## Adding a host
 
@@ -520,92 +298,20 @@ matches alone; `sign` replaces a signature. If `policy check` fails, fix the pol
 
 3. Commit `.sops.yaml`, the policy and both `.sig` files, alone.
 
+4. **Set the host up**, once the change is merged: install `mintmark` and `sops`, pin the
+   minter's key and yours, and start its ledger, as [deploy hosts](install/deploy-host.md) shows.
+
 **How CI reacts:** `verify --base` accepts the changed `.sops.yaml` and policy because a base
 operator key signed them, and runs `policy check` on the policy.
 
 **How the minter reacts:** it mints for the new host only after it loads the new `.sops.yaml` and
 policy: [Updating the minter after a re-key](#updating-the-minter-after-a-re-key) after the merge
-(F82, section 8 item 10). `rekey` reminds you, and with `--server` checks it for you.
+`rekey` reminds you, and with `--server` checks it for you.
 
 **If it fails halfway:** run `mintmark rekey` again; it signs only what is unsigned or changed.
 
-### On the host itself
-
-Once the change above is merged, set the host up to deploy. You need on the host:
-
-- **`mintmark`.** Until release binaries are published, build it from the source on any machine
-  with Go, at one commit you have reviewed, and copy the same binary to every host
-  (`GOARCH=arm64` for an ARM host). The `install-tools.sh` copied with it pins the matching `sops`:
-
-  ```bash
-  git clone https://github.com/StudlySpud/mintmark && cd mintmark
-  git checkout <reviewed commit>
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o mintmark ./cmd/mintmark
-  scp mintmark scripts/install-tools.sh app-host-03:
-  ```
-
-  Then, on the host: `sudo install -m 0755 ~/mintmark /usr/local/bin/mintmark`.
-- **`sops` at the pinned version:** `sudo ~/install-tools.sh --sops-only` installs it into
-  `/usr/local/bin`, checked against its pinned checksum (it needs `curl`). For Komodo, give
-  `--prefix /opt/mintmark/bin` and install `mintmark` there too ([With Komodo](#deploying-with-render)).
-- **`git`**, from the system's packages.
-- **The host's age key** where `sops` finds it: `SOPS_AGE_KEY_FILE` set to its path in the
-  environment `render` runs in.
-- **The deploy user:** the user that runs `render` and Docker Compose on every deploy (the same
-  one, since the `.env` is readable only by it). For Komodo it is the user Periphery runs as,
-  root unless you changed it. The host's age key must be readable by it.
-
-**The host's checkout** (here `/srv/infra`) is cloned and pulled by the deploy user, so it owns
-it: Git refuses to read a checkout another user owns ("detected dubious ownership"), and `render`
-shows that message. (Or add the folder to the deploy user's `safe.directory`.)
-
-**Run every `render` and `ledger` command as the deploy user**, never with plain `sudo`: they
-rewrite `/var/lib/mintmark/ledger.json`, and a ledger written by root (mode `0600`) stops every
-later deploy with "permission denied". On a plain host, from the checkout:
-`sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key mintmark <command> ...` (here and below,
-`deploy` is the deploy user). With Komodo, run them inside the Periphery container in the stack's
-folder: `docker exec -it -w /etc/komodo/stacks/<stack>/<run directory> <periphery container>
-mintmark <command> ...`, with `--dir ..` as in its pre-deploy command.
-
-1. **Pin the minter's key**, checking its fingerprint against `mintmark signing-key show` run on
-   the minter's own host (by hand, never from the repository):
-
-   ```bash
-   sudo mkdir -p /etc/mintmark
-   sudo mintmark trust add --server https://mint.example.com --out /etc/mintmark/allowed_signers \
-     --fingerprint SHA256:<from signing-key show>
-   ```
-
-   It refuses a fingerprint that does not match; run without `--fingerprint` on a terminal to see
-   it and answer `y`. A minter on a private CA needs `--ca-file` (or `MINTMARK_CA_FILE`); one on
-   plain HTTP on a trusted LAN needs `--allow-http` (or `MINTMARK_ALLOW_HTTP=1`) and is warned of.
-2. **Pin your operator key**, from the public key you hold:
-
-   ```bash
-   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers "$(cat ~/.ssh/mintmark-operator.pub)"
-   ```
-
-3. **Start the ledger** with the first render, run once by hand with `--init-ledger`:
-
-   ```bash
-   sudo install -d -m 0700 -o deploy /var/lib/mintmark
-   sudo install -d -o deploy /srv/myapp        # the app's folder, where its .env goes
-   cd /srv/infra   # the host's checkout of the repository
-   sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
-     mintmark render --dir hosts/app-host-03 --service myapp --out /srv/myapp/.env --init-ledger
-   ```
-
-   The ledger's folder belongs to the deploy user, mode `0700`: every deploy takes its lock and
-   writes the ledger there. With Komodo, do it as in [With Komodo](#deploying-with-render) instead.
-
-   Never put `--init-ledger` in the deploy command: a ledger that goes missing later must stop the
-   deploy, not start again silently.
-4. **Back up `/var/lib/mintmark`** with the host's other state. If it is lost, rebuild it as in
-   [Rebuilding a host](#rebuilding-a-host): nothing is lost but the host's memory of what it
-   deployed, which is what stops a forbidden secret changing or an old value coming back.
-
-**How to tell it worked:** the render prints each secret as `new`, writes the `.env` with mode
-`0600`, and `mintmark ledger show` lists them.
+**How to tell it worked:** the host's first render prints each secret as `new`, and
+`mintmark ledger show` on the host lists them.
 
 ## Deploying with render
 
@@ -630,65 +336,19 @@ configuration: see [A deploy was refused](#a-deploy-was-refused).
   mode `0600`, so Compose must run as that user to read it.
 - **Name each secret in the compose file.** The `.env` (or Komodo's `--env-file`) only fills
   `${NAME}` in the compose file; nothing reaches a container unless the file names it. Pass each
-  as `NAME: ${NAME}` under the service's `environment:`, or give the service `env_file:` with the
-  rendered file.
+  as `NAME: ${NAME:?minted by Mintmark}` under the service's `environment:`: with `:?`, Compose
+  refuses to start the app when a secret is missing, instead of starting it with an empty value.
 - **Keep `--out` outside the checkout**, or ignored by Git: add its name, and `*.mintmark-tmp-*`
   for the temporary file `render` writes beside it, to the repository's `.gitignore`. `render`
   refuses an `--out`, or a temporary file beside it, that Git would commit, and names the line to
   add.
 
-**With Komodo:** `render` runs as each stack's pre-deploy command, inside the Periphery container,
-so everything it needs goes into that container. One stack per app, its compose file in the app's
-own folder below the host's folder (for example `hosts/app-host-01/myapp/compose.yaml`, run
-directory `hosts/app-host-01/myapp`).
-
-1. **On the host,** as root: put `mintmark` and `sops` in `/opt/mintmark/bin` (above, with
-   `--prefix /opt/mintmark/bin`), pin the keys into `/etc/mintmark` (steps 1 and 2 of
-   [On the host itself](#on-the-host-itself), running `/opt/mintmark/bin/mintmark`), and make
-   the ledger's folder with `sudo install -d -m 0700 /var/lib/mintmark` (Periphery runs as root;
-   use `-o` with its user if you changed that).
-2. **In the Periphery container's compose entry,** add:
-
-   ```yaml
-   volumes:
-     - /opt/mintmark/bin:/opt/mintmark/bin:ro        # mintmark and sops
-     - /etc/mintmark:/etc/mintmark:ro                # the pinned minter and operator keys
-     - /var/lib/mintmark:/var/lib/mintmark           # the ledger, which must persist
-     - /etc/age/host.key:/etc/age/host.key:ro        # the host's age key
-   environment:
-     PATH: /opt/mintmark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-     SOPS_AGE_KEY_FILE: /etc/age/host.key
-   ```
-
-   `PATH` matters: `render` runs `sops` and `git` by name. Periphery's image has `git` already
-   (check with `docker exec <periphery container> git --version`). Redeploy Periphery.
-3. **In the repository,** add to `.gitignore`: `mintmark.env` and `*.mintmark-tmp-*`.
-4. **In each stack's configuration:**
-   - pre-deploy command, run in the run directory:
-     `mintmark render --dir .. --service myapp --out mintmark.env` (`--dir` is the host's folder;
-     `--service` keeps other apps' secrets out; add `--include ../.env.sops` only if this app needs
-     the host's hand-written secrets);
-   - additional env file `mintmark.env`, **with tracking turned off**. A tracked env file is read
-     and stored by Komodo and shown in its UI, which would put every decrypted value there (and a
-     tracked file must exist before the pre-deploy command runs). In a resource sync's TOML that is
-     `additional_env_files = [{ path = "mintmark.env", track = false }]`; the plain string form
-     means tracked. Komodo passes it to Compose with `--env-file`, and keeps its own `.env` for the
-     stack's Environment, so do not write to `.env`;
-   - **no minted name in the stack's Environment:** Komodo passes its own `.env` last, and it wins;
-   - config files to track: `../secrets/mintmark.index` (and `../.env.sops` if included), so a
-     newly minted or rotated secret redeploys the stack.
-5. **Start the ledger:** deploy the stack once. Its pre-deploy step fails saying the host has no
-   ledger, which is expected (nothing is started). Komodo has now cloned the repository, so run
-   the first render once by hand in that folder (inside the container, by default
-   `/etc/komodo/stacks/<stack name>/<run directory>`):
-
-   ```bash
-   docker exec -w /etc/komodo/stacks/myapp/hosts/app-host-01/myapp <periphery container> \
-     mintmark render --dir .. --service myapp --out mintmark.env --init-ledger
-   ```
-
-   Then deploy again. A non-zero exit from render stops every later deploy, leaving the running
-   containers as they were: see [A deploy was refused](#a-deploy-was-refused).
+**With Komodo:** `render` is each stack's pre-deploy command, run inside the Periphery container
+(`mintmark render --dir .. --service myapp --out mintmark.env`), and `mintmark.env` is an
+additional env file with tracking turned off, so Komodo never stores or shows a value. The setup,
+once per host, is in [deploy hosts](install/deploy-host.md#with-komodo). A non-zero exit from
+render stops the deploy, leaving the running containers as they were: see
+[A deploy was refused](#a-deploy-was-refused).
 
 **With a plain shell script or cron job:** `git pull --ff-only`, then the two commands above, and
 stop on the first failure (`set -e`).
@@ -733,7 +393,7 @@ configuration, so nothing is broken yet; take your time.
        mintmark ledger accept --dir .. --service myapp MYAPP_DATA_KEY
      ```
 
-     Run it as the deploy user, as above, never with plain `sudo` ([why](#on-the-host-itself)).
+     Run it as the deploy user, as above, never with plain `sudo` ([why](install/deploy-host.md#2-choose-the-deploy-user)).
      Give it the same `--dir`, `--service` and `--include` as the refused render. It verifies the
      repository with the pinned keys, shows the secret, what the ledger holds and what would
      replace it, and asks. It holds the ledger's lock while it asks, so answer the prompt, then
@@ -746,7 +406,9 @@ Re-minting a forbidden secret under a **new name** is a new secret, not a rotati
 refused, and the app's configuration change to the new name shows in review.
 
 **If it fails halfway:** `ledger accept` changes nothing until you answer yes, and nothing after
-that but one pending acceptance. `mintmark ledger show` lists what is pending.
+that but one pending acceptance. `mintmark ledger show` lists what is pending. If the change is
+abandoned instead, the next deploy that covers the secret and does not bring the accepted content
+drops the acceptance and says so, so it can never pass that content later.
 
 ## Rebuilding a host
 
@@ -760,7 +422,7 @@ that but one pending acceptance. `mintmark ledger show` lists what is pending.
 2. Run `mintmark rekey`. It shows per host the recipients added and removed, signs `.sops.yaml`
    (and the policy, if you changed it), runs `sops updatekeys` on exactly the files whose
    recipients differ, re-seals sealed files that are not dotenv, and runs `verify`. Receipts and
-   dotenv seals do not change: their hash leaves out the recipient lines (F65).
+   dotenv seals do not change: their hash leaves out the recipient lines.
 3. Commit everything it changed, alone.
 
 **How CI reacts:** the files are listed as `re-keyed`; it fails a file whose recipients still do
@@ -768,10 +430,10 @@ not match the new rules, with a hint to run `mintmark rekey`.
 
 **How the hosts react:** the rebuilt host can decrypt with its new key once the change is
 deployed. The removed key can still decrypt the copies in Git history: if it was removed because
-it leaked, rotate the secrets it could read (F67).
+it leaked, rotate the secrets it could read.
 
 **On the host:** a rebuilt host has no ledger. Set it up again as in
-[On the host itself](#on-the-host-itself) (or [With Komodo](#deploying-with-render)): pin the keys,
+[deploy hosts](install/deploy-host.md) (with Komodo, its *With Komodo* steps): pin the keys,
 make `/var/lib/mintmark` owned by the deploy user, and run the first render as the deploy user
 with `--init-ledger`. If you restored
 `/var/lib/mintmark` from a backup, render without `--init-ledger`: secrets rotated since the backup show as
@@ -790,7 +452,7 @@ retired, an operator recipient changed), or when `mintmark rekey --server` or
 
 **Why:** the minter encrypts to the recipients of the `.sops.yaml` and policy it has loaded. Until
 it loads the new ones it keeps encrypting to the old recipients, and CI then refuses what it mints
-(F82).
+.
 
 **You need:** the minter's LAN or VPN address (its health endpoints are not on the public route);
 the merged repository checked out on your machine.
@@ -1053,7 +715,7 @@ every host.
 
 ### When a policy's serial was set far too high
 
-Each signed policy must have a greater `serial` than the last, in CI and at every minter (F86).
+Each signed policy must have a greater `serial` than the last, in CI and at every minter.
 A policy signed with a huge `serial`, by a stolen key or by a typo before signing, would make
 every later policy need a greater one, up to the largest allowed, 9007199254740991. To start the
 count again:
@@ -1081,7 +743,7 @@ is the minter telling you an older policy was deployed.
 **When:** adding an offline master age key as an operator recipient, or replacing one.
 
 The master key is an age recipient, not a signing key: it lets you decrypt and re-key any file
-if your everyday age identity is lost (F68).
+if your everyday age identity is lost.
 
 1. Make it offline: `age-keygen -o master.age` (post-quantum by default from age 1.4.0), and keep
    the identity file somewhere safe and offline. Only its public key goes in the repository.
@@ -1097,7 +759,7 @@ values), and `mintmark verify --base refs/heads/main --repository <owner>/<name>
 
 ## Issuing a token
 
-**When:** an agent or a person needs to mint secrets for one or more hosts (product spec 4.4).
+**When:** an agent or a person needs to mint secrets for one or more hosts.
 
 **You need:** shell access to the minter's container or host, and a validly signed policy there
 that names every host the token is for.
@@ -1207,7 +869,7 @@ is free again: issue a new token under it when you need one.
 ## Replacing the minter's signing key
 
 **When:** the minter's signing key is lost (its data directory was lost without a backup), you
-want a new one on schedule, or it may have been copied (F34). The key is replaceable, not
+want a new one on schedule, or it may have been copied. The key is replaceable, not
 precious: losing it costs a re-pin, never a secret. **A copied key is different**: follow the
 steps below, but at step 3 remove its line rather than date it, and re-mint (see step 3).
 
@@ -1328,7 +990,7 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
 
    Delete `signing_key.old` from the data directory once you are done.
 4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
-   `signing-key show` printed ([On the host itself](#on-the-host-itself)); for a copied key, remove the old line there too.
+   `signing-key show` printed ([deploy hosts](install/deploy-host.md#3-pin-the-minters-key-and-yours)); for a copied key, remove the old line there too.
 
 > A test runs these steps against the test kit's local minter (the `signing_key_file` case)
 > on every CI run, including the `valid-before` line above; it does not read this page, so a
@@ -1432,7 +1094,7 @@ re-sealed. It lists every file and its `rotation: forbidden` secrets. It refuses
 nothing, a name the target host already has, a host missing from the policy or `.sops.yaml`, or a
 target path that already holds a different file.
 
-Commit the moved files together with the compose changes, in one commit (F69). **CI** lists
+Commit the moved files together with the compose changes, in one commit. **CI** lists
 them as `moved`. **If it fails halfway:** run the same command again; it copies, re-keys,
 re-seals and only then removes each source.
 
@@ -1443,9 +1105,9 @@ re-seals and only then removes each source.
 > a change here needs the test changed too.
 
 **When:** a secret marked `rotation: forbidden` must change on purpose, or any rotation must be
-rolled back, for example because the new value broke the service on its host (F83). CI refuses
+rolled back, for example because the new value broke the service on its host. CI refuses
 an older file put back without an approval, `rotation: allowed` or not: a value replayed from the
-repository's history looks exactly like a rollback (F46).
+repository's history looks exactly like a rollback.
 
 1. Make the change on a branch: re-mint the secret, or restore the older file and its receipt
    (`git checkout <commit> -- <file> <file>.mint`, from a commit before the rotation).
@@ -1520,8 +1182,9 @@ and you want a new secret for the host it left.
 signed by the minter: the host it was first made for, and its name. Moving it changes where it
 lives, not that signed record, so after `myapp` moves from app-host-01 to app-host-02 its
 `MYAPP_DATA_KEY` is still "made for app-host-01". A new `MYAPP_DATA_KEY` for app-host-01 would
-be a second secret with the same identity, and CI refuses it ("two receipts ... have the same
-minted_for and name") before any host sees it. Nobody can re-sign the old receipt to say
+be a second secret with the same identity: `mintmark mint` refuses it before asking the minter
+("MYAPP_DATA_KEY already exists for app-host-01 in ... (moved there)"), and CI refuses one made
+another way ("two receipts ... have the same minted_for and name") before any host sees it. Nobody can re-sign the old receipt to say
 otherwise, so this holds while the moved secret exists.
 
 The app does not have to change: Compose maps a secret to the name the app reads. Mint the new

@@ -1,7 +1,6 @@
 # Operator commands: command-line contract
 
-The operator's commands (product spec sections 4.8, 4.13, 4.15, F40, F58, F62, F72, F75 to F79,
-F83), added in milestone 3. Each is a subcommand of the one binary (N23). The runbook for each is
+The operator's commands, added in milestone 3. Each is a subcommand of the one binary. The runbook for each is
 in the [operator guide](../operator-guide.md).
 
 ## Shared rules
@@ -13,14 +12,14 @@ in the [operator guide](../operator-guide.md).
   an unreadable or unparseable input).
 - **Repository**: commands that work on a repository take `--repo <dir>` (default: current
   directory), which must be the top of a Git checkout, as for `verify`. They never run a Git
-  command that writes, and never commit (section 4.15).
+  command that writes, and never commit.
 - **Policy**: `--policy <file>`, else `MINTMARK_POLICY`, else `.mintmark/policy.yaml`. The path
-  used is printed first (F38). `verify` is the exception: it never reads `MINTMARK_POLICY`
+  used is printed first. `verify` is the exception: it never reads `MINTMARK_POLICY`
   ([verify.md](verify.md)).
 - **Signing key**: `--key <file>`, else `MINTMARK_OPERATOR_KEY`; passed to `ssh-keygen -f` and
   never opened. It may name a private key file or, with the key in `ssh-agent` or
   on a security key, its `.pub`. Commands that sign fail with exit 2 when neither is set.
-- **Operator name** (F85): commands that write a seal or an approval look the signing key up in
+- **Operator name**: commands that write a seal or an approval look the signing key up in
   the operator signers (`--operator-signers <file>`, default the repository's
   `.mintmark/operator_signers`) and write the first principal of its entry as `sealed_by` or
   `accepted_by`. The public key is read from the file `--key` names when it is a `.pub`, else from
@@ -31,10 +30,10 @@ in the [operator guide](../operator-guide.md).
   terminal; `--yes` skips the question; without a terminal and without `--yes` they refuse before
   changing anything; `--dry-run` shows the plan, changes nothing and exits 0.
 - **Closing check**: commands that change secret files end by running `verify` on the repository
-  (without `--base`) and printing its verdict (section 4.15).
+  (without `--base`) and printing its verdict.
 - **Output** names files, hosts, variable names, recipients and fingerprints; never a value
-  (N2).
-- **`--help`** names the runbook in the operator guide for the command (F80).
+ .
+- **`--help`** names the runbook in the operator guide for the command.
 
 ## `mintmark policy check`
 
@@ -47,7 +46,7 @@ Parses the policy and applies every check ([policy-format.md](policy-format.md))
 errors and warnings. `--sops-config` defaults to `.sops.yaml` in the repository. With operator
 keys (`--operator-signers`, `--data-dir`, or the repository's `.mintmark/operator_signers` when
 present), also checks `policy.yaml.sig` and `.sops.yaml.sig` and prints, for each, the name and
-fingerprint of the entry whose key signed it (F85); otherwise says the signatures were not
+fingerprint of the entry whose key signed it; otherwise says the signatures were not
 checked. Exit 0 with warnings only, 1 with any error.
 
 ## `mintmark sign`
@@ -64,11 +63,11 @@ Recognises each file: the policy in use or any file named `policy.yaml` (namespa
 exit 2, nothing signed. A file given twice is signed once. Given the policy, it also signs
 `.sops.yaml`, and first rewrites two lines of the policy: `serial` to one more than its value
 (1 when it has none) and `sops_config_sha256` to the hash of the `.sops.yaml` it signs, keeping
-every other byte, comments included, and the file's mode; both changes are in the plan (F86).
+every other byte, comments included, and the file's mode; both changes are in the plan.
 A policy that is a symbolic link is refused. Given `.sops.yaml` without the policy, it refuses:
 the two are signed together. It runs `policy check` on the policy as it will write it and
-signs nothing if that fails (F75). `--all-seals` re-signs every seal in the repository
-and `--all-approvals` every approval (F70, F83). A seal or approval is re-signed only if its
+signs nothing if that fails. `--all-seals` re-signs every seal in the repository
+and `--all-approvals` every approval. A seal or approval is re-signed only if its
 current signature verifies against the operator signers: re-signing would otherwise vouch for
 something no trusted key made, so it is refused and nothing is signed. A re-signed approval
 keeps `accepted_at`, so it is still judged at its original time. One `ssh-keygen` run, and with a security key one touch, per file.
@@ -85,7 +84,7 @@ Works on `<data-dir>/operator_signers` ([operator-signers.md](operator-signers.m
 directory must exist; `--data-dir` defaults to `/data`. `list` prints fingerprint, type, principal
 and comment per key. `remove` of an unknown fingerprint fails; `remove` of the last key succeeds
 with a warning that a minter would serve nothing (spec edge case). No prompt: these run inside
-the container with `docker exec` (F40).
+the container with `docker exec`.
 
 ## `mintmark trust add-operator`
 
@@ -94,10 +93,10 @@ mintmark trust add-operator [--name <principal>] [--yes] --out <file> "<public k
 ```
 
 Shows the key's type and fingerprint, asks for confirmation, then adds the entry to `<file>`,
-creating it if missing (its directory must exist) (F58). Used on deploy hosts and, by hand, for
+creating it if missing (its directory must exist). Used on deploy hosts and, by hand, for
 the repository's `.mintmark/operator_signers`.
 
-## `mintmark trust add` (F58)
+## `mintmark trust add`
 
 ```text
 mintmark trust add --server <url> --out <file> [--fingerprint <SHA256:...>]
@@ -132,9 +131,9 @@ mintmark seal [--repo <dir>] [--key <file>] [--operator-signers <file>]
               [--yes | --dry-run] (--all | <file> ...)
 ```
 
-For each file: refuses one with a `.mint` receipt, and one that would fail F14 checks 4, 5 or 9; leaves a file whose seal already matches unchanged; otherwise writes and signs
+For each file: refuses one with a `.mint` receipt, and one that would fail verify's `recipients`, `parse` or `duplicates` check; leaves a file whose seal already matches unchanged; otherwise writes and signs
 `<file>.seal` ([seal-format.md](seal-format.md)). `--all` lists every SOPS file in the repository
-with neither a receipt nor a seal and seals them after one confirmation (F76). Decrypts nothing.
+with neither a receipt nor a seal and seals them after one confirmation. Decrypts nothing.
 
 `seal --minted --since <date> [--confirm-sha256 <hash>] [--base <ref>] <file>` replaces a minted
 file's receipt with a minted-file seal, after the minter's signing key may have been copied: see
@@ -180,7 +179,7 @@ there is none; with no folder, every index in the repository ([index-format.md](
 mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] [--dry-run] <file>
 ```
 
-F77, in order. Needs a terminal on standard input, except with `--dry-run`. Refuses a file with a `.mint`.
+Steps, in order. Needs a terminal on standard input, except with `--dry-run`. Refuses a file with a `.mint`.
 Runs `sops edit` with the terminal attached; `sops`'s "unchanged" (exit 200) leaves the file and
 seal alone and exits 0. A new path is created through `sops edit` with the rule `.sops.yaml` gives
 it. After a change, runs the `seal` checks and, for a dotenv file, has `sops` decrypt it once in
@@ -197,7 +196,7 @@ mintmark rekey [--repo <dir>] [--policy <file>] [--key <file>] [--operator-signe
                [--yes | --dry-run]
 ```
 
-F78, in order; an interrupted run is resumed as described under "Resuming" below:
+Steps, in order; an interrupted run is resumed as described under "Resuming" below:
 
 1. `policy check` against the edited `.sops.yaml`, on the policy as rekey would sign it (the
    serial it shows is the one it will have if signed); stop on any error.
@@ -205,13 +204,13 @@ F78, in order; an interrupted run is resumed as described under "Resuming" below
    differ from their rule; which sealed files are not dotenv (each needs a touch); whether
    `.sops.yaml` and the policy will be signed: both together, whenever either no longer
    matches its signature or the policy does not name `.sops.yaml`'s hash, with the policy's next
-   `serial` (F86). Confirm.
+   `serial`. Confirm.
 3. Sign `.sops.yaml` and the policy, writing the policy's new `serial` and hash first and
    signing exactly the bytes checked in step 1.
 4. `sops updatekeys` each listed file; save, re-key and re-seal each sealed non-dotenv one.
 5. `verify`; summary.
-6. The F82 reminder: the minter encrypts to the old recipients until it loads the new
-   `.sops.yaml`; in this milestone, check it by hand. The F67 caveat about copies in Git history.
+6. A reminder: the minter encrypts to the old recipients until it loads the new
+   `.sops.yaml`; in this milestone, check it by hand. A warning that removed recipients can still decrypt the copies in Git history.
 
 A second run with nothing to do prints "nothing to re-key" and exits 0.
 
@@ -222,7 +221,7 @@ mintmark move [--repo <dir>] [--policy <file> | --path-template <tmpl>] [--key <
               [--operator-signers <file>] [--yes | --dry-run] <source> --to <host>
 ```
 
-F79, in an order a second run can finish (copy, re-key, re-seal, remove the source). `<source>` is a secret
+Steps, in an order a second run can finish (copy, re-key, re-seal, remove the source). `<source>` is a secret
 file or a directory of them. The destination host must be in the policy, and its sample path must
 match a `.sops.yaml` rule. Refuses: a hand-written `.env.sops` as source (or found in a source
 directory); a name that would appear twice on the destination host; a destination path that
@@ -240,4 +239,4 @@ once the new seal is written. On the next run, such a file whose seal no longer 
 re-sealed only if the saved copy shows it differs in nothing but its recipients; otherwise the
 command stops, names the file, and asks the operator to check it and seal it with `mintmark seal`.
 The copy holds ciphertext only. Receipts and dotenv seals need no copy: their hash leaves out the
-recipient lines (F65).
+recipient lines.

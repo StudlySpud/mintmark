@@ -1,0 +1,141 @@
+# GoReleaser configuration for Mintmark releases (milestone 7, docs/history/specs/006-release-ready).
+# Run by .github/workflows/release.yml on a version tag; locally, check it with
+#   goreleaser check && goreleaser release --snapshot --clean
+# GoReleaser, Syft and cosign are pinned in scripts/install-tools.sh (--release-tools).
+#
+# What a release publishes (docs/releasing.md):
+#   - archives for Linux and macOS on amd64 and arm64, built reproducibly;
+#   - .deb and .rpm packages for Linux;
+#   - an SPDX SBOM per archive (Syft);
+#   - checksums.txt, covering all of the above, and its keyless cosign signature
+#     checksums.txt.sigstore.json;
+#   - the minter's image ghcr.io/studlyspud/mintmark:vX.Y.Z (no other tag), signed by digest.
+# The release is created as a draft. The workflow attaches the image's SBOM attestation, checks
+# everything, and only then publishes it (research R7).
+version: 2
+
+project_name: mintmark
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: mintmark
+    main: ./cmd/mintmark
+    binary: mintmark
+    env:
+      - CGO_ENABLED=0
+    # Windows is not built: the code relies on Unix file locking and permission checks (milestone 7).
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    # Version facts for `mintmark version` (internal/version). The date is the commit's, and
+    # files take the commit's time, so a rebuild of the same commit is byte-identical (FR-004).
+    ldflags:
+      - -s -w -buildid=
+      - -X github.com/StudlySpud/mintmark/internal/version.Version={{ .Tag }}
+      - -X github.com/StudlySpud/mintmark/internal/version.Commit={{ .FullCommit }}
+      - -X github.com/StudlySpud/mintmark/internal/version.Date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: mintmark
+    ids: [mintmark]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      - SECURITY.md
+      # The tool installer, so a host can install the sops it pins from the signed archive.
+      - src: scripts/install-tools.sh
+        strip_parent: true
+      # The agent skill, to copy into a repository's skills folder (docs/install/agent.md).
+      - skills/mintmark/SKILL.md
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+
+nfpms:
+  - id: packages
+    ids: [mintmark]
+    package_name: mintmark
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: Mintmark
+    homepage: https://github.com/StudlySpud/mintmark
+    maintainer: Mintmark maintainers
+    description: Mints secrets an agent never sees, encrypted to a host's SOPS age recipients, with signed receipts.
+    license: Apache-2.0
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    mtime: "{{ .CommitDate }}"
+
+sboms:
+  - id: archives
+    artifacts: archive
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --bundle=${signature}
+      - ${artifact}
+      - --yes
+    output: true
+
+dockers_v2:
+  - id: minter
+    ids: [mintmark]
+    dockerfile: Dockerfile
+    images:
+      - ghcr.io/studlyspud/mintmark
+    # Exactly the version, never a floating tag (N21).
+    tags:
+      - "{{ .Tag }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    flags:
+      - --target=release
+    labels:
+      org.opencontainers.image.title: mintmark
+      org.opencontainers.image.source: https://github.com/StudlySpud/mintmark
+      org.opencontainers.image.version: "{{ .Tag }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+      org.opencontainers.image.licenses: Apache-2.0
+    # The workflow attaches a Syft SBOM as a signed cosign attestation instead (research R3).
+    sbom: "false"
+
+docker_signs:
+  - id: minter
+    cmd: cosign
+    args:
+      - sign
+      - ${artifact}@${digest}
+      - --yes
+    output: true
+
+changelog:
+  # Release notes come from CHANGELOG.md's section for the version (--release-notes).
+  disable: true
+
+release:
+  github:
+    owner: StudlySpud
+    name: mintmark
+  draft: true
+  replace_existing_draft: true
+  mode: replace
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"

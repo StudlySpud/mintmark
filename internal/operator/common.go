@@ -1,6 +1,6 @@
 // Package operator holds the operator commands' shared machinery and, story by story, the
 // commands themselves: policy check, sign, seal, accept, edit, rekey, move (section 4.15,
-// specs/002-operator-signed-policy/contracts/operator-commands.md). They run on the operator's
+// docs/reference/operator-commands.md). They run on the operator's
 // workstation, never run a Git command that writes, and never handle a private key: signing goes
 // through package sign (ssh-keygen) and decrypting or re-keying through package sopsrun (sops).
 package operator

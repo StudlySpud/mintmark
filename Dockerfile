@@ -1,4 +1,4 @@
-# The minter's image (product spec N8, section 7.4; research R9 of specs/003-serve-mint-tokens).
+# The minter's image (product spec N8, section 7.4; research R9 of docs/history/specs/003-serve-mint-tokens).
 #
 # Two stages, each base pinned by tag and digest (Renovate keeps them current, N10):
 #   build  the static mintmark binary, with the Go that go.mod's toolchain names;
@@ -12,7 +12,15 @@
 # .sops.yaml; /data is the only writable volume. The minter also turns
 # core dumps off and makes itself non-dumpable at startup, whatever the runtime sets.
 #
-# Milestone 4 builds it locally for the test kit; milestone 7 publishes and signs it.
+# Three stages after the builder share one hardened base:
+#   base     Debian slim, openssh-client, the hardening, the non-root user and how it runs;
+#   release  base plus the release binary GoReleaser built for the platform (docker buildx
+#            --target release, from GoReleaser's build context: <os>/<arch>/mintmark), so the
+#            published image holds the byte-identical released binary;
+#   final    base plus the binary built from source here: the default target, used by CI's
+#            image job and the local test kit.
+# The image is the minter only. It carries no Git, so it is not a CI tool: CI uses the GitHub
+# Action or the release binary (product spec N26, milestone 7).
 
 FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS build
 WORKDIR /src
@@ -22,7 +30,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mintmark ./cmd/mintmark
 
-FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 # ssh-keygen looks its user up (getpwuid), so the minter's uid has an entry; no home, no login.
 # No file keeps a setuid or setgid bit (su, mount, passwd, ...), and ssh-keysign, which only
 # host-based ssh logins use, is removed: the image stays safe even when run without
@@ -35,8 +43,8 @@ RUN apt-get update \
  && useradd --system --uid 65532 --user-group --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin mintmark \
  && install -d -o 65532 -g 65532 -m 0700 /data
-COPY --from=build /out/mintmark /mintmark
-# On PATH too, so `docker exec mintmark mintmark ...` (the operator guide's form) works.
+# On PATH too, so `docker exec mintmark mintmark ...` (the operator guide's form) works. The
+# link is made here, before the binary is copied in by the stage that uses this one.
 RUN ln -s /mintmark /usr/local/bin/mintmark
 USER 65532:65532
 # No VOLUME for /data: run read-only without a /data mount and the minter fails loudly at
@@ -47,3 +55,10 @@ EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s --retries=3 --start-period=30s --start-interval=2s CMD ["/mintmark", "healthcheck"]
 ENTRYPOINT ["/mintmark"]
 CMD ["serve"]
+
+FROM base AS release
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/mintmark /mintmark
+
+FROM base AS final
+COPY --from=build /out/mintmark /mintmark

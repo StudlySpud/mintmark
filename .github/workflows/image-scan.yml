@@ -1,0 +1,105 @@
+# Scans the newest published Mintmark image once a week for High or Critical vulnerabilities
+# that have a fix, and reports them as a GitHub issue labelled "security"
+# (scripts/security-issue.sh); the issue is closed once a scan comes back clean. The image's
+# Debian packages are installed at Debian's current version when it is built (product spec N10),
+# so a published image goes stale: this is what says a rebuild and release is due
+# (docs/releasing.md, *When to release*).
+#
+# Trivy is installed by scripts/install-tools.sh at a pinned version and SHA-256, never through
+# its GitHub Action. Before any release is published the run touches no issue; it checks instead
+# that the release gate's registry check can answer for an unused version. A registry or database error fails the run and touches no issue.
+name: Image scan
+
+on:
+  schedule:
+    - cron: "41 6 * * 2" # Tuesdays 06:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # the newest release
+      packages: read # pull the image from ghcr.io while the package is private
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Find the newest published release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[ .[] | select(.draft == false) ] | first | .tag_name // ""')
+          if [ -z "$tag" ]; then
+            echo "::notice::No published release yet: nothing to scan."
+          elif ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::newest release tag is not vX.Y.Z: $tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # Before the first release there is nothing to scan, so the run instead asks the registry
+      # about an unused version the way the release gate will, with the same kind of token. A
+      # green run here means v0.1.0's gate can tell "unused" from "cannot tell" (docs/releasing.md).
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.release.outputs.tag == ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Before the first release, the gate's registry check answers
+        if: steps.release.outputs.tag == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_API: users/studlyspud/packages/container/mintmark
+        run: |
+          state=$(scripts/image-tag-state.sh ghcr.io/studlyspud/mintmark:v0.0.0)
+          echo "ghcr.io/studlyspud/mintmark:v0.0.0 is $state"
+          [ "$state" = absent ]
+
+      - name: Install pinned Trivy
+        if: steps.release.outputs.tag != ''
+        run: |
+          scripts/install-tools.sh --release-tools --prefix "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Scan the image
+        if: steps.release.outputs.tag != ''
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+        run: |
+          trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 0 \
+            --format json --output "$RUNNER_TEMP/trivy.json" "ghcr.io/studlyspud/mintmark:$TAG"
+
+      - name: Open, update or close the issue
+        if: steps.release.outputs.tag != ''
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          GH_TOKEN: ${{ github.token }} # the only step that writes issues
+        run: scripts/security-issue.sh trivy "$RUNNER_TEMP/trivy.json" "$TAG"
+
+      - name: Fail on findings
+        if: steps.release.outputs.tag != ''
+        run: |
+          n=$(jq '[ (.Results // [])[] | (.Vulnerabilities // [])[] ] | length' "$RUNNER_TEMP/trivy.json")
+          if [ "$n" -gt 0 ]; then
+            echo "::error::$n fixable High/Critical vulnerabilities in the published image (see the security issue)"
+            exit 1
+          fi

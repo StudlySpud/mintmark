@@ -85,3 +85,17 @@ Notable changes to Mintmark, the software. Format:
 - `verify --base` labels an approved rotation with the secret's own rotation (`rotation: allowed` for a rollback of an allowed secret).
 - `mintmark operator-key remove` warns when the key signed the policy the minter serves (`--policy`, or `/config/policy.yaml` and `/repo/.mintmark/policy.yaml`), since the minter then stops minting within 30 seconds.
 - `mintmark edit` and `mintmark render` refuse a dotenv value Docker Compose would change on its way to the app: a `$`, a `\n` (stored by `sops` as a line break), a quote at its start, a space or tab at either end, or a space or tab before `#`.
+- `mintmark version` and `mintmark --version` print the version, commit and build date the binary was built from.
+- Releases: a version tag builds signed Linux and macOS binaries (amd64 and arm64), `.deb` and `.rpm` packages, SBOMs, and the signed minter image `ghcr.io/studlyspud/mintmark:vX.Y.Z` with no floating tag; see `docs/releasing.md`.
+- A GitHub Action (`uses: StudlySpud/mintmark@…`) that downloads an exact release, checks its signature and checksum, and runs `mintmark verify --base` in CI.
+- Weekly security issues: reachable govulncheck findings, and fixable High or Critical vulnerabilities in the published image, are reported as issues labelled `security`.
+- `scripts/install-tools.sh --release-tools` installs the pinned release and scanning tools.
+- The Dockerfile's `release` target builds the minter image from a prebuilt binary.
+- `mintmark --help` (and `-h`, `help`) prints the commands and where the documentation starts.
+- Refusals and errors that have a runbook name it (`docs/operator-guide.md, "<runbook>"`): `verify`'s trust-file, rotation and deletion failures, `render`'s ledger refusals and missing ledger, and `mint`'s refusals.
+- Messages and help no longer cite product-spec requirement numbers; `policy check` names its checks in words.
+- Release archives include `install-tools.sh`; its `--user-tools` installs only `sops` and `age`.
+- Release archives include the agent skill, `skills/mintmark/SKILL.md`.
+- `mintmark verify --staged`: checks the files staged for the next commit, read from Git's index, never the working tree; for a pre-commit hook (`examples/integration/pre-commit`). `--base HEAD` before the first commit checks with no base.
+- `mintmark render` drops an acceptance by hand (`ledger accept`) that it covers and does not use, because the repository holds other content or no such secret; it says so, and JSON gains `dropped_acceptances`.
+- `mintmark mint` refuses, before anything is sent, a name that a receipt in the checkout already has for that host, such as a secret moved to another folder (`identity_exists`).

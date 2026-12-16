@@ -18,6 +18,9 @@ func init() {
 const verifyUsage = `usage: mintmark verify [--base <ref> --repository <owner/name>] [--allowed-signers <file>] [--operator-signers <file>]
                        [--policy <file>] [--allow-classic-recipients]
                        [--json] [--repo <dir>] [--] [<path> ...]
+       mintmark verify --staged [--base <ref> --repository <owner/name>] [--allowed-signers <file>]
+                       [--operator-signers <file>] [--policy <file>] [--allow-classic-recipients]
+                       [--json] [--repo <dir>]
        mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>]
                        [--json] [--repo <dir>]`
 
@@ -63,16 +66,17 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mintmark verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var repo, base, repository, allowedSigners, operatorSigners, policyFile, signedBy onceString
-	var allowClassic, jsonOut onceBool
+	var allowClassic, jsonOut, staged onceBool
 	fs.Var(&repo, "repo", "repository root")
-	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it (F59)")
-	fs.Var(&repository, "repository", "the repository being checked, as CI names it; the policy must name it (F86). Required with --base")
+	fs.Var(&base, "base", "CI mode: compare with this ref and read trust files from it")
+	fs.Var(&repository, "repository", "the repository being checked, as CI names it; the policy must name it. Required with --base")
 	fs.Var(&allowedSigners, "allowed-signers", "the minter's public keys")
 	fs.Var(&operatorSigners, "operator-signers", "the operator's public keys")
 	fs.Var(&policyFile, "policy", "the policy to check; default .mintmark/policy.yaml (MINTMARK_POLICY is not read)")
-	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients (F66)")
+	fs.Var(&allowClassic, "allow-classic-recipients", "accept classic X25519 recipients")
 	fs.Var(&jsonOut, "json", "machine-readable output")
-	fs.Var(&signedBy, "signed-by", "list what the key with this fingerprint signed (F70)")
+	fs.Var(&signedBy, "signed-by", "list what the key with this fingerprint signed")
+	fs.Var(&staged, "staged", "check the files staged for the next commit (Git's index), not the working tree")
 
 	usageErr := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "mintmark verify: %s\n%s\n", fmt.Sprintf(format, a...), verifyUsage)
@@ -92,6 +96,15 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 			if strings.HasPrefix(p, "-") {
 				return usageErr("flag %s comes after a path: flags must come first", p)
 			}
+		}
+	}
+
+	if staged.value {
+		switch {
+		case signedBy.set:
+			return usageErr("--staged and --signed-by cannot be used together")
+		case len(paths) > 0:
+			return usageErr("--staged checks the whole index: it takes no paths")
 		}
 	}
 
@@ -132,7 +145,11 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		OperatorSigners: operatorSigners.value,
 		AllowClassic:    allowClassic.value,
 		Policy:          policyFile.value,
+		Staged:          staged.value,
 	})
+	for _, n := range v.Notes {
+		fmt.Fprintln(stderr, n)
+	}
 	if jsonOut.value {
 		if err := v.WriteJSON(stdout); err != nil {
 			fmt.Fprintf(stderr, "mintmark verify: %v\n", err)

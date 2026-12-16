@@ -97,20 +97,22 @@ func errorCodesUsed(t *testing.T) []string {
 	return apiKeys(seen)
 }
 
-// specErrorCodes are the codes of the product spec's section 5.4 table.
+// specErrorCodes are the codes of the error table in docs/reference/mint-api.md.
 func specErrorCodes(t *testing.T) []string {
 	t.Helper()
-	b, err := os.ReadFile("../../docs/product-spec.md")
+	b, err := os.ReadFile("../../docs/reference/mint-api.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	i := strings.Index(s, "### 5.4")
+	i := strings.Index(s, "\n## Errors\n")
 	if i < 0 {
-		t.Fatal("no section 5.4 in the product spec")
+		t.Fatal("no Errors section in docs/reference/mint-api.md")
 	}
-	s = s[i+7:]
-	s = s[:strings.Index(s, "\n### ")]
+	s = s[i+11:]
+	if j := strings.Index(s, "\n## "); j >= 0 {
+		s = s[:j]
+	}
 	seen := map[string]bool{}
 	for _, m := range regexp.MustCompile("(?m)^\\| [0-9]{3} \\| `([a-z_]+)` \\|").FindAllStringSubmatch(s, -1) {
 		seen[m[1]] = true

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"slices"
 	"strings"
 	"time"
@@ -125,7 +126,7 @@ func (l *Ledger) judge(s Secret, at time.Time, inScope func(kind, identity strin
 			return ReportByHand, nil
 		}
 		return "", refuse("forbidden-to-allowed", false, true,
-			"%s was deployed as rotation: forbidden, and its receipt now says rotation: allowed: a forbidden secret never becomes allowed (F46). Mint it again as forbidden, or accept it by hand on this host", id)
+			"%s was deployed as rotation: forbidden, and its receipt now says rotation: allowed: a forbidden secret never becomes allowed. Mint it again as forbidden, or accept it by hand on this host", id)
 	}
 	if old.ContentSHA256 == s.ContentSHA256 {
 		e.SignedAt, e.How = old.SignedAt, old.How
@@ -237,5 +238,5 @@ func (r *Refusal) Hint(scope string) string {
 	if r.ByHand {
 		ways = append(ways, "break glass, on this host, as the deploy user: mintmark ledger accept "+scope+r.Identity+", then deploy again")
 	}
-	return "the ledger holds " + r.From + ", this deploy brings " + r.To + ".\nIf this is deliberate: " + strings.Join(ways, ";\nor ")
+	return "the ledger holds " + r.From + ", this deploy brings " + r.To + ".\nIf this is deliberate: " + strings.Join(ways, ";\nor ") + ".\n" + runbook.See(runbook.ADeployWasRefused)
 }

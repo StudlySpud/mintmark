@@ -1,4 +1,4 @@
-# The mint client, `mintmark mint` (F49 to F55, F63, F82)
+# The mint client, `mintmark mint`
 
 What an agent runs to mint secrets into a Git checkout without seeing them: flags, environment,
 what it checks before writing, exit codes, and text and JSON output. The minter's side of the same
@@ -17,26 +17,42 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
 
 - `--server`, else `MINTMARK_URL`; neither is a usage error naming both.
 - Token: `MINTMARK_TOKEN`, else `--token-file`; both set is a usage error; neither sends no
-  `Authorization` header (F50). A token file must hold one line, the token; anything else is a
+  `Authorization` header. A token file must hold one line, the token; anything else is a
   usage error that never prints the file's content.
 - `--ca-file`, else `MINTMARK_CA_FILE`: PEM certificates added to the system's.
-- Plain HTTP: research R3. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
-- `--secret` and `--comment` follow section 5.2's rules exactly; `TYPE` and `SIZE` as
+- Plain HTTP is refused except to a loopback address, unless `MINTMARK_ALLOW_HTTP=1`. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
+- `--secret` and `--comment` follow the [request rules](mint-api.md#request-body) exactly; `TYPE` and `SIZE` as
   `GET /v1/types` lists them (`hex:32`, `base64:32`, `alphanumeric:32`, ...); SIZE omitted is 32
   (bytes for base64, base64url and hex; characters for alphanumeric), the client's own default,
   which `--list-types` shows; uuid takes no SIZE. `--rotation allowed|forbidden` sets every secret; `--rotation NAME=...` one; a
-  secret left without one, or set twice to different values, is a usage error naming it (F44).
+  secret left without one, or set twice to different values, is a usage error naming it.
 - `--repo`: the checkout the files are written into (default: current directory); must be the
-  top of a Git checkout. The client never runs a Git command that writes (F53).
+  top of a Git checkout. The client never runs a Git command that writes.
 
 ## Steps
 
-1. Parse and check locally (section 5.2 rules, duplicates, F64 prefix is the minter's to judge
+1. Parse and check locally (the request rules, duplicates, the service-name prefix rule is the minter's to judge
    and is not repeated). Any failure: exit 2, nothing sent.
 2. Unless `--replace`: refuse (exit 2, nothing sent) when a target path already holds a file,
    the paths taken from the checkout's own `.mintmark/policy.yaml` template when it has one
    (unsigned is fine: this only saves a wasted mint). The minter's answer is checked again at
    step 6, so a checkout without a policy is still protected (exit 2, nothing written).
+   Then, `--replace` or not, refuse (exit 2, nothing sent, `error.code` `identity_exists`) a
+   secret whose identity is taken: a receipt anywhere in the checkout (the files Git would
+   commit) that was minted for this host under this name, other than the file this request writes.
+   That is a secret moved to another folder, such as a service moved to another host: minting the
+   name again would make a second secret with the same identity, which `verify` refuses. The
+   message names the file, and the fix is a new name mapped in compose
+   (docs/operator-guide.md, "Reusing a name a secret moved away from"):
+
+   ```text
+   mintmark mint: MYAPP_DATA_KEY already exists for app-host-01 in hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops (moved there)
+     hint: choose a new name and map it in compose: see docs/operator-guide.md, "Reusing a name a secret moved away from"
+     nothing was sent to the minter
+   ```
+
+   A receipt that does not parse is left to `verify`. Without a checkout policy only a plain
+   mint (no `--replace`, not a dry run) is refused here.
 3. `POST /v1/mint` (one request; no retry). Network failure, TLS failure, a redirect, or a
    response that is not the API's JSON: exit 4.
 4. A `4xx`/`5xx` with the API's error body: print its `error` and `detail` (filtered to
@@ -97,10 +113,11 @@ Errors (stderr): `mintmark mint: <what was wrong>` then `  hint: <what to do>`.
 `minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`, `written_incomplete`;
 on `bad_response` `error.code` names the failed check, on `written_incomplete` the step
 (`rename` or `index`);
-`error` is `null` or `{"code":"...","detail":"...","hint":"..."}`.
+`error` is `null` or `{"code":"...","detail":"...","hint":"..."}`; with `identity_exists` it also
+has `path` (the existing secret file) and `name`.
 
 `--list-hosts`: each host, its path template, then the loaded policy's and `.sops.yaml`'s SHA-256
-and signer (F82). `--list-types`: each type with its size bounds and default. Both with `--json`.
+and signer. `--list-types`: each type with its size bounds and default. Both with `--json`.
 
 ## Never
 

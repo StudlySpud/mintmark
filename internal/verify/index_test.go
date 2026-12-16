@@ -145,7 +145,7 @@ func TestVerify_Review_M2_DeletedIndex(t *testing.T) {
 	t.Run("deleted while secrets remain", func(t *testing.T) {
 		f := setup(t)
 		rm(f, indexPath)
-		expectFail(t, f.verify("--base", "main"), CheckIndex, indexPath, "this change deletes it", "mintmark index hosts/app-host-01/secrets", "F81")
+		expectFail(t, f.verify("--base", "main"), CheckIndex, indexPath, "this change deletes it", "mintmark index hosts/app-host-01/secrets")
 		expectOK(t, f.verify(), 2)
 	})
 	t.Run("moved up a level in the same change", func(t *testing.T) {

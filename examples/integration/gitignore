@@ -1,0 +1,6 @@
+# Goes to .gitignore (add these lines to yours). Change: nothing, unless render's --out uses
+# another name inside the checkout. render refuses an --out, or its temporary file, that Git
+# would commit.
+.env
+mintmark.env
+*.mintmark-tmp-*

@@ -91,7 +91,7 @@ func TestRekey_US5_1_ReplaceHostKey(t *testing.T) {
 	}
 	for _, want := range []string{"app-host-02: 1 file minted, 1 file sealed", "    + age1pq", "    - age1pq",
 		"updatekeys  " + host2Minted, "updatekeys  " + host2Sealed, "reseal      " + host2Sealed,
-		"signed .sops.yaml", "signed .mintmark/policy.yaml", "verified:", "F82", "F67"} {
+		"signed .sops.yaml", "signed .mintmark/policy.yaml", "verified:", "until it loads the new .sops.yaml", "Git history"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("output lacks %q:\n%s", want, res.stdout)
 		}
@@ -213,7 +213,7 @@ func TestRekey_US7_AC3_ServerCheck(t *testing.T) {
 	res := r.rekey(t, "--yes", "--server", m.srv.URL)
 	wantCode(t, res, exitOK, "rekey before the reload")
 	wantOut(t, res, "rekey before the reload", "The minter (--server):", ".sops.yaml:  OUT OF DATE", "policy:      OUT OF DATE",
-		"still encrypts to the old recipients", "F67")
+		"still encrypts to the old recipients")
 	if n := strings.Count(res.stdout, "Updating the minter after a re-key"); n != 1 {
 		t.Errorf("the runbook is named %d times, want once (the report's verdict and the reminder fold into one):\n%s", n, res.stdout)
 	}

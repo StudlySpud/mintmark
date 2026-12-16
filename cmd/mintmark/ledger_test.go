@@ -371,3 +371,135 @@ func TestLedger_FinalReview_L1_HintRunsAsGiven(t *testing.T) {
 		t.Errorf("render after the acceptance: exit %d\n%s", res.Code, res.Stderr)
 	}
 }
+
+// TestRender_Issue40_UnusedHandAcceptanceDropped: an acceptance by hand that the next render
+// covering its secret does not use, because the repository holds other content or no such
+// secret, is dropped and said so; one outside the render's scope is kept; one that is used is
+// not reported as dropped (FR-028, contract ledger-and-mint.md).
+func TestRender_Issue40_UnusedHandAcceptanceDropped(t *testing.T) {
+	// refusedThenAccepted renders A as forbidden, re-mints it, sees the refusal and accepts the new
+	// content by hand, then puts the deployed content back: the acceptance is now unused.
+	refusedThenAccepted := func(t *testing.T, e *renderHost, name string, scope ...string) string {
+		t.Helper()
+		p := e.mint(t, "alpha", name, "forbidden")
+		if res := e.render(t, append([]string{"--init-ledger"}, scope...)...); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		file, rec := e.r.ReadFile(p), e.r.ReadFile(p+".mint")
+		e.mint(t, "alpha", name, "forbidden")
+		if res := e.render(t, scope...); res.Code != 1 {
+			t.Fatalf("re-minted forbidden: exit %d\n%s", res.Code, res.Stderr)
+		}
+		if res := e.ledgerCmd(t, append(append([]string{"accept", "--yes"}, scope...), name)...); res.Code != 0 {
+			t.Fatalf("accept: exit %d\n%s", res.Code, res.Stderr)
+		}
+		e.r.WriteFile(p, file)
+		e.r.WriteFile(p+".mint", rec)
+		return p
+	}
+	pending := func(t *testing.T, e *renderHost) int {
+		t.Helper()
+		l, err := ledger.Load(e.h.Ledger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(l.AcceptedByHand)
+	}
+	const name = "ALPHA_KEY"
+
+	t.Run("other content", func(t *testing.T) {
+		e := newRenderHost(t)
+		refusedThenAccepted(t, e, name)
+		res := e.render(t)
+		if res.Code != 0 || !strings.Contains(string(res.Stdout), "dropped an unused hand acceptance for "+name+" (accepted 20") {
+			t.Fatalf("render: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if n := pending(t, e); n != 0 {
+			t.Errorf("%d acceptances left", n)
+		}
+		if show := e.ledgerCmd(t, "show", "--ledger", e.h.Ledger); strings.Contains(string(show.Stdout), "pending:") {
+			t.Errorf("ledger show still lists it:\n%s", show.Stdout)
+		}
+		if res := e.render(t); strings.Contains(string(res.Stdout), "dropped") {
+			t.Errorf("dropped twice:\n%s", res.Stdout)
+		}
+	})
+	t.Run("no such secret", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := refusedThenAccepted(t, e, name)
+		e.mint(t, "beta", "BETA_KEY", "allowed") // something left to render
+		for _, f := range []string{p, p + ".mint"} {
+			if err := os.Remove(e.r.Path(f)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var j struct {
+			Dropped []struct {
+				Identity   string `json:"identity"`
+				AcceptedAt string `json:"accepted_at"`
+			} `json:"dropped_acceptances"`
+		}
+		res := e.render(t, "--json")
+		if res.Code != 0 || json.Unmarshal(res.Stdout, &j) != nil || len(j.Dropped) != 1 || j.Dropped[0].Identity != name || j.Dropped[0].AcceptedAt == "" {
+			t.Fatalf("render --json: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if n := pending(t, e); n != 0 {
+			t.Errorf("%d acceptances left", n)
+		}
+	})
+	t.Run("outside the render's scope", func(t *testing.T) {
+		e := newRenderHost(t)
+		e.mint(t, "beta", "BETA_KEY", "allowed")
+		refusedThenAccepted(t, e, name)
+		if res := e.render(t, "--service", "beta"); res.Code != 0 || strings.Contains(string(res.Stdout), "dropped") {
+			t.Fatalf("render of another service: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if n := pending(t, e); n != 1 {
+			t.Fatalf("%d acceptances, want the one kept", n)
+		}
+		if res := e.render(t, "--service", "alpha"); res.Code != 0 || !strings.Contains(string(res.Stdout), "dropped an unused hand acceptance for "+name) {
+			t.Fatalf("render of its service: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+	})
+	t.Run("not saved when the render fails", func(t *testing.T) {
+		e := newRenderHost(t)
+		refusedThenAccepted(t, e, name)
+		// A hand-written file under another rule defining the same name fails the render at
+		// its duplicate-name step, after the drop: nothing is saved, so nothing is reported.
+		_, other := testkit.NewAgeKey(t, true)
+		e.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/extra/`, Age: []string{e.h.Recipient, other}},
+			testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{e.h.Recipient}})
+		testkit.SignFile(t, e.r, ".sops.yaml", e.op.Signer(), testkit.NSSops)
+		e.sealed(t, renderDir+"/extra/dup.env.sops", name)
+		var j struct {
+			Result  string            `json:"result"`
+			Dropped []json.RawMessage `json:"dropped_acceptances"`
+			Retired []string          `json:"retired"`
+		}
+		res := e.render(t, "--json")
+		if res.Code != 1 || json.Unmarshal(res.Stdout, &j) != nil || j.Result != "refused" || j.Dropped == nil || len(j.Dropped) != 0 || j.Retired == nil {
+			t.Fatalf("failed render --json: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if n := pending(t, e); n != 1 {
+			t.Errorf("%d acceptances, want the one kept", n)
+		}
+	})
+	t.Run("used", func(t *testing.T) {
+		e := newRenderHost(t)
+		e.mint(t, "alpha", name, "forbidden")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		e.mint(t, "alpha", name, "forbidden")
+		if res := e.render(t); res.Code != 1 {
+			t.Fatalf("re-minted: exit %d", res.Code)
+		}
+		if res := e.ledgerCmd(t, "accept", "--yes", name); res.Code != 0 {
+			t.Fatalf("accept: exit %d\n%s", res.Code, res.Stderr)
+		}
+		res := e.render(t)
+		if res.Code != 0 || !strings.Contains(string(res.Stdout), "accepted by hand") || strings.Contains(string(res.Stdout), "dropped") {
+			t.Fatalf("render: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+	})
+}

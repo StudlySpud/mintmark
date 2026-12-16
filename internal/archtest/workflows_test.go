@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,10 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 			t.Errorf("ci.yml does not run on %q", strings.TrimSpace(want))
 		}
 	}
+	// Only the weekly issue job may write issues (FR-008).
+	if n := strings.Count(raw, "issues: write"); n != 1 {
+		t.Errorf("ci.yml grants issues: write %d times: only the vulncheck-issue job may", n)
+	}
 	// A step or job that is allowed to fail would let a failure through.
 	if strings.Contains(raw, "continue-on-error") {
 		t.Error("ci.yml has continue-on-error: every step must be able to fail the run")
@@ -90,12 +95,14 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./..."},
+		"build":     {"go env GOVERSION", "gofmt -l .", "go build ./...", "go vet ./...", "scripts/install-tools.sh --release-tools"},
 		"test":      {"scripts/install-tools.sh", "go test -race -count=1 ./..."},
 		"vulncheck": {"scripts/install-tools.sh", "govulncheck ./..."},
 		"image": {"docker/build-push-action@", "examples/local/setup.sh", "container.sh\" up", "mintmark verify --base",
 			"memory.swap.max", "Max core file size"},
 		"changes": {"dorny/paths-filter@"},
+		// Weekly and manual runs on main only, so it is not one of main's required checks.
+		"vulncheck-issue": {"scripts/install-tools.sh", "govulncheck -format json ./...", "scripts/security-issue.sh govulncheck"},
 	}
 	noGo := map[string]bool{"changes": true}
 	for name := range wf.Jobs {
@@ -114,7 +121,12 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		}
 		var all []string
 		setupGo, depth := false, ""
-		if name != "changes" {
+		if name == "vulncheck-issue" {
+			cond := strings.Join(strings.Fields(job.If), " ")
+			if job.Needs != "" || cond != "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}" {
+				t.Errorf("job %s needs %q if %q: it must run only on the weekly or a manual run on main (FR-008)", name, job.Needs, job.If)
+			}
+		} else if name != "changes" {
 			// A skipped job reports success to the required checks, so each job may be skipped
 			// only on the changes job's word: if changes fails, the job must run, not skip.
 			cond := strings.Join(strings.Fields(job.If), " ")
@@ -258,6 +270,10 @@ func TestWorkflows_CISkipsOnlyFilesNoTestReads(t *testing.T) {
 			}
 		}
 	}
+	// A change to the install script tries the release tools' pins before merge (Phase 1 review M3).
+	if !slices.Contains(filters["releasetools"], "scripts/install-tools.sh") {
+		t.Errorf("the changes job's releasetools filter %v does not watch scripts/install-tools.sh", filters["releasetools"])
+	}
 	if len(filters["code"]) == 0 || len(filters["testdocs"]) == 0 {
 		t.Fatalf("no code and testdocs filters in the changes job: %v", filters)
 	}
@@ -278,8 +294,10 @@ func TestWorkflows_CISkipsOnlyFilesNoTestReads(t *testing.T) {
 	// The matcher must agree with the filter on the files it is meant to tell apart.
 	for p, want := range map[string]string{
 		"internal/serve/serve.go": "code", "docs/operator-guide.md": "testdocs", "README.md": "testdocs",
-		"specs/003-serve-mint-tokens/quickstart.md": "testdocs", "specs/004-serve-hardening-ops/spec.md": "",
-		"CHANGELOG.md": "", ".github/workflows/ci.yml": "code", "examples/local/setup.sh": "code",
+		"docs/history/specs/003-serve-mint-tokens/quickstart.md": "", "docs/history/product-spec-v1.md": "",
+		"specs/007-next/spec.md": "",
+		"CHANGELOG.md":           "", ".github/workflows/ci.yml": "code", "examples/local/setup.sh": "code",
+		"skills/mintmark/SKILL.md": "testdocs", "examples/integration/README.md": "testdocs",
 	} {
 		got := ""
 		if matches(filters["code"], p) {

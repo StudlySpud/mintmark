@@ -18,7 +18,7 @@ import (
 type Logger struct {
 	mu     sync.Mutex
 	w      io.Writer
-	level  atomic.Int32 // a reload may change it while requests log (F30)
+	level  atomic.Int32 // a reload may change it while requests log
 	now    func() time.Time
 	dir    string          // the data directory of the record files; "" until set, none written
 	failed map[string]bool // record files whose last write failed, logged once until one succeeds

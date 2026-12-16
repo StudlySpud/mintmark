@@ -1,5 +1,5 @@
 // Package mint parses mint requests and generates the values the minter mints (product spec 4.1,
-// 5.2, F3), exactly as specs/003-serve-mint-tokens/contracts/mint-api.md fixes them. Input is
+// 5.2, F3), exactly as docs/reference/mint-api.md fixes them. Input is
 // rejected, never repaired (N3), and no error ever repeats a submitted value: an error names a
 // JSON path made only of the contract's own field names and indexes, and a fixed rule.
 package mint

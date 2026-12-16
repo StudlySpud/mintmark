@@ -286,7 +286,7 @@ func TestTokenList_F26_NeverShowsTokenOrHash(t *testing.T) {
 		wantCode(t, r, 0, "list")
 		for _, s := range secrets {
 			if strings.Contains(r.all(), s) {
-				t.Fatal("token list shows a token or a hash (F26)")
+				t.Fatal("token list shows a token or a hash")
 			}
 		}
 	}

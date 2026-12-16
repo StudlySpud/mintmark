@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,12 +27,12 @@ const operatorKeyUsage = `usage: mintmark operator-key add [--data-dir <dir>] [-
        mintmark operator-key remove [--data-dir <dir>] [--policy <file>] <fingerprint>
 
 Manages the operator keys a minter trusts, in <data-dir>/operator_signers (default /data), run
-inside the minter's container (F40). Runbook: docs/operator-guide.md, "Adding or retiring an
+inside the minter's container. Runbook: docs/operator-guide.md, "Adding or retiring an
 operator key".
 
 remove warns when the key signed the policy in force (--policy, or by default the minter's
 /config/policy.yaml and /repo/.mintmark/policy.yaml where present): the minter then stops
-minting within 30 seconds until a policy signed by another trusted key is deployed (F41).`
+minting within 30 seconds until a policy signed by another trusted key is deployed.`
 
 // defaultDataDir is the minter container's data directory (N24).
 const defaultDataDir = "/data"
@@ -114,7 +115,7 @@ func runOperatorKey(args []string, stdout, stderr io.Writer) int {
 			audit.F("source", "command"))
 		warnIfPolicySigner(stderr, rest[0], policyPath)
 		if ss, err := signers.Load(path); err == nil && len(ss) == 0 {
-			fmt.Fprintln(stderr, "warning: no operator key remains, so a minter with this data directory accepts no policy and serves nothing (F41). Add one with mintmark operator-key add.")
+			fmt.Fprintln(stderr, "warning: no operator key remains, so a minter with this data directory accepts no policy and serves nothing. Add one with mintmark operator-key add.")
 		}
 		return exitOK
 	}
@@ -195,7 +196,7 @@ func warnIfPolicySigner(stderr io.Writer, fp string, policyPath onceString) {
 			continue
 		}
 		if signer == fp {
-			fmt.Fprintf(stderr, "warning: this key signed the policy in force (%s); the minter will stop minting within 30 seconds until a policy signed by another trusted key is deployed. Runbook: docs/operator-guide.md, \"Adding or retiring an operator key\".\n", p)
+			fmt.Fprintf(stderr, "warning: this key signed the policy in force (%s); the minter will stop minting within 30 seconds until a policy signed by another trusted key is deployed. %s\n", p, runbook.See(runbook.AddingOrRetiringOperator))
 			return
 		}
 	}

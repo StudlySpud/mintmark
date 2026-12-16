@@ -1,8 +1,8 @@
 # Seal format `mintmark-seal/v1`
 
-The exact grammar of a `.seal` (F72): the operator's signed approval of one hand-written
+The exact grammar of a `.seal`: the operator's signed approval of one hand-written
 ciphertext. Once a seal in this format exists, this grammar never changes; a new format gets a
-new version line (F61). `mintmark seal`, `edit`, `rekey`, `move` and `sign` write exactly this;
+new version line. `mintmark seal`, `edit`, `rekey`, `move` and `sign` write exactly this;
 `verify` and `render` accept exactly this.
 
 ## Which files are sealed
@@ -22,9 +22,9 @@ Line 1 is exactly `mintmark-seal/v1`. Then, in this order, `<key>: <value>`:
 
 | # | Key | Required | Value |
 |---|---|---|---|
-| 1 | `content_sha256` | yes | 64 lowercase hex characters: for a dotenv file, its content hash as for a receipt (F65, [secret-file.md](secret-file.md)); for any other format, the SHA-256 of the whole file |
+| 1 | `content_sha256` | yes | 64 lowercase hex characters: for a dotenv file, its content hash as for a receipt ([secret-file.md](secret-file.md)); for any other format, the SHA-256 of the whole file |
 | 2 | `names` | dotenv only | the file's variable names, sorted by byte value, separated by `,` with no spaces, no duplicates, 1 to 1,024 names, each `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and not starting `sops_` |
-| 3 | `sealed_by` | yes | the operator's name, `^[a-z0-9][a-z0-9.-]{0,62}$`: a principal of the signing key's entry in the operator signers (F85) |
+| 3 | `sealed_by` | yes | the operator's name, `^[a-z0-9][a-z0-9.-]{0,62}$`: a principal of the signing key's entry in the operator signers |
 | 4 | `sealed_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time |
 
 `names` is present exactly when the sealed file is a dotenv file; present for another format, or
@@ -34,24 +34,25 @@ value outside its rule, a tab or any control character fails the seal.
 ## Signature
 
 Namespace **`mintmark-seal/v1`**, hash `sha512`, key of type `ssh-ed25519`,
-`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com` (F39), from the **operator
+`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`, from the **operator
 signers** in use, never the minter's `allowed_signers`. The entry's options must permit the
-namespace, its principals must include `sealed_by` (F85), and its `valid-after`/`valid-before`,
-if any, must contain `sealed_at` (F70). A mismatch names both the claimed name and the entry's
+namespace, its principals must include `sealed_by`, and its `valid-after`/`valid-before`,
+if any, must contain `sealed_at`. A mismatch names both the claimed name and the entry's
 principals. A security-key signature must have the user-presence flag set.
 
 ## What `verify` checks for a sealed file
 
-F14 checks 1 (pairing), 2 (this signature), 3 (`content_sha256`), 4 (recipients, read for
-non-dotenv formats from the format's SOPS metadata), 6 (`names` equal the file's
-variable names) and 10 (LF); for a dotenv file also 5 (strict parsing, with encrypted comment lines
-allowed) and 9 (no name on two files of one host).
+Verify's checks ([verify.md](verify.md)) `pairing`, `signature` (this signature), `content-hash`
+(`content_sha256`), `recipients` (read for non-dotenv formats from the format's SOPS metadata),
+`names` (equal the file's variable names) and `line-endings` (LF); for a dotenv file also `parse`
+(strict parsing, with encrypted comment lines allowed) and `duplicates` (no name on two files of
+one host).
 
 ## Re-signing
 
 `mintmark sign` re-signs a seal by replacing its signature. The manifest, `sealed_at` included,
 is unchanged, except `sealed_by`, which becomes the new key's name when that differs
-(F70, F85). It refuses a seal whose current signature does not verify, and refuses to sign when
+. It refuses a seal whose current signature does not verify, and refuses to sign when
 the new key's entry would not accept the signature at `sealed_at` (its validity or namespaces).
 
 ## Example
@@ -68,7 +69,7 @@ U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20...
 -----END SSH SIGNATURE-----
 ```
 
-## Checking one by hand (F16)
+## Checking one by hand
 
 ```bash
 s=hosts/app-host-02/.env.sops.seal
@@ -80,10 +81,10 @@ grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' "${s%.seal}" | sha256sum
 sha256sum "${s%.seal}"                                                           # other formats
 ```
 
-## Minted-file seal `mintmark-seal-minted/v1` (F34, F72)
+## Minted-file seal `mintmark-seal-minted/v1`
 
 The operator's seal for a minted file whose receipt can no longer be trusted, because the
-minter's signing key may have been copied. *Permanent* (F61).
+minter's signing key may have been copied. *Permanent*.
 
 ### Where it lives
 
@@ -94,7 +95,7 @@ minter's signing key may have been copied. *Permanent* (F61).
 | # | Key | Value |
 |---|---|---|
 | 0 | (line 1) | exactly `mintmark-seal-minted/v1` |
-| 1 | `content_sha256` | as the receipt's: F65 |
+| 1 | `content_sha256` | as the receipt's ([secret-file.md](secret-file.md)) |
 | 2 | `name` | from the receipt |
 | 3 | `service` | from the receipt |
 | 4 | `minted_for` | from the receipt |
@@ -102,7 +103,7 @@ minter's signing key may have been copied. *Permanent* (F61).
 | 6 | `minted_by` | from the receipt (the minter whose key may have been copied) |
 | 7 | `minted_at` | from the receipt |
 | 8 | `receipt_sha256` | SHA-256 of the replaced `.mint` file's bytes |
-| 9 | `sealed_by` | seal rule (F85) |
+| 9 | `sealed_by` | seal rule |
 | 10 | `sealed_at` | seal rule |
 
 Signature namespace `mintmark-seal-minted/v1`, by an operator key, as for seals.
@@ -166,12 +167,12 @@ the command again finishes. The secrets index is not touched (it lists files, no
   that it stands for, or (b) where the base holds the same minted-file seal (same record: moved,
   re-keyed or re-signed since). Any other minted-file seal (a new file, new content, a move and a
   vouch in one change) fails check 7: "replaces no receipt".
-- Later changes to it are judged exactly as for a minted secret with that rotation (F46, F83).
+- Later changes to it are judged exactly as for a minted secret with that rotation.
 - On a host: a `minted` ledger entry, same identity, `signed_at` = `minted_at`.
 
 `sign` re-signs it as a seal (`--all-seals` includes it; a seal whose signature no trusted key
 made is refused, as for seals). `move` and `rekey` handle it as they handle a receipt: it moves with
-its file unchanged and survives a re-key (F65). The rest, as built:
+its file unchanged and survives a re-key. The rest, as built:
 
 - Plain `mintmark seal` refuses a file with a minted-file seal (it would drop the rotation), and
   `mintmark edit` refuses it as a minted file.

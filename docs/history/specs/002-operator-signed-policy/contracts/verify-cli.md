@@ -1,7 +1,7 @@
 # `mintmark verify`: what milestone 3 changes
 
 Additions to the milestone 2 contract
-([docs/reference/verify.md](../../../docs/reference/verify.md)). Everything not named here is
+([docs/reference/verify.md](../../../../reference/verify.md)). Everything not named here is
 unchanged.
 
 ## Synopsis

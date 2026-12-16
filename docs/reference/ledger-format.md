@@ -1,4 +1,4 @@
-# The host ledger, `ledger.json` (F73)
+# The host ledger, `ledger.json`
 
 What a deploy host remembers between deploys, so that a forbidden secret cannot change and no
 secret can roll back without someone noticing. Replaceable state: `render --init-ledger` starts a
@@ -49,7 +49,7 @@ new one on a rebuilt host.
 | `content_sha256` | 64 lowercase hex |
 | `signed_at` | the receipt's `minted_at` (kept by a minted-file seal) or the seal's `sealed_at` |
 | `newest_signed_at` | the newest `signed_at` ever deployed for this identity, never before `signed_at`: anything older than it, other than the current content, is a rollback and needs an approval |
-| `accepted_by_hand` items | `identity`, `from_sha256` (what the ledger held when accepted), `to_sha256`, `accepted_at`: passes exactly that change, once; dropped as soon as the identity's recorded content changes by any route |
+| `accepted_by_hand` items | `identity`, `from_sha256` (what the ledger held when accepted), `to_sha256`, `accepted_at`: passes exactly that change, once; dropped as soon as the identity's recorded content changes by any route, and by the next render covering the identity that does not find `to_sha256` ([render.md](render.md#unused-acceptances-by-hand-are-dropped)) |
 | `status` | `present`, `absent` (no longer in the repository, still constraining) or `retired` (a deletion approval was deployed: no longer constrains) |
 | `changed_at` | when this entry last changed, UTC |
 | `how` | how the current content was accepted: `deployed` (new or unchanged), `approval` (a signed approval), `by_hand` (`ledger accept`) |

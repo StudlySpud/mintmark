@@ -29,7 +29,7 @@ const (
 )
 
 const lineEndingsHint = `Git probably converted the line endings when it checked the file out (core.autocrlf).
-Add these lines to .gitattributes so Git never converts secret files and receipts (F60):
+Add these lines to .gitattributes so Git never converts secret files, receipts and trust files:
   *.env.sops -text
   .env.sops -text
   *.mint -text
@@ -39,6 +39,8 @@ Add these lines to .gitattributes so Git never converts secret files and receipt
   *.sops.yaml -text
   *.sops.json -text
   mintmark.index -text
+  *.sig -text
+  .mintmark/** -text
 then check the files out again.`
 
 // checker runs the checks over one tree.
@@ -55,7 +57,7 @@ type checker struct {
 	base         *tree           // the base commit's files, with --base; nil otherwise
 	baseCommit   *gitread.Commit // the base commit, with --base
 	baseRef      string          // --base as given
-	repository   string          // --repository: the policy must name it (F86); "" when not given
+	repository   string          // --repository: the policy must name it; "" when not given
 
 	receipts    map[string]*receipt.Receipt // by receipt path
 	files       map[string]*sopsfile.File   // minted dotenv secret files, by path
@@ -378,7 +380,7 @@ func (c *checker) deletedIndex(files []index.File, indexes []string) *Failure {
 		d := index.Dir(ix)
 		for _, f := range files {
 			if (d == "" || strings.HasPrefix(f.Path, d+"/")) && index.Owner(f.Path, indexes) == "" {
-				return fail(CheckIndex, ix, "is in %s but this change deletes it, while its folder still holds secret files that\nno other index lists, such as %s. The deploy tool that watches it would stop redeploying\nwhen a secret changes (F81). Restore it, or run mintmark index %s, then commit it. To\nretire the folder, remove its secret files with it. To move the index to another folder\nlevel, add the new one in the same change, and point the deploy tool at its new path.", c.baseRef, f.Path, displayDir(d))
+				return fail(CheckIndex, ix, "is in %s but this change deletes it, while its folder still holds secret files that\nno other index lists, such as %s. The deploy tool that watches it would stop redeploying\nwhen a secret changes. Restore it, or run mintmark index %s, then commit it. To\nretire the folder, remove its secret files with it. To move the index to another folder\nlevel, add the new one in the same change, and point the deploy tool at its new path.", c.baseRef, f.Path, displayDir(d))
 			}
 		}
 	}
@@ -451,7 +453,7 @@ func (c *checker) checkSignatures() *Failure {
 	for _, p := range sortedKeys(c.seals) {
 		s := c.seals[p]
 		if c.opSigners == nil {
-			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a seal. Add the operator's key (F43).")
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a seal. Add the operator's key.")
 		}
 		sig, err := sshsig.ParseSignature(s.Signature)
 		if err != nil {
@@ -465,7 +467,7 @@ func (c *checker) checkSignatures() *Failure {
 	for _, p := range sortedKeys(c.mintedSeals) {
 		m := c.mintedSeals[p]
 		if c.opSigners == nil {
-			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a minted file. Add the operator's key (F43).")
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a minted file. Add the operator's key.")
 		}
 		sig, err := sshsig.ParseSignature(m.Signature)
 		if err != nil {
@@ -479,7 +481,7 @@ func (c *checker) checkSignatures() *Failure {
 	for _, p := range sortedKeys(c.deletions) {
 		d := c.deletions[p]
 		if c.opSigners == nil {
-			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a deletion approval. Add the operator's key (F43).")
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a deletion approval. Add the operator's key.")
 		}
 		sig, err := sshsig.ParseSignature(d.Signature)
 		if err != nil {
@@ -493,7 +495,7 @@ func (c *checker) checkSignatures() *Failure {
 	for _, p := range sortedKeys(c.approvals) {
 		a := c.approvals[p]
 		if c.opSigners == nil {
-			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for an approval. Add the operator's key (F43).")
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for an approval. Add the operator's key.")
 		}
 		sig, err := sshsig.ParseSignature(a.Signature)
 		if err != nil {
@@ -709,7 +711,7 @@ func (c *checker) checkRecipients() *Failure {
 		if !c.allowClassic {
 			for _, r := range got {
 				if k, _ := recipient.Parse(r); k == recipient.Classic {
-					return fail(CheckRecipients, p, "is encrypted to the classic X25519 recipient %s. Recipients must be\npost-quantum (age1pq1...) unless --allow-classic-recipients is given (F66).", recipient.Short(r))
+					return fail(CheckRecipients, p, "is encrypted to the classic X25519 recipient %s. Recipients must be\npost-quantum (age1pq1...) unless --allow-classic-recipients is given.", recipient.Short(r))
 				}
 			}
 		}
@@ -849,6 +851,6 @@ func (c *checker) previousRulesHint(p string, got []string) string {
 		return ""
 	}
 	return fmt.Sprintf("these are the recipients the previous .sops.yaml assigned to this path, before commit %s\n"+
-		"changed it. The minter has probably not loaded the new .sops.yaml yet (F82): update the minter,\n"+
+		"changed it. The minter has probably not loaded the new .sops.yaml yet: update the minter,\n"+
 		"then mint this secret again.", changedIn[:min(12, len(changedIn))])
 }

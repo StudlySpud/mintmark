@@ -94,7 +94,7 @@ func noValueAnywhere(t *testing.T, level string) {
 		}
 	}
 	if m.WaitEvents("mint", 6) != 6 {
-		t.Errorf("%d mint lines for 6 requests (N18):\n%s", len(logLines(t, m, "mint")), testkit.Redact(m.Output()))
+		t.Errorf("%d mint lines for 6 requests:\n%s", len(logLines(t, m, "mint")), testkit.Redact(m.Output()))
 	}
 }
 
@@ -105,7 +105,7 @@ func noTokenString(t *testing.T, where string, outputs ...[]byte) {
 	t.Helper()
 	for _, out := range outputs {
 		if bytes.Contains(out, []byte("mmk_tok_")) {
-			t.Errorf("a presented token (mmk_tok_...) appeared in %s (N2)", where)
+			t.Errorf("a presented token (mmk_tok_...) appeared in %s", where)
 		}
 	}
 }

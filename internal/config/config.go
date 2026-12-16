@@ -40,11 +40,11 @@ const (
 // Config is a parsed mintmark.yaml (data-model.md Operational configuration).
 type Config struct {
 	Name           string
-	Repository     string // the repository whose signed policy this minter serves (F86)
+	Repository     string // the repository whose signed policy this minter serves
 	Listen         string // default ":8080"
 	SigningKeyFile string // empty: generated in the data directory
 	TrustedProxies []netip.Prefix
-	TLS            *TLS // native TLS (N22); nil: plain HTTP behind a reverse proxy
+	TLS            *TLS // native TLS; nil: plain HTTP behind a reverse proxy
 	Limits         Limits
 	LogLevel       string
 }
@@ -117,14 +117,14 @@ func Parse(data []byte) (*Config, error) {
 			haveName = true
 			s, err := yamlstrict.Str(v, k)
 			if err != nil || !nameRule.MatchString(s) {
-				return nil, errAt(v, "name must be 1 to 63 of a-z, 0-9, '.' and '-', starting with a letter or digit (F84)")
+				return nil, errAt(v, "name must be 1 to 63 of a-z, 0-9, '.' and '-', starting with a letter or digit")
 			}
 			c.Name = s
 		case "repository":
 			haveRepo = true
 			s, err := yamlstrict.Str(v, k)
 			if err != nil || !policy.ValidRepository(s) {
-				return nil, errAt(v, "repository must name the repository whose policy this minter serves, as the policy names it, such as acme/app (F86)")
+				return nil, errAt(v, "repository must name the repository whose policy this minter serves, as the policy names it, such as acme/app")
 			}
 			c.Repository = s
 		case "listen":
@@ -161,10 +161,10 @@ func Parse(data []byte) (*Config, error) {
 		}
 	}
 	if !haveName {
-		return nil, errAt(root, "name is missing: the minter's name, as receipts record it in minted_by (F84)")
+		return nil, errAt(root, "name is missing: the minter's name, as receipts record it in minted_by")
 	}
 	if !haveRepo {
-		return nil, errAt(root, "repository is missing: the repository whose signed policy this minter serves, such as repository: acme/app (F86)")
+		return nil, errAt(root, "repository is missing: the repository whose signed policy this minter serves, such as repository: acme/app")
 	}
 	return c, nil
 }

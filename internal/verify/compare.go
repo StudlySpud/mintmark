@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
+	"path"
 	"slices"
 	"strings"
 
@@ -79,7 +81,7 @@ func (c *checker) checkTrustFiles() *Failure {
 	for _, p := range paths {
 		was, now := c.base.files[p], c.tree.files[p]
 		if now != nil && (was == nil || !was.same(now)) && len(now.data) <= sopsfile.MaxFileSize && c.signedChange(p) {
-			c.signedTrust = append(c.signedTrust, p) // signed by an operator key from the base (F59)
+			c.signedTrust = append(c.signedTrust, p) // signed by an operator key from the base
 			continue
 		}
 		var how string
@@ -97,7 +99,7 @@ func (c *checker) checkTrustFiles() *Failure {
 		}
 		f := fail(CheckTrustFiles, p, "trust file changed: needs operator review. %s\nat %s.\n"+
 			"Trust files are read from the base, never from the change being checked, so a change to one\n"+
-			"cannot pass verify. The operator reviews it and merges it deliberately (F59).", how, c.baseRef)
+			"cannot pass verify. The operator reviews it and merges it deliberately.\n%s", how, c.baseRef, trustFileRunbook(p))
 		if others := c.otherChanges(); len(others) > 0 {
 			f.Message += fmt.Sprintf("\nThis change also touches %s, which verify has not checked against the trust file\n"+
 				"being changed. Change trust files in a change of their own, then the rest:", plural(len(others), "other file"))
@@ -321,7 +323,7 @@ func (c *checker) checkRotation() *Failure {
 			if first == nil {
 				first = fail(CheckRotation, n.secretPath(), "has the same content and the same recipients as at %s, but its recipient\n"+
 					"lines were rewritten. Recipient lines change only when the set of recipients changes\n"+
-					"(F67); no tool that re-keys does this, and a broken line would only be found at deploy time.", c.baseRef)
+					"; no tool that re-keys does this, and a broken line would only be found at deploy time.", c.baseRef)
 			}
 		case same.secretPath() != n.secretPath(): // row 5
 			add(KindMoved, n, same.secretPath())
@@ -413,7 +415,7 @@ func (c *checker) deletionFor(b *side) (*ApprovalRef, *Failure) {
 	head := fmt.Sprintf("deletes %s for %s, which is rotation: forbidden: the data it protects becomes unreadable.", b.rc.Name, b.rc.MintedFor)
 	d := c.deletions[p]
 	if d == nil {
-		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change (F47).", head, b.secretPath(), c.baseRef, p)
+		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change.\n%s", head, b.secretPath(), c.baseRef, p, runbook.See(runbook.DeletingForbidden))
 	}
 	var hash string
 	if b.file != nil {
@@ -456,7 +458,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 	a := c.approvals[n.secretPath()+acceptSuffix]
 	if a == nil {
 		return nil, fail(CheckRotation, n.secretPath(), "%s\nIf this is deliberate, the operator approves it: run mintmark accept %s against\n"+
-			"%s, and commit %s%s with this change (F83).", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix)
+			"%s, and commit %s%s with this change.\n%s", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix, runbook.See(runbook.ApprovingRotation))
 	}
 	var from, to string
 	if b.file != nil {
@@ -474,7 +476,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 		if m.got != m.want {
 			return nil, fail(CheckRotation, n.secretPath(), "%s\nIts approval %s%s does not match this change: its %s is %s, the change's is %s.\n"+
 				"An approval covers exactly one change. If this change is deliberate, run mintmark accept %s\n"+
-				"against %s again, which replaces it (F83).", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef)
+				"against %s again, which replaces it.\n%s", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef, runbook.See(runbook.ApprovingRotation))
 		}
 	}
 	return &ApprovalRef{Reason: a.Reason, AcceptedBy: a.AcceptedBy, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
@@ -498,7 +500,7 @@ func (c *checker) forbiddenDowngrade(id [2]string, n *side) *Failure {
 	return fail(CheckRotation, n.secretPath(), "%s for %s is rotation: forbidden at %s, and its new receipt says rotation: %s.\n"+
 		"A forbidden secret stays forbidden after a rotation: what it protects still depends on it,\n"+
 		"and an allowed one could later be replaced with no approval. Mint the replacement with\n"+
-		"\"rotation\": \"forbidden\" (F46).", id[1], id[0], c.baseRef, n.rc.Rotation)
+		"\"rotation\": \"forbidden\".", id[1], id[0], c.baseRef, n.rc.Rotation)
 }
 
 // forbiddenChange decides a rotation: forbidden secret given new content (F46, F83, research R12):
@@ -514,6 +516,17 @@ func (c *checker) forbiddenChange(id [2]string, b, n *side) (*ApprovalRef, *Fail
 		head += fmt.Sprintf(" This change replaces %s for %s, deleted in it.", b.rc.Name, b.rc.MintedFor)
 	}
 	return c.approvalFor(id, b, n, head)
+}
+
+// trustFileRunbook names the runbook for a change to the trust file at p.
+func trustFileRunbook(p string) string {
+	switch path.Base(p) {
+	case "allowed_signers":
+		return runbook.See(runbook.FirstSetup, runbook.ReplacingSigningKey)
+	case "operator_signers":
+		return runbook.See(runbook.FirstSetup, runbook.AddingOrRetiringOperator)
+	}
+	return runbook.See(runbook.FirstSetup)
 }
 
 func orNone(s string) string {

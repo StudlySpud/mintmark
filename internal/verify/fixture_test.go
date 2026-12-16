@@ -62,7 +62,35 @@ func (f *fixture) remove(p string) {
 
 func (f *fixture) verify(args ...string) testkit.Result {
 	f.t.Helper()
+	if stagedMode {
+		args = stagedArgs(f.t, f.r, args)
+	}
 	return testkit.Verify(f.t, f.r.Dir, args...)
+}
+
+// stagedMode makes f.verify stage every change (git add -A) and run verify --staged, so that a
+// test written for the working tree checks the index path too (issue #11, staged_test.go).
+var stagedMode bool
+
+// stagedArgs stages the fixture's working tree and adds --staged to args. A run narrowed to paths,
+// or listing --signed-by, has no staged form: the test is skipped.
+func stagedArgs(t testing.TB, r *testkit.Repo, args []string) []string {
+	t.Helper()
+	takesValue := map[string]bool{"--base": true, "--repository": true, "--allowed-signers": true,
+		"--operator-signers": true, "--policy": true}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--signed-by" || a == "--repo" || a == "--":
+			t.Skipf("%s has no staged form", a)
+		case takesValue[a]:
+			i++
+		case !strings.HasPrefix(a, "-"):
+			t.Skipf("narrowed to %s: --staged takes no paths", a)
+		}
+	}
+	r.Git("add", "-A")
+	return append([]string{"--staged"}, args...)
 }
 
 // replaceLine replaces the line starting with prefix.

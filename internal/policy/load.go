@@ -55,7 +55,7 @@ func Load(policyPath, sopsPath, repository string, signers []sshsig.Signer) (*Lo
 	var reasons []string
 	fail := func(format string, a ...any) { reasons = append(reasons, fmt.Sprintf(format, a...)) }
 	if len(signers) == 0 {
-		fail("no operator key is trusted: add one with mintmark operator-key add (F40)")
+		fail("no operator key is trusted: add one with mintmark operator-key add")
 	}
 
 	pData, pSigned, ok := readSigned(policyPath, MaxSize, NamespacePolicy, signers, fail)

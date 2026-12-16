@@ -1,6 +1,6 @@
 // Package seal parses and emits mintmark-seal/v1 seals: the operator's signed approval of one
 // hand-written ciphertext (F72), exactly as
-// specs/002-operator-signed-policy/contracts/seal-format.md fixes them. Parse checks the grammar
+// docs/reference/seal-format.md fixes them. Parse checks the grammar
 // only; the signature is checked by package sshsig against the operator signers.
 package seal
 
@@ -31,7 +31,7 @@ const MaxNames = 1024
 type Fields struct {
 	ContentSHA256 string
 	Names         []string // dotenv files only, sorted by byte value; nil otherwise
-	SealedBy      string   // the principal of the signing key's operator signer entry (F85)
+	SealedBy      string   // the principal of the signing key's operator signer entry
 	SealedAt      time.Time
 }
 

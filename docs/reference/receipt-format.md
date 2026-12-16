@@ -1,7 +1,7 @@
 # Receipt format `mintmark/v1`
 
-The exact grammar of a `.mint` receipt (F11, F12, F13, F45, F61, F84). Once a receipt in this
-format exists, this grammar never changes; a new format gets a new version line (F61). The minter
+The exact grammar of a `.mint` receipt. Once a receipt in this
+format exists, this grammar never changes; a new format gets a new version line. The minter
 (milestone 4) writes exactly this; the verifier accepts exactly this and nothing else.
 
 ## Layout
@@ -25,13 +25,13 @@ Line 1 is exactly `mintmark/v1`. Then the field lines, **in this order**, each w
 | # | Key | Required | Value |
 |---|---|---|---|
 | 1 | `content_sha256` | yes | 64 lowercase hex characters: the file's content hash ([secret-file.md](secret-file.md)) |
-| 2 | `name` | yes | `^[A-Z][A-Z0-9_]{0,63}$`, not starting `SOPS_`, not ending `_unencrypted` (section 5.2) |
+| 2 | `name` | yes | `^[A-Z][A-Z0-9_]{0,63}$`, not starting `SOPS_`, not ending `_unencrypted` |
 | 3 | `service` | yes | `^[a-z0-9][a-z0-9-]{0,62}$` |
-| 4 | `minted_for` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, a host name (section 5.2) |
-| 5 | `rotation` | yes | `allowed` or `forbidden` (F44, F45) |
-| 6 | `requester` | yes | `^[a-z0-9][a-z0-9-]{0,62}$`, the token's name (F19) |
-| 7 | `requester_id` | yes | `^tok_[A-Za-z0-9]{22}$`, the token's id, never reused (F11, F20) |
-| 8 | `minted_by` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, the minter's name (F84) |
+| 4 | `minted_for` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, a host name |
+| 5 | `rotation` | yes | `allowed` or `forbidden` |
+| 6 | `requester` | yes | `^[a-z0-9][a-z0-9-]{0,62}$`, the token's name |
+| 7 | `requester_id` | yes | `^tok_[A-Za-z0-9]{22}$`, the token's id, never reused |
+| 8 | `minted_by` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, the minter's name |
 | 9 | `request_id` | yes | A version 4 UUID in canonical lowercase form, `8-4-4-4-12` hex |
 | 10 | `minted_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time, no fractions |
 | 11 | `comment` | no | 1 to 200 Unicode characters: graphic characters and the ASCII space, no format characters (category Cf), no leading or trailing space. The line is absent when there is no comment |
@@ -52,7 +52,7 @@ An SSH signature as `ssh-keygen -Y sign` writes it (OpenSSH `PROTOCOL.sshsig`):
 The signature is over the manifest bytes. It is valid if it verifies with a key in the
 `allowed_signers` in use (see [verify.md](verify.md)) such that, on that same entry:
 
-- one of the principals is exactly `minted_by` (F84);
+- one of the principals is exactly `minted_by`;
 - the options permit namespace `mintmark/v1`;
 - `valid-after` / `valid-before`, if any, contain `minted_at`.
 
@@ -80,7 +80,7 @@ U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg...
 -----END SSH SIGNATURE-----
 ```
 
-## Checking one by hand (F16)
+## Checking one by hand
 
 ```bash
 r=hosts/app-host-01/secrets/myapp/MYAPP_JWT_SECRET.env.sops.mint

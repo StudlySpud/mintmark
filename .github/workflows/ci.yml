@@ -11,7 +11,7 @@
 #   - Renovate's branches run once, for their pull request, not again for the push.
 #   - The changes job looks at what a branch or pull request changes. When it is only documents
 #     that no test reads (specs, CHANGELOG.md, ...) the four jobs are skipped; when it is only
-#     documents some test reads (docs/, README.md, a quickstart.md) only test runs. A skipped job
+#     documents some test reads (docs/, README.md, SECURITY.md, skills/, examples' .md, a quickstart.md) only test runs. A skipped job
 #     reports success, so main's required checks are still met. main, tags, the weekly run and
 #     a manual run always run everything, and so does every job if changes itself fails.
 #   - Each job keeps its own Go build cache, and the image build keeps its layers in the
@@ -48,6 +48,7 @@ jobs:
     outputs:
       code: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.code == 'true' }}
       tests: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.code == 'true' || steps.filter.outputs.testdocs == 'true' }}
+      releasetools: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.releasetools == 'true' }}
     steps:
       - name: Run everything on main, tags, the weekly run and a manual run
         id: all
@@ -78,9 +79,14 @@ jobs:
               - "!**/*.md"
               - "!LICENSE"
             testdocs:
+              - "!docs/history/**"
               - "docs/**"
               - "README.md"
-              - "specs/**/quickstart.md"
+              - "SECURITY.md"
+              - "skills/**"
+              - "examples/**/*.md"
+            releasetools:
+              - "scripts/install-tools.sh"
 
   build:
     needs: changes
@@ -124,6 +130,13 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+      # The release tools are installed only by the release and the weekly image scan, so a
+      # version or checksum change to them is tried here, when the install script changes (and
+      # on main, tags and the weekly run), not first at release time.
+      - name: The pinned release tools install
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.releasetools == 'true' }}
+        run: scripts/install-tools.sh --release-tools --prefix "$RUNNER_TEMP/release-tools"
 
   test:
     needs: changes
@@ -204,6 +217,39 @@ jobs:
       - name: Vulnerability scan
         run: govulncheck ./...
 
+  # The weekly run (and a manual run) on main also reports reachable findings as a GitHub issue,
+  # labelled "security", and closes it once they are gone (scripts/security-issue.sh). It is its
+  # own job so that only it can write issues; vulncheck above still fails on the same findings.
+  vulncheck-issue:
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install pinned tools
+        run: |
+          scripts/install-tools.sh --prefix "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          govulncheck -format json ./... > "$RUNNER_TEMP/govulncheck.json"
+          scripts/security-issue.sh govulncheck "$RUNNER_TEMP/govulncheck.json"
+
   image:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
@@ -216,6 +262,10 @@ jobs:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The image the action would pull by a moving tag, pinned (Renovate raises it).
+          # renovate: datasource=docker depName=moby/buildkit
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # Layers come from the Actions cache when the Dockerfile and its inputs are unchanged. The
       # weekly run builds from scratch, so it tests Debian's current openssh-client (N10).
@@ -231,38 +281,10 @@ jobs:
           cache-from: type=gha,scope=image
           cache-to: type=gha,mode=max,scope=image
 
-      - name: The image signs with ssh-keygen read-only, as non-root
-        run: |
-          set -eu
-          w=$(mktemp -d); chmod 0777 "$w"
-          run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-                    -v "$w:/w" --entrypoint /usr/bin/ssh-keygen mintmark:ci "$@"; }
-          run -q -t ed25519 -N "" -C probe -f /w/probe
-          printf 'mintmark image probe\n' > "$w/msg"
-          run -Y sign -f /w/probe -n mintmark/v1 /w/msg
-          printf 'probe namespaces="mintmark/v1" %s\n' "$(cat "$w/probe.pub")" > "$w/allowed"
-          ssh-keygen -Y verify -f "$w/allowed" -I probe -n mintmark/v1 -s "$w/msg.sig" < "$w/msg"
-          [ "$(docker image inspect -f '{{.Config.User}}' mintmark:ci)" = "65532:65532" ] \
-            || { echo "the image does not run as 65532"; exit 1; }
-          [ "$(docker run --rm --entrypoint /usr/bin/id mintmark:ci -u)" = "65532" ] \
-            || { echo "the image's process is not uid 65532"; exit 1; }
-          # As root, so only --read-only can stop the write; the control without it must succeed,
-          # or the check proves nothing.
-          docker run --rm --user 0 --entrypoint /usr/bin/touch mintmark:ci /probe \
-            || { echo "control: root could not write / even without --read-only"; exit 1; }
-          if docker run --rm --read-only --user 0 --entrypoint /usr/bin/touch mintmark:ci /probe 2>/dev/null; then
-            echo "the root filesystem is writable under --read-only"; exit 1
-          fi
-
-      - name: The image has no setuid or setgid files
-        run: |
-          set -eu
-          suid() { docker run --rm --user 0 --entrypoint /usr/bin/find "$1" / -xdev -perm /6000 -type f; }
-          base=$(sed -n 's/^FROM \(debian:[^ ]*\).*/\1/p' Dockerfile)
-          # Control: the same find does see the base image's setuid files.
-          [ -n "$(suid "$base")" ] || { echo "control: find saw no setuid files in $base"; exit 1; }
-          left=$(suid mintmark:ci)
-          [ -z "$left" ] || { echo "setuid or setgid files remain:"; echo "$left"; exit 1; }
+      # Hardening, shared with the release workflow: ssh-keygen signs read-only as uid 65532,
+      # the root cannot be written under --read-only, no setuid or setgid file, no git.
+      - name: The image is hardened
+        run: scripts/check-image.sh mintmark:ci
 
       # The test kit's minter in its hardened container (compose.yaml, section 7.4): set up as the
       # operator guide says, it mints with its token, and the files pass verify --base. Then what
@@ -287,6 +309,32 @@ jobs:
           scripts/install-tools.sh --prefix "$HOME/.local/bin"
           go build -o "$HOME/.local/bin/mintmark" ./cmd/mintmark
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The release target (what a release publishes) is the same hardened base plus the
+      # platform's binary from GoReleaser's build context layout; build it the same way from this
+      # commit's static binary and check it too. Its base layers come from the cache above.
+      - name: Lay out a release build context
+        run: |
+          set -eu
+          ctx="$RUNNER_TEMP/relctx"
+          mkdir -p "$ctx/linux/amd64"
+          CGO_ENABLED=0 go build -trimpath -o "$ctx/linux/amd64/mintmark" ./cmd/mintmark
+          cp Dockerfile "$ctx/"
+
+      - name: Build the release target
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/relctx
+          file: ${{ runner.temp }}/relctx/Dockerfile
+          target: release
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mintmark:release
+          cache-from: type=gha,scope=image
+
+      - name: The release target is hardened
+        run: scripts/check-image.sh mintmark:release
 
       - name: The kit's container mints, and its files verify
         run: |

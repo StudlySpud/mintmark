@@ -1,4 +1,4 @@
-# The deploy step, `mintmark render` (F71, F73)
+# The deploy step, `mintmark render`
 
 What a deploy host runs before starting its services: the checks it repeats against the keys pinned
 on the host, the host ledger ([ledger-format.md](ledger-format.md)), the `.env` it writes, and
@@ -75,12 +75,26 @@ The `.env` is owned by the user running `render`, so run it as the user that run
 Text: one line per file rendered (path, names, "new", "unchanged", "moved", "re-signed" (same content, other receipt or seal details), "rotated", "rotated (approved)",
 "accepted by hand"), one line per ledger entry this
 render marked absent ("gone from the repository (kept in the ledger as absent)"), one line per
-entry this run retired ("<NAME>  retired by its deletion approval: the name is free"), then
+entry this run retired ("<NAME>  retired by its deletion approval: the name is free"), one line
+per unused acceptance by hand it dropped (see below), then
 `wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
-"files":[...],"retired":[...],"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`.
+"files":[...],"retired":[...],"dropped_acceptances":[{"identity":...,"accepted_at":...}],
+"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`. A render that fails saves
+nothing, so its `retired` and `dropped_acceptances` are empty, except when only the `.env` could
+not be written: the ledger is saved then, and they say what it records.
+
+### Unused acceptances by hand are dropped
+
+An acceptance by hand (`mintmark ledger accept`) passes one exact change, once. A render whose
+scope covers that secret (its folder, and with `--service` its service or an `--include`d file)
+and does not find the accepted content, because the repository now holds other content or no such
+secret, drops it and prints `dropped an unused hand acceptance for <NAME> (accepted <time>)`.
+So an acceptance left over from a change that was abandoned cannot pass that content if it comes
+back later: that would need a fresh decision. A render that does not cover the secret leaves it
+alone. There is no time limit.
 Never a value.
 
-## `mintmark ledger accept` (F73 break glass)
+## `mintmark ledger accept` (break glass)
 
 ```text
 mintmark ledger accept --dir <folder> [--service <service> [--include <file> ...]]

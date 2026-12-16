@@ -1,0 +1,54 @@
+# The Mintmark GitHub Action: checks a repository's secret files in CI with one step.
+# It downloads exactly the Mintmark release you name, refuses it unless its keyless signature
+# comes from Mintmark's own release workflow at that tag and its checksum matches, then runs
+# `mintmark verify --base` against the pull request's base branch (or, on a push, the previous
+# commit). See docs/install/ci.md.
+#
+#   - uses: actions/checkout@<commit>
+#     with:
+#       fetch-depth: 0
+#   - uses: StudlySpud/mintmark@<commit> # vX.Y.Z
+#     with:
+#       version: vX.Y.Z
+name: Mintmark verify
+description: Check a repository's Mintmark secret files against their signed receipts, with a signature-checked Mintmark release.
+author: Mintmark
+
+inputs:
+  version:
+    description: The Mintmark release to run, exactly vX.Y.Z.
+    required: true
+  base:
+    description: A full ref (refs/remotes/origin/main) or full commit to compare with. Default, the pull request's base branch, or on a push the previous commit.
+    required: false
+    default: ""
+  path:
+    description: The repository root.
+    required: false
+    default: "."
+  token:
+    description: Token used only to download the release. Leave unset unless the Mintmark repository is private to you.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  result:
+    description: pass or fail.
+    value: ${{ steps.verify.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        # renovate: datasource=github-releases depName=sigstore/cosign
+        cosign-release: v3.1.6
+
+    - id: verify
+      shell: bash
+      env:
+        MM_VERSION: ${{ inputs.version }}
+        MM_BASE: ${{ inputs.base }}
+        MM_PATH: ${{ inputs.path }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/scripts/action-verify.sh"'

@@ -1,0 +1,7 @@
+# Goes to .github/CODEOWNERS. Change: @your-operator to the operator's GitHub user. Then turn on
+# "Require review from Code Owners" in the branch rule for main, or GitHub only requests the
+# review. /.github/ covers the workflows and this file itself.
+/.sops.yaml          @your-operator
+/.sops.yaml.sig      @your-operator
+/.mintmark/          @your-operator
+/.github/            @your-operator

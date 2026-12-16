@@ -1,5 +1,5 @@
 // Package serve is mintmark serve, the minter (product spec sections 4 to 6; contracts
-// mintmark-config.md and mint-api.md of specs/003-serve-mint-tokens). It holds no decryption key
+// mintmark-config.md and mint-api.md of docs/history/specs/003-serve-mint-tokens). It holds no decryption key
 // and decrypts nothing (invariant 1); it signs through ssh-keygen and never opens its signing
 // key (invariant 2).
 package serve
@@ -115,7 +115,7 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	}
 	// 2. SOPS's audit feature is out of scope.
 	if _, err := os.Lstat(auditFile); err == nil {
-		return nil, nil, fatalf("%s exists: SOPS's audit feature is not supported (section 10); remove it from the minter's filesystem", auditFile)
+		return nil, nil, fatalf("%s exists: SOPS's audit feature is not supported; remove it from the minter's filesystem", auditFile)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, fatalf("cannot check for %s: %v", auditFile, err)
 	}

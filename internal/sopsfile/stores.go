@@ -52,7 +52,7 @@ type Meta struct {
 	Path         string
 	Format       string
 	RecipientSet []string // the age recipients, sorted
-	ContentHash  string   // lowercase hex SHA-256 of the whole file (F72)
+	ContentHash  string   // lowercase hex SHA-256 of the whole file
 }
 
 // Metadata reads the SOPS metadata of a YAML, JSON, INI or binary SOPS file with SOPS's own

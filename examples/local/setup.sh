@@ -117,7 +117,7 @@ git -C "$repo" config user.email "kit@example.com"
 		echo "    age: '$(recipient "$h"),$op,$master'"
 	done
 } >"$repo/.sops.yaml"
-# mintmark sign adds serial and sops_config_sha256 (F86); repository names this repository.
+# mintmark sign adds serial and sops_config_sha256; repository names this repository.
 cat >"$repo/.mintmark/policy.yaml" <<POLICY
 repository: local/infra
 output:
@@ -139,7 +139,7 @@ hosts:
 POLICY
 printf '.env\n*.mintmark-tmp-*\n' >"$repo/.gitignore"
 printf '%s\n' '*.env.sops -text' '.env.sops -text' '*.sops.yaml -text' '*.sops.json -text' \
-	'*.mint -text' '*.seal -text' '*.accept -text' '*.delete -text' 'mintmark.index -text' >"$repo/.gitattributes"
+	'*.mint -text' '*.seal -text' '*.accept -text' '*.delete -text' 'mintmark.index -text' '*.sig -text' '.mintmark/** -text' >"$repo/.gitattributes"
 echo "mint-01 namespaces=\"mintmark/v1\" $(cat "$keys/minter-signing.pub")" >"$repo/.mintmark/allowed_signers"
 
 echo "== operator key trusted by the minter, each host and the repository"
@@ -245,10 +245,10 @@ mintmark verify --repo "$repo"
 echo
 echo "Done. To work in the kit: . $dir/env.sh && cd $repo"
 if [ "$tls" = 1 ]; then
-	echo "To mint: $dir/minter.sh start, then POST to https://127.0.0.1:8787/v1/mint with the token in $minter/token."
+	echo "To mint: $dir/minter.sh start, then mintmark mint --server https://127.0.0.1:8787 --ca-file $minter/tls/ca.crt, with MINTMARK_TOKEN from $minter/token (docs/getting-started.md)."
 	echo "To check it: curl --cacert $minter/tls/ca.crt https://127.0.0.1:8787/readyz"
 else
-	echo "To mint: $dir/minter.sh start, then POST to http://127.0.0.1:8787/v1/mint with the token in $minter/token."
+	echo "To mint: $dir/minter.sh start, then mintmark mint --server http://127.0.0.1:8787, with MINTMARK_TOKEN from $minter/token (docs/getting-started.md)."
 fi
 if [ "$loop" = 1 ]; then
 	echo

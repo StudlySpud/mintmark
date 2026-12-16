@@ -1,7 +1,7 @@
 # `mintmark token` and the token store
 
 The API tokens agents mint with, and the commands that issue, list, rotate and revoke them
-(product spec section 4.4, F19 to F24). Runbooks: the operator guide's "Issuing a token",
+Runbooks: the operator guide's "Issuing a token",
 "Rotating a token" and "Revoking a token".
 
 ## Commands
@@ -15,15 +15,15 @@ mintmark token rotate [--expires <dur> | --no-expiry] [--config <file>] [--polic
 mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 ```
 
-- `--name`: `^[a-z0-9][a-z0-9-]{0,62}$`, held by at most one token that is not revoked (F19). A
+- `--name`: `^[a-z0-9][a-z0-9-]{0,62}$`, held by at most one token that is not revoked. A
   name held: exit 1, naming the holder's id and `token rotate`. Once its token is revoked the name
   can be issued again; the new token has a new id, and ids are never reused.
 - `--hosts`: 1 to 256 host names, comma-separated, no spaces, no duplicates; each must be named
-  in the validly signed policy, loaded as `serve` loads it (F22). Unknown host:
+  in the validly signed policy, loaded as `serve` loads it. Unknown host:
   exit 1, `"host <h> is not in the signed policy; sign the policy change first"`. No valid policy:
   exit 1 with the loader's reason.
 - `--expires`: `<n>d`, `<n>h`, 1 hour to 3,650 days; default `365d`. `--no-expiry` and
-  `--expires` together: refused (F23).
+  `--expires` together: refused.
 - `create` prints, once:
 
   ```text
@@ -51,12 +51,12 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 - `revoke <id>`: marks it revoked with the time; an unknown id or an already-revoked token: exit 1.
 - `revoke --all`: lists the active tokens, asks `revoke all N tokens? [y/N]` (or `--yes`), revokes
   them all. With none active: says so, exit 0. Without a terminal and without `--yes`: exit 2,
-  nothing changed. Declined: exit 1, nothing changed. This is the emergency stop (F24).
+  nothing changed. Declined: exit 1, nothing changed. This is the emergency stop.
 - `create`, `rotate` and `revoke` refuse (exit 1) when run by a user other than the data directory's
   owner, the minter's user, since the files they wrote would be unreadable to the minter.
 - Exit codes: 0 done; 1 refused (name taken, unknown host, no valid policy, unknown or revoked
   id, store unreadable, wrong user); 2 bad flags or arguments.
-- Each command's `--help` names its runbook in the operator guide (F80).
+- Each command's `--help` names its runbook in the operator guide.
 
 ## `tokens.json`
 
@@ -74,7 +74,7 @@ store".
 
 Id: `tok_` + 22 characters from `[A-Za-z0-9]` (131 random bits, so no id ever repeats, even after a token store is lost and started again), unique. Secret: 32 bytes from `crypto/rand`,
 base64url without padding (43 characters). Token: `mmk_` + id + `_` + secret. `sha256`: hex of
-SHA-256 over the whole token string (F21).
+SHA-256 over the whole token string.
 
 ## `token-usage.json`
 

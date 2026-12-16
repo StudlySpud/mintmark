@@ -142,6 +142,9 @@ func runRender(args []string, stdout, stderr io.Writer) int {
 	for _, n := range res.Retired {
 		fmt.Fprintf(stdout, "  %s  retired by its deletion approval: the name is free\n", n)
 	}
+	for _, d := range res.Dropped {
+		fmt.Fprintf(stdout, "  dropped an unused hand acceptance for %s (accepted %s)\n", d.Identity, d.AcceptedAt)
+	}
 	fmt.Fprintf(stdout, "wrote %s (%d variables)\n", res.Out, res.Variables)
 	return render.ExitOK
 }

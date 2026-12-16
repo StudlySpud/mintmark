@@ -187,7 +187,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 			plan.Add("updatekeys", t.rel, kind)
 		}
 		if t.needsReseal() {
-			detail := "whole-file hash changes when re-keyed (F72)"
+			detail := "whole-file hash changes when re-keyed"
 			if t.resume {
 				detail = "finishing an interrupted re-key: the pending copy matches"
 			}
@@ -240,7 +240,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 	}
 	code := ClosingVerify(io, repo, true)
 	minterReminder(io, o.CheckMinter, policyPath, sopsPath)
-	fmt.Fprintln(io.Stdout, "Removed recipients can still decrypt the copies of these files in Git history (F67): if a key\n"+
+	fmt.Fprintln(io.Stdout, "Removed recipients can still decrypt the copies of these files in Git history: if a key\n"+
 		"was removed because it leaked, rotate the secrets it could read.")
 	return code
 }
@@ -250,7 +250,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 // unless the minter already has the local files. A minter that cannot be asked is a warning:
 // the re-key's own outcome does not depend on it.
 func minterReminder(io *IO, check func(policyPath, sopsPath string) (status.Report, error), policyPath, sopsPath string) {
-	remind := "\nThe minter still encrypts to the old recipients until it loads the new .sops.yaml (F82):\n" +
+	remind := "\nThe minter still encrypts to the old recipients until it loads the new .sops.yaml:\n" +
 		"deploy the merged files to the minter, which loads them within 30 seconds (or at once on\n" +
 		"SIGHUP), and check new receipts' recipients.\n" + status.Runbook
 	if check == nil {

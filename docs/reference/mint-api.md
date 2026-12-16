@@ -1,6 +1,6 @@
 # The minter's HTTP API
 
-What `mintmark serve` answers, exactly (product spec sections 4.7 and 5.1 to 5.4, N5, N6, N9).
+What `mintmark serve` answers, exactly.
 The health endpoints, `/healthz` and `/readyz`, are in [health-and-status.md](health-and-status.md);
 the log and audit lines each request produces in [audit-log.md](audit-log.md).
 
@@ -9,12 +9,12 @@ the log and audit lines each request produces in [audit-log.md](audit-log.md).
 | Method and path | Auth | Request slot | Notes |
 |---|---|---|---|
 | `POST /v1/mint` | Bearer token | yes | below |
-| `GET /v1/hosts` | Bearer token | yes | F35 |
-| `GET /v1/types` | Bearer token | yes | F36 |
+| `GET /v1/hosts` | Bearer token | yes | the hosts this token may mint for |
+| `GET /v1/types` | Bearer token | yes | the value types and their lengths |
 | `GET /v1/signing-key` | none | yes | |
-| `GET /v1/openapi.json` | none | yes | F37 |
-| `GET /healthz` | none | no | N13, [health-and-status.md](health-and-status.md) |
-| `GET /readyz` | none | no | N14, [health-and-status.md](health-and-status.md) |
+| `GET /v1/openapi.json` | none | yes | this API, as OpenAPI 3.1 |
+| `GET /healthz` | none | no | liveness, [health-and-status.md](health-and-status.md) |
+| `GET /readyz` | none | no | readiness, [health-and-status.md](health-and-status.md) |
 | anything else | | | `404`, empty body; a routed path with another method: `405`, empty body, `Allow` set |
 
 A deployment facing the internet forwards only `/v1/*`: `/healthz` and `/readyz` show the loaded
@@ -78,6 +78,59 @@ Every `429` has the detail `"too many requests; retry later"`.
 
 ## `POST /v1/mint`
 
+### Request body
+
+```json
+{
+  "host": "app-host-02",
+  "service": "myapp",
+  "secrets": [
+    { "name": "MYAPP_JWT_SECRET", "type": "base64", "bytes": 32, "rotation": "allowed",
+      "comment": "Signs login sessions. Changing it logs everyone out." },
+    { "name": "MYAPP_DB_PASSWORD", "type": "alphanumeric", "length": 32, "rotation": "allowed" },
+    { "name": "MYAPP_DATA_KEY", "type": "base64", "bytes": 32, "rotation": "forbidden",
+      "comment": "Encrypts stored files. Changing it makes them unreadable." }
+  ],
+  "dry_run": false
+}
+```
+
+Every rule must hold; any failure refuses the whole request:
+
+| Field | Rule |
+|---|---|
+| Body | `Content-Type: application/json`; at most 16 KiB; valid UTF-8; strict JSON parsing; unknown fields and duplicate keys refused |
+| `host` | exactly a host in the signed policy, and permitted for the token; host names match `^[a-z0-9][a-z0-9.-]{0,62}$` |
+| `service` | `^[a-z0-9][a-z0-9-]{0,62}$` |
+| `secrets` | 1 to 32 entries |
+| `name` | `^[A-Z][A-Z0-9_]{0,63}$`; unique within the request; not starting `SOPS_`; not ending with an unencrypted suffix (default `_unencrypted`); starting with the service prefix when the policy requires it (below) |
+| `type` | one of the value types below |
+| `bytes` / `length` | present for the types that take it, absent otherwise, within its bounds |
+| `comment` | optional; 1 to 200 characters; printable only (Unicode graphic characters and the ASCII space, no control or format characters such as bidirectional overrides), no leading or trailing space; written into the receipt, never into the encrypted file |
+| `rotation` | required on every secret: `allowed` or `forbidden` |
+| `dry_run` | optional boolean |
+
+The validated `host`, `service` and each `name` are the only request values that reach a file
+path. The minter never writes to the requester's repository or filesystem: the path is returned
+as data.
+
+### Value types
+
+Every value comes from the operating system's cryptographically secure random generator.
+
+| Type | Parameter | Bounds | Output |
+|---|---|---|---|
+| `base64` | `bytes` | 16 to 128 | standard base64 with padding |
+| `base64url` | `bytes` | 16 to 128 | URL-safe base64, no padding |
+| `hex` | `bytes` | 16 to 128 | lowercase hex |
+| `alphanumeric` | `length` | 16 to 128 | `A-Z a-z 0-9`, uniform (no modulo bias) |
+| `uuid` | none | none | UUID version 4 |
+
+No type produces a character that needs quoting in a dotenv file (`$`, quotes, spaces, `#`), so
+no value can be changed by Docker Compose's variable interpolation.
+
+### Processing
+
 Processing order, each step answering with the first failure (steps 1 and 2 sit inside the
 request order above, at its steps 5 and 7):
 
@@ -89,19 +142,19 @@ request order above, at its steps 5 and 7):
    step 8), no token can be checked, so every request with a token in the grammar gets step 2's
    `503 not_ready`: telling real callers the truth outweighs hiding from a stranger that the
    minter is broken.
-2. Not ready (6.3) → `503 not_ready`, detail `"the minter is not ready; see its log"`.
+2. Not ready (startup checks, [mintmark-config.md](mintmark-config.md)) → `503 not_ready`, detail `"the minter is not ready; see its log"`.
 3. `Content-Type` is exactly `application/json`, optionally `; charset=utf-8` (case-insensitive
    parameter name and value) → else `415 unsupported_media_type`.
 4. Body over 16,384 bytes → `413 too_large`.
 5. Body not valid UTF-8, not one JSON object, duplicate key at any depth, unknown field, wrong
    type, or trailing data → `400 invalid_request`, detail naming the JSON path (`secrets[2].name`)
    and the rule (`"unknown field"`, `"duplicate key"`, `"must be a string"`).
-6. Field rules of 5.2, in field order (`host`, `service`, then each secret in order: `name`,
+6. The field rules above, in field order (`host`, `service`, then each secret in order: `name`,
    `type`, `bytes`/`length`, `rotation`, `comment`) → `400 invalid_request` naming the path and
    the rule (`"must match ^[A-Z][A-Z0-9_]{0,63}$"`, `"must start with MYAPP_"`, `"duplicate
    name"`). Never the submitted value.
 7. `host` not in the policy, or not in the token's hosts → `403 host_not_permitted`, detail
-   `"host not permitted for this token"` (one response for both, F27). The same `403` when a
+   `"host not permitted for this token"` (one response for both, so a token cannot probe which hosts exist). The same `403` when a
    file's path would get other recipients than the host's (`.sops.yaml` gives the path a set
    other than the host's sample path's, or none): the recipients the policy check approved for
    the host are the only ones a file of it is encrypted to, whatever the service and names. The
@@ -113,16 +166,35 @@ request order above, at its steps 5 and 7):
 `request_id` is a random UUID v4 made at step 1 and present in every response body after
 routing, errors included, and in the log line.
 
-Service prefix (F64): with `require_service_prefix`, a name must start with the service in upper
+Service prefix: with `require_service_prefix`, a name must start with the service in upper
 case with `-` turned into `_`, followed by `_` (`myapp` → `MYAPP_`, `my-app` → `MY_APP_`).
 
 ### `201 Created`
 
-As 5.3. `signing_key_fingerprint` is `SHA256:` and the unpadded base64 of the public key's
+```json
+{
+  "request_id": "0b7d6c1e-...-3f2a",
+  "signing_key_fingerprint": "SHA256:...",
+  "files": [
+    {
+      "name": "MYAPP_JWT_SECRET",
+      "rotation": "allowed",
+      "path": "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops",
+      "file": "<the SOPS-encrypted dotenv file, as text>",
+      "receipt_path": "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops.mint",
+      "receipt": "<the receipt, as text>"
+    }
+  ]
+}
+```
+
+`files` has one entry per requested secret, in request order. The requester writes each `file`
+to its `path` and each `receipt` to its `receipt_path`, byte for byte; `mintmark mint` does this.
+`signing_key_fingerprint` is `SHA256:` and the unpadded base64 of the public key's
 SHA-256, as `ssh-keygen -l` prints it. `receipt_path` is `path` + `.mint`. `file` and `receipt`
 are the exact bytes to write, LF line endings, each ending with `\n`.
 
-### Dry run (F9)
+### Dry run
 
 `"dry_run": true` passes steps 1 to 7 and answers `200 OK`:
 
@@ -161,7 +233,7 @@ learns another host. A host a reload drops disappears at once.
 ```
 
 `path_template` is the policy's template with `{host}` filled in. `policy` and `sops_config` are
-the loaded files' SHA-256 and the names of the operator keys that signed them (F82);
+the loaded files' SHA-256 and the names of the operator keys that signed them;
 `sops_config` is `null` when no host takes its recipients from it. Every token holder sees the
 signer names, so name operator keys by role, not by email address.
 
@@ -175,7 +247,7 @@ signer names, so name operator keys by role, not by email address.
 ]}
 ```
 
-One entry per type of F3, in F3's order (`base64`, `base64url`, `hex`, `alphanumeric`, `uuid`).
+One entry per value type, in this order (`base64`, `base64url`, `hex`, `alphanumeric`, `uuid`).
 It is the same table `POST /v1/mint` validates against, so the two cannot disagree. `parameter`
 is `bytes`, `length` or `null`.
 
@@ -185,4 +257,21 @@ An OpenAPI 3.1 description of every route above, `application/json; charset=utf-
 the binary: the same file on every install, with relative paths only (no `servers` URL), so it
 holds nothing about a deployment. Its source is
 [internal/serve/openapi.json](../../internal/serve/openapi.json); a test fails if it differs from
-the router, the error codes of 5.4, or the request rules.
+the router, the error codes below, or the request rules.
+
+## Errors
+
+Errors are JSON, `{"error": "<code>", "detail": "<safe message>", "request_id": "..."}`. A detail
+may name the field that failed and the rule it broke. It never echoes a submitted value back,
+and never includes internal paths, stack traces or configuration.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_request` | Schema or validation failure |
+| 401 | `unauthorized` | Missing, malformed, unknown, expired or revoked token (one response for all) |
+| 403 | `host_not_permitted` | Host unknown, or not permitted for this token (one response for both) |
+| 413 | `too_large` | Body over the limit |
+| 415 | `unsupported_media_type` | Not JSON |
+| 429 | `rate_limited` | Over a rate limit; `Retry-After` set |
+| 500 | `internal` | Anything else; the detail is generic, the log has the cause |
+| 503 | `not_ready` | No valid signed policy, or configuration or signing key unavailable |

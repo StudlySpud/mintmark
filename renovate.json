@@ -5,47 +5,112 @@
     "helpers:pinGitHubActionDigests"
   ],
   "automerge": false,
+  "vulnerabilityAlerts": {
+    "labels": [
+      "security"
+    ],
+    "automerge": false
+  },
+  "osvVulnerabilityAlerts": true,
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Tool versions pinned in scripts/install-tools.sh (sops, age, govulncheck). Their SHA-256 sums are pinned by a person, so CI fails until someone has checked them.",
-      "managerFilePatterns": ["/^scripts/install-tools\\.sh$/"],
+      "description": "Tool versions pinned in scripts/install-tools.sh (sops, age, govulncheck, and the release tools GoReleaser, Syft, cosign, Trivy and gitleaks). Their SHA-256 sums are pinned by a person, so CI fails until someone has checked them.",
+      "managerFilePatterns": [
+        "/^scripts/install-tools\\.sh$/"
+      ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( extractVersion=(?<extractVersion>\\S+))?\\n[A-Z_]+_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The cosign release the GitHub Action (action.yml) installs to check release signatures.",
+      "managerFilePatterns": [
+        "/^action\\.yml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+cosign-release: (?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Images the workflows' setup actions would otherwise pull by a moving tag (BuildKit, QEMU's binfmt), pinned by digest.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n[^\\n]*?:(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ]
     }
   ],
   "packageRules": [
     {
       "description": "The SOPS Go module and the sops command line always move together (product spec N10).",
-      "matchPackageNames": ["github.com/getsops/sops/v3", "getsops/sops"],
+      "matchPackageNames": [
+        "github.com/getsops/sops/v3",
+        "getsops/sops"
+      ],
       "groupName": "sops"
     },
     {
       "description": "The Dockerfile's base images, pinned by digest, in one pull request a month (product spec N10).",
-      "matchManagers": ["dockerfile"],
+      "matchManagers": [
+        "dockerfile"
+      ],
       "pinDigests": true,
       "groupName": "container base images",
-      "schedule": ["* 0-3 1 * *"]
+      "schedule": [
+        "* 0-3 1 * *"
+      ]
     },
     {
       "description": "A base image bump that only moves its digest (same tag, rebuilt upstream) merges automatically once CI passes (product spec N10). Tag changes still wait for a person.",
-      "matchManagers": ["dockerfile"],
-      "matchUpdateTypes": ["digest", "pinDigest"],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest"
+      ],
       "automerge": true
     },
     {
       "description": "The golang builder image moves with go.mod's toolchain directive in one pull request, so TestDockerfile_GoMatchesToolchain holds on every update. Listed after the base-image rule so it wins for golang.",
-      "matchDepNames": ["golang"],
+      "matchDepNames": [
+        "golang"
+      ],
       "groupName": "go toolchain"
     },
     {
       "description": "go.mod's toolchain directive only, not its go directive (the minimum Go version), joins the golang image's pull request.",
-      "matchManagers": ["gomod"],
-      "matchDepNames": ["go"],
-      "matchDepTypes": ["toolchain"],
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchDepTypes": [
+        "toolchain"
+      ],
       "groupName": "go toolchain",
-      "schedule": ["* 0-3 1 * *"]
+      "schedule": [
+        "* 0-3 1 * *"
+      ]
+    },
+    {
+      "description": "cosign in the install script and in the Action move together, so releases are signed and checked with the same version.",
+      "matchDepNames": [
+        "sigstore/cosign"
+      ],
+      "groupName": "cosign"
+    },
+    {
+      "description": "QEMU's binfmt image is tagged qemu-vX.Y.Z, which Renovate's docker versioning would not read as a version.",
+      "matchDepNames": [
+        "tonistiigi/binfmt"
+      ],
+      "versioning": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ]
 }

@@ -1,5 +1,5 @@
 // Package policy parses the operator-signed policy (policy.yaml) and applies its checks (F38,
-// F62), exactly as specs/002-operator-signed-policy/contracts/policy-format.md fixes them.
+// F62), exactly as docs/reference/policy-format.md fixes them.
 // `mintmark policy check`, `sign`, `rekey`, `move`, `verify` and, from milestone 4, the minter all
 // use this package, so they always agree.
 package policy

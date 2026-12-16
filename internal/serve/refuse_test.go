@@ -143,7 +143,7 @@ func TestMint_F27_UnknownHostSameAsUnpermitted(t *testing.T) {
 		if want == "" {
 			want = string(got)
 		} else if string(got) != want {
-			t.Errorf("%s: %s differs from %s (F27)", body, got, want)
+			t.Errorf("%s: %s differs from %s", body, got, want)
 		}
 	}
 }

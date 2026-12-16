@@ -95,7 +95,7 @@ func TestVerify_US4_3_F67_RecipientLinesRewritten(t *testing.T) {
 		s = replaceLine(replaceLine(s, a+"=", a+"="+vb), b+"=", b+"="+va)
 		return replaceLine(replaceLine(s, ra+"=", ra+"="+wb), rb+"=", rb+"="+wa)
 	})
-	expectFail(t, f.verify("--base", "change"), CheckRotation, p, "recipient", "F67")
+	expectFail(t, f.verify("--base", "change"), CheckRotation, p, "recipient")
 }
 
 func TestVerify_US4_4_F69_MoveToAnotherHost(t *testing.T) {
@@ -168,7 +168,7 @@ func TestVerify_US4_6_F82_MinterHasOldSopsYAML(t *testing.T) {
 	f.r.Git("add", ".sops.yaml")
 
 	res := f.verify("--base", "change")
-	expectFail(t, res, CheckRecipients, p, "missing: ", "hint: these are the recipients the previous .sops.yaml", "F82")
+	expectFail(t, res, CheckRecipients, p, "missing: ", "hint: these are the recipients the previous .sops.yaml")
 
 	t.Run("no hint for other causes", func(t *testing.T) {
 		g := newFixture(t)

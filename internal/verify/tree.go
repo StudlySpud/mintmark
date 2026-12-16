@@ -132,6 +132,47 @@ func loadCommitTree(c *gitread.Commit) (*tree, error) {
 	return t, nil
 }
 
+// loadStagedTree reads every file in Git's index from the object store, with the same bound as
+// the working tree (verify --staged, issue #11). The working tree is never read.
+func loadStagedTree(root string) (*tree, error) {
+	files, err := gitread.StagedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	t := newTree()
+	err = gitread.ReadStaged(root, files, sopsfile.MaxFileSize, func(f gitread.File, ct gitread.Content) error {
+		if f.Mode == gitread.Symlink {
+			t.add(&entry{path: f.Path, symlink: true, target: string(ct.Head)}, gitread.Content{})
+			return nil
+		}
+		t.add(&entry{path: f.Path}, ct)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	t.sort()
+	return t, nil
+}
+
+// readWorkFile reads a file of the change being checked: from the working tree as readTrustFile
+// does, or with --staged from the index. A file that is not there is fs.ErrNotExist either way.
+func readWorkFile(root string, staged *tree, rel string, limit int64) ([]byte, error) {
+	if staged == nil {
+		return readTrustFile(root, rel, limit)
+	}
+	e := staged.files[rel]
+	switch {
+	case e == nil:
+		return nil, fmt.Errorf("%s is not in the index: %w", rel, fs.ErrNotExist)
+	case e.symlink:
+		return nil, fmt.Errorf("%s is a symbolic link; it must be a regular file", rel)
+	case int64(len(e.data)) > limit:
+		return nil, fmt.Errorf("%s is larger than %d KiB", rel, limit>>10)
+	}
+	return e.data, nil
+}
+
 // readBounded reads a working-tree file as ReadAll reads one from Git: its first
 // sopsfile.MaxFileSize+1 bytes at most and, for a longer file, its last sopsfile.MaxFileSize bytes.
 func readBounded(p string, size int64) (gitread.Content, error) {

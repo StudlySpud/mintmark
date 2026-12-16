@@ -51,7 +51,7 @@ func TestServe_F24_RevokeNextRequest(t *testing.T) {
 		t.Fatalf("revoke: exit %d\n%s", res.Code, res.Stderr)
 	}
 	if authenticated(t, m, tok) {
-		t.Fatal("a revoked token was accepted on the next request (F24)")
+		t.Fatal("a revoked token was accepted on the next request")
 	}
 	if !authenticated(t, m, other) {
 		t.Fatal("revoking one token refused another")
@@ -73,7 +73,7 @@ func TestServe_F24_RevokeAllSurvivesRestart(t *testing.T) {
 	}
 	for _, tok := range []string{a, b} {
 		if authenticated(t, m, tok) {
-			t.Fatal("a token was accepted after revoke --all (F24)")
+			t.Fatal("a token was accepted after revoke --all")
 		}
 	}
 	if code := m.Stop(); code != 0 {
@@ -102,14 +102,14 @@ func TestServe_F23_Expired(t *testing.T) {
 	expiring := f.storeToken("agent-soon", func(t *tokens.Token) { t.Expires = &soon })
 	m := f.start()
 	if authenticated(t, m, past) {
-		t.Error("an expired token was accepted (F23)")
+		t.Error("an expired token was accepted")
 	}
 	if !authenticated(t, m, expiring) {
 		t.Fatal("a token not yet expired was refused")
 	}
 	time.Sleep(time.Until(soon) + 100*time.Millisecond)
 	if authenticated(t, m, expiring) {
-		t.Error("a token was accepted after it expired (F23)")
+		t.Error("a token was accepted after it expired")
 	}
 }
 

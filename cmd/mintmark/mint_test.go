@@ -296,3 +296,52 @@ func TestMint_Review3_M2_L2_L3(t *testing.T) {
 		t.Error("something was written")
 	}
 }
+
+// TestMint_Issue41_IdentityExists: a secret moved to another folder still has its identity
+// (minted for this host, this name): minting the name again for the host is refused before
+// anything is sent, with --replace too, naming the file and the runbook, in text and JSON; a
+// receipt that does not parse is left to verify (FR-029, contract ledger-and-mint.md).
+func TestMint_Issue41_IdentityExists(t *testing.T) {
+	e := newMintEnv(t)
+	wantCode(t, e.mint(t, twoSecrets...), exitOK, "mint")
+	moved := "hosts/app-host-02/secrets/other/MYAPP_DATA_KEY.env.sops"
+	if err := os.MkdirAll(e.repo.Path("hosts/app-host-02/secrets/other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"", ".mint"} {
+		if err := os.Rename(e.repo.Path(svc2+"MYAPP_DATA_KEY.env.sops"+s), e.repo.Path(moved+s)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := len(e.minter.LogLinesOf("mint"))
+	one := []string{"--host", "app-host-02", "--service", "myapp", "--secret", "MYAPP_DATA_KEY:hex:32", "--rotation", "forbidden"}
+
+	for _, args := range [][]string{one, append([]string{"--replace"}, one...), append([]string{"--dry-run"}, one...)} {
+		res := e.mint(t, args...)
+		wantCode(t, res, exitCannotRun, strings.Join(args, " "))
+		wantOut(t, res, "refusal", "mintmark mint: MYAPP_DATA_KEY already exists for app-host-02 in "+moved+" (moved there)",
+			`hint: choose a new name and map it in compose: see docs/operator-guide.md, "Reusing a name a secret moved away from"`,
+			"nothing was sent to the minter")
+	}
+	var d struct {
+		Result string `json:"result"`
+		Error  struct {
+			Code string `json:"code"`
+			Path string `json:"path"`
+			Name string `json:"name"`
+		} `json:"error"`
+	}
+	res := e.mint(t, append([]string{"--json"}, one...)...)
+	if res.code != exitCannotRun || json.Unmarshal([]byte(res.stdout), &d) != nil || d.Result != "invalid" ||
+		d.Error.Code != "identity_exists" || d.Error.Path != moved || d.Error.Name != "MYAPP_DATA_KEY" {
+		t.Fatalf("--json: exit %d\n%s", res.code, res.all())
+	}
+	if n := len(e.minter.LogLinesOf("mint")); n != events {
+		t.Errorf("a refused mint reached the minter (%d mint events, was %d)", n, events)
+	}
+
+	// A new name passes, whatever an unparseable receipt beside it says.
+	e.repo.WriteFile(svc2+"junk.env.sops.mint", []byte("mintmark/v1\nname: MYAPP_DATA_KEY_2\nminted_for: app-host-02\n"))
+	two := []string{"--host", "app-host-02", "--service", "myapp", "--secret", "MYAPP_DATA_KEY_2:hex:32", "--rotation", "forbidden"}
+	wantCode(t, e.mint(t, two...), exitOK, "a new name")
+}

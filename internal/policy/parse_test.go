@@ -15,18 +15,18 @@ const example = f86Keys + `output:
   path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
   unencrypted_suffixes: ["_unencrypted"]     # names ending with these are refused
 
-require_service_prefix: true                # names must start with SERVICE_ (F64)
+require_service_prefix: true                # names must start with SERVICE_
 
 sops_config_file: /repo/.sops.yaml          # needed only by hosts using sops_config
 
-allow_classic_recipients: false            # classic X25519 keys refused (F66)
+allow_classic_recipients: false            # classic X25519 keys refused
 
-operator_recipients:                       # the operator's own age public keys (F68)
+operator_recipients:                       # the operator's own age public keys
   - age1pq1examplepcxxxxxxxx               # workstation
   - age1pq1examplemasterxxxx               # offline master key
 operator_recipient_check: error            # or warn
 
-hosts:                                     # no two may have identical recipients (F74)
+hosts:                                     # no two may have identical recipients
   app-host-01:
     recipients: sops_config
   app-host-02:

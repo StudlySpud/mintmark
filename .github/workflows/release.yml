@@ -1,0 +1,211 @@
+# Cuts a release when a version tag is pushed (docs/releasing.md; milestone 7, research R7).
+#
+#   gate     the tag is vMAJOR.MINOR.PATCH on main, the version has CHANGELOG notes, and its
+#            image tag does not exist yet (a version is never reused once anything was published).
+#   release  GoReleaser builds the binaries, packages and SBOMs, signs checksums.txt keylessly,
+#            pushes and signs the image, and creates the GitHub release as a DRAFT. The image's
+#            Syft SBOM is attached as a signed attestation. Then everything is checked as a user
+#            would check it, from the draft's own downloads and the registry, and only then is
+#            the draft published (as a pre-release below 1.0.0). A failure leaves a draft nobody
+#            sees, never a release that looks complete.
+#
+# Signatures are keyless (Sigstore): the certificate names this workflow at this tag, which is
+# the identity the Action, the install guides and the check below all pin. Every action is pinned
+# by commit; GoReleaser, Syft and cosign come from scripts/install-tools.sh at pinned versions and
+# checksums. Runs only for version tags, so ordinary pushes cost nothing here.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is a version on main, with release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vMAJOR.MINOR.PATCH: nothing is released"; exit 1; }
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main ||
+            { echo "::error::$TAG is not on main: nothing is released"; exit 1; }
+          scripts/release-notes.sh "$TAG" >/dev/null
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: The version's image does not exist yet
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_API: users/studlyspud/packages/container/mintmark
+        run: |
+          set -eu
+          # Fails closed: a registry error is not taken for "unused" (scripts/image-tag-state.sh).
+          state=$(scripts/image-tag-state.sh "ghcr.io/studlyspud/mintmark:$TAG")
+          if [ "$state" != absent ]; then
+            echo "::error::ghcr.io/studlyspud/mintmark:$TAG already exists. A version is never reused once its image is pushed: release the next patch version (docs/releasing.md)."
+            exit 1
+          fi
+
+  release:
+    needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # create the draft release and publish it
+      packages: write # push the image
+      id-token: write # keyless signing
+    env:
+      TAG: ${{ github.ref_name }}
+      IMAGE: ghcr.io/studlyspud/mintmark
+      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # a release builds from nothing
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          # The image the action would pull as "latest" and run privileged, pinned (Renovate raises it).
+          # renovate: datasource=docker depName=tonistiigi/binfmt
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The image the action would pull by a moving tag, pinned (Renovate raises it).
+          # renovate: datasource=docker depName=moby/buildkit
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the pinned release tools
+        run: |
+          scripts/install-tools.sh --release-tools --prefix "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build, sign and upload a draft release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_API: users/studlyspud/packages/container/mintmark
+        run: |
+          set -eu
+          # Checked again here, in the job that pushes: "Re-run failed jobs" re-runs this job but
+          # not the gate, and GoReleaser pushes the image before it uploads the draft.
+          state=$(scripts/image-tag-state.sh "$IMAGE:$TAG")
+          if [ "$state" != absent ]; then
+            echo "::error::$IMAGE:$TAG already exists: this version's image was pushed by an earlier run. Never reuse it: release the next patch version (docs/releasing.md, When a release fails)."
+            exit 1
+          fi
+          scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+          goreleaser release --clean --release-notes "$RUNNER_TEMP/notes.md"
+
+      - name: Attach the image's SBOM as a signed attestation
+        run: |
+          set -eu
+          digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $IMAGE:$TAG"; exit 1; }
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+          syft scan "registry:$IMAGE@$digest" -o "spdx-json=$RUNNER_TEMP/image.spdx.json"
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/image.spdx.json" "$IMAGE@$digest"
+
+      - name: Check the draft as a user would
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          chk="$RUNNER_TEMP/check"; mkdir -p "$chk"; cd "$chk"
+          v=${TAG#v}
+          # A draft is not found by its tag, so find it in the list and fetch its assets by id.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id")
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::no single draft release for $TAG"; exit 1; }
+          echo "RELEASE_ID=$id" >> "$GITHUB_ENV"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"' > assets
+          # Every asset is downloaded and checked: each file is in checksums.txt and matches it,
+          # and checksums.txt names nothing the draft lacks.
+          while read -r aid name; do
+            [[ "$aid" =~ ^[0-9]+$ && "$name" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::unexpected asset: $aid $name"; exit 1; }
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > "$name"
+          done < assets
+          [ -s checksums.txt ] && [ -s checksums.txt.sigstore.json ] || { echo "::error::the draft has no checksums.txt or its signature"; exit 1; }
+          cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+            --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
+          sha256sum --check --strict checksums.txt
+          while read -r _ name; do
+            case "$name" in checksums.txt | checksums.txt.sigstore.json) continue ;; esac
+            awk '{ print $2 }' checksums.txt | grep -qxF "$name" || { echo "::error::$name is not in checksums.txt"; exit 1; }
+          done < assets
+          for os in linux darwin; do for arch in amd64 arm64; do
+            [ -f "mintmark_${v}_${os}_${arch}.tar.gz" ] || { echo "::error::no $os/$arch archive"; exit 1; }
+          done; done
+          for f in "mintmark_${v}_amd64.deb" "mintmark_${v}_arm64.deb" "mintmark-${v}-1.x86_64.rpm" "mintmark-${v}-1.aarch64.rpm"; do
+            [ -f "$f" ] || { echo "::error::the draft has no $f"; exit 1; }
+          done
+          tar -xzf "mintmark_${v}_linux_amd64.tar.gz" mintmark
+          got=$(./mintmark version --json)
+          [ "$(echo "$got" | jq -r .version)" = "$TAG" ] || { echo "::error::binary reports $got"; exit 1; }
+          [ "$(echo "$got" | jq -r .commit)" = "$GITHUB_SHA" ] || { echo "::error::binary reports $got"; exit 1; }
+          cosign verify "$IMAGE@$DIGEST" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null
+          cosign verify-attestation --type spdxjson "$IMAGE@$DIGEST" \
+            --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null
+          # Only the version's own tag exists: no floating tag (N21).
+          for floating in latest "${v%%.*}" "${v%.*}"; do
+            state=$("$GITHUB_WORKSPACE/scripts/image-tag-state.sh" "$IMAGE:$floating")
+            [ "$state" = absent ] || { echo "::error::floating tag $IMAGE:$floating exists"; exit 1; }
+          done
+
+      - name: The published image is hardened
+        run: |
+          set -eu
+          # Each platform's image is checked (arm64 runs under QEMU, set up above).
+          for platform in linux/amd64 linux/arm64; do
+            pd=$(docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{json .Manifest}}' |
+              jq -r --arg p "$platform" '.manifests[] | select((.platform.os + "/" + .platform.architecture) == $p) | .digest')
+            [[ "$pd" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no $platform image in $IMAGE@$DIGEST"; exit 1; }
+            docker pull --platform "$platform" "$IMAGE@$pd"
+            scripts/check-image.sh "$IMAGE@$pd" "$platform"
+          done
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          pre=false
+          [[ "$TAG" == v0.* ]] && pre=true
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -F prerelease="$pre" >/dev/null
+          echo "Published $TAG (pre-release: $pre), image $IMAGE:$TAG@$DIGEST"

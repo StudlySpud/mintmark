@@ -1,4 +1,4 @@
-# The secrets index, `mintmark.index` (F81, check 11)
+# The secrets index, `mintmark.index` (verify's check 11)
 
 One file per folder of secrets listing each secret file under it with its content hash, so a
 deploy tool that watches files sees a rotation. `mintmark index`, `mint`, `move`, `rekey`,
@@ -11,7 +11,7 @@ myapp/MYAPP_JWT_SECRET.env.sops 41d0...
 
 - One line per secret file (any SOPS file: minted, sealed or hand-written, any format) under the
   index's folder, at any depth: the path relative to that folder with `/` separators, one space,
-  the content hash (F65 for a dotenv file; SHA-256 of the whole file otherwise), LF.
+  the content hash (for a dotenv file, as a receipt's [content hash](secret-file.md); SHA-256 of the whole file otherwise), LF.
 - Sorted bytewise by path. No header, comments, blank lines or trailing spaces. An empty folder
   gives an empty file. UTF-8, at most 1 MiB.
 - A file's index is the one in its nearest ancestor folder. An index inside the

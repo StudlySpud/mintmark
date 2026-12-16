@@ -2,6 +2,7 @@ package operator
 
 import (
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"os"
 	"path"
 	"path/filepath"
@@ -81,7 +82,7 @@ func firstCommitted(commit *gitread.Commit, rel string, rdata []byte, since time
 		"     you which version is live, and so which one to restore.\n"+
 		"  3. Last resort: rotate the secret for real with mintmark mint --replace (a forbidden one needs\n"+
 		"     an approval), and update what it protects.\n"+
-		"Runbook: docs/operator-guide.md, \"Replacing the minter's signing key\". Nothing was written.", s, rel)
+		runbook.See(runbook.ReplacingSigningKey)+" Nothing was written.", s, rel)
 	switch {
 	case !ok:
 		return in, Failed("%s.mint, as it is here, is not in the history of %s: nothing shows it reached %s\n"+

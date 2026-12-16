@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	"os"
 	"path/filepath"
@@ -317,6 +318,9 @@ type outputError struct {
 	Code   string `json:"code"`
 	Detail string `json:"detail"`
 	Hint   string `json:"hint"`
+	// Path and Name are the existing secret file and its name, for identity_exists only.
+	Path string `json:"path,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // mintRun is one run's output state.
@@ -324,6 +328,8 @@ type mintRun struct {
 	stdout, stderr io.Writer
 	json           bool
 	out            mintOutput
+	// errPath and errName go into the JSON error of an identity_exists refusal.
+	errPath, errName string
 }
 
 // fail ends a run: the error and its hint on stderr, or the JSON document with them.
@@ -336,7 +342,7 @@ func (m *mintRun) fail(code int, result, errCode, detail, hint string) int {
 		if m.out.Index == nil {
 			m.out.Index = []string{}
 		}
-		m.out.Error = &outputError{Code: errCode, Detail: detail, Hint: hint}
+		m.out.Error = &outputError{Code: errCode, Detail: detail, Hint: hint, Path: m.errPath, Name: m.errName}
 		writeJSON(m.stdout, m.out)
 		return code
 	}
@@ -448,6 +454,9 @@ func runMint(args []string, stdout, stderr io.Writer) int {
 				"replacing a secret is a rotation: give --replace to do it deliberately. Nothing was sent")
 		}
 	}
+	if code := m.identityExists(co, req, replace.value); code != exitOK {
+		return code
+	}
 
 	warn()
 	resp, err := caller.Mint(context.Background(), req)
@@ -498,6 +507,44 @@ func runMint(args []string, stdout, stderr io.Writer) int {
 			"the files are written but the secrets index is not current: run mintmark index <the host's\nsecrets folder>, then mintmark verify, before committing")
 	}
 	return m.done(resp, written, idx, co)
+}
+
+// identityExists refuses, before anything is sent, a secret whose identity (this host and name)
+// a receipt in the checkout already has, unless the request is --replace of that very file (#41).
+// Another secret with the same identity, such as one moved to another host's folder, would be a
+// second receipt for one secret, which verify refuses after the values were minted.
+func (m *mintRun) identityExists(co client.Checkout, req *client.MintRequest, replace bool) int {
+	var names []string
+	for _, s := range req.Secrets {
+		names = append(names, s.Name)
+	}
+	holders, err := client.Holders(co.Root, req.Host, names)
+	if err != nil {
+		return m.fail(exitCannotRun, "invalid", "invalid", fmt.Sprintf("cannot list the checkout's files: %v", err), "give --repo the top of the Git checkout the secrets belong in")
+	}
+	for _, h := range holders {
+		target := ""
+		if co.Policy != nil {
+			target = mint.Path(co.Policy, req.Host, req.Service, h.Name)
+		}
+		// The file the request would write is the existing check's to judge: refused without
+		// --replace, rotated with it, "would replace" in a dry run. Without a checkout policy its
+		// place is the minter's to say: only a plain mint is refused here, and verify judges the
+		// rest.
+		if target == h.Path || (target == "" && (replace || req.DryRun)) {
+			continue
+		}
+		detail := fmt.Sprintf("%s already exists for %s in %s", h.Name, req.Host, h.Path)
+		hint := "choose a new name and map it in compose: see " + runbook.Ref(runbook.ReusingAMovedName)
+		if target != "" {
+			detail += " (moved there)"
+		} else {
+			hint = "to rotate it, give --replace; to keep it and add another, " + hint
+		}
+		m.errPath, m.errName = h.Path, h.Name
+		return m.fail(exitCannotRun, "invalid", "identity_exists", detail, hint+"\nnothing was sent to the minter")
+	}
+	return exitOK
 }
 
 // mintHosts reads the minter's host list for a new index's place; tests replace it.
@@ -626,9 +673,9 @@ func refusalHint(rf *client.Refused) string {
 		if rf.NoToken {
 			return "no token was sent: set MINTMARK_TOKEN or --token-file, or have your platform add the\nAuthorization header"
 		}
-		return "the token is missing, malformed, unknown, expired or revoked: ask the minter's operator for a\nworking one"
+		return "the token is missing, malformed, unknown, expired or revoked: ask the minter's operator for a\nworking one. For the operator: " + runbook.See(runbook.IssuingAToken, runbook.RotatingAToken)
 	case 403:
-		return "this token may not mint for that host: mintmark mint --list-hosts shows the hosts it may"
+		return "this token may not mint for that host: mintmark mint --list-hosts shows the hosts it may.\nFor the operator: " + runbook.See(runbook.IssuingAToken, runbook.AddingAHost)
 	case 413, 415:
 		return "the request was not what the minter accepts: mint fewer secrets per call"
 	case 429:
@@ -648,7 +695,7 @@ func (m *mintRun) badResponse(err error) int {
 		check = bad.Check
 	}
 	return m.fail(exitBadResponse, "bad_response", check, "the minter's answer failed the "+check+" check, so nothing was written: "+detail,
-		"do not retry blindly: this can mean the minter has not loaded the current .sops.yaml or policy,\nor that something between you and it changed the answer. Tell the minter's operator")
+		"do not retry blindly: this can mean the minter has not loaded the current .sops.yaml or policy,\nor that something between you and it changed the answer. Tell the minter's operator. "+runbook.See(runbook.UpdatingTheMinter))
 }
 
 // done prints the summary or the JSON document.

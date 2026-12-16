@@ -69,7 +69,7 @@ func TestMint_F4_OneFilePerSecret(t *testing.T) {
 			t.Fatalf("file %d does not parse strictly: %v", i, err)
 		}
 		if len(p.Variables) != 1 || p.Variables[0] != fl.Name {
-			t.Errorf("file %d holds %v, want only %s (F4)", i, p.Variables, fl.Name)
+			t.Errorf("file %d holds %v, want only %s", i, p.Variables, fl.Name)
 		}
 		if !strings.HasSuffix(fl.File, "\n") || strings.Contains(fl.File, "\r") || !strings.HasSuffix(fl.Receipt, "\n") {
 			t.Errorf("file %d: not LF-terminated LF-only text", i)
@@ -113,7 +113,7 @@ func TestMint_F3_DecryptsToRequestedTypeAndSize(t *testing.T) {
 				t.Fatalf("%s decrypts to %d variables", fl.Name, len(vals))
 			}
 			if !check[fl.Name](v) {
-				t.Errorf("%s: the value (%d characters, withheld) is not of the requested type and size (F3)", fl.Name, len(v))
+				t.Errorf("%s: the value (%d characters, withheld) is not of the requested type and size", fl.Name, len(v))
 			}
 		}
 	}
@@ -130,7 +130,7 @@ func TestMint_F10_FreshValues(t *testing.T) {
 	va := testkit.DecryptValues(t, []byte(a.Files[0].File), f.hostKey)["MYAPP_KEY"]
 	vb := testkit.DecryptValues(t, []byte(b.Files[0].File), f.hostKey)["MYAPP_KEY"]
 	if va == vb || a.Files[0].File == b.Files[0].File || a.RequestID == b.RequestID {
-		t.Fatal("a second mint repeated a value, a file or a request id (F10)")
+		t.Fatal("a second mint repeated a value, a file or a request id")
 	}
 }
 

@@ -8,19 +8,56 @@ import (
 	"testing"
 )
 
-// TestDockerfile_BasesPinned_N10: every FROM names a tag and a full sha256 digest, so a build is
-// reproducible and a base changes only through a reviewed pull request (N10, research R9).
+// TestDockerfile_BasesPinned_N10: every FROM of an outside image names a tag and a full sha256
+// digest, so a build is reproducible and a base changes only through a reviewed pull request
+// (N10, research R9). A FROM naming an earlier stage of the same Dockerfile pulls nothing.
 func TestDockerfile_BasesPinned_N10(t *testing.T) {
-	from := regexp.MustCompile(`(?m)^FROM\s+(\S+)`)
+	from := regexp.MustCompile(`(?m)^FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$`)
 	pinned := regexp.MustCompile(`^[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 	ms := from.FindAllStringSubmatch(readFile(t, "Dockerfile"), -1)
 	if len(ms) < 2 {
-		t.Fatalf("found %d FROM lines, want the two stages of research R9", len(ms))
+		t.Fatalf("found %d FROM lines, want at least the builder and the Debian base", len(ms))
 	}
+	stages := map[string]bool{}
+	outside := 0
 	for _, m := range ms {
+		if stages[m[1]] {
+			continue
+		}
+		outside++
 		if !pinned.MatchString(m[1]) {
 			t.Errorf("FROM %s is not pinned by tag and sha256 digest", m[1])
 		}
+		if m[2] != "" {
+			stages[m[2]] = true
+		}
+	}
+	if outside != 2 {
+		t.Errorf("found %d outside base images, want 2 (golang and debian)", outside)
+	}
+}
+
+// TestDockerfile_ReleaseTarget_M7: the published image (target release) and the source-built
+// one (target final, the default, last) are the shared hardened base plus exactly one COPY of
+// the binary, so hardening is written once and both images run the same way (research R6).
+// Neither adds a tool: the image is not a CI tool (clarify Q1 of milestone 7).
+func TestDockerfile_ReleaseTarget_M7(t *testing.T) {
+	s := readFile(t, "Dockerfile")
+	rel := strings.Index(s, "\nFROM base AS release\n")
+	fin := strings.Index(s, "\nFROM base AS final\n")
+	if rel < 0 || fin < 0 || fin < rel {
+		t.Fatal("want stages `FROM base AS release` then `FROM base AS final`, final last")
+	}
+	release := strings.TrimSpace(s[rel+len("\nFROM base AS release\n") : fin])
+	final := strings.TrimSpace(s[fin+len("\nFROM base AS final\n"):])
+	if release != "ARG TARGETPLATFORM\nCOPY ${TARGETPLATFORM}/mintmark /mintmark" {
+		t.Errorf("release stage must only copy the platform's release binary, got:\n%s", release)
+	}
+	if final != "COPY --from=build /out/mintmark /mintmark" {
+		t.Errorf("final stage must only copy the built binary, got:\n%s", final)
+	}
+	if strings.Contains(s, " git") || strings.Contains(s, "install -y --no-install-recommends openssh-client git") {
+		t.Error("the image installs git: it is the minter only, not a CI tool")
 	}
 }
 
@@ -47,11 +84,12 @@ func TestDockerfile_GoMatchesToolchain(t *testing.T) {
 // and starts mintmark serve (N23).
 func TestDockerfile_FinalStage_N8(t *testing.T) {
 	s := readFile(t, "Dockerfile")
-	i := strings.LastIndex(s, "\nFROM ")
-	if i < 0 {
-		t.Fatal("no FROM")
+	i := strings.Index(s, "\nFROM debian:")
+	j := strings.Index(s, "\nFROM base AS release\n")
+	if i < 0 || j < i {
+		t.Fatal("no Debian base stage before the release stage")
 	}
-	final := s[i:]
+	final := s[i:j] // the shared base, which both images are (TestDockerfile_ReleaseTarget_M7)
 	for _, want := range []string{
 		"FROM debian:", "-slim@sha256:", "apt-get install -y --no-install-recommends openssh-client",
 		"rm -rf /var/lib/apt/lists/*", "--uid 65532", "USER 65532:65532",
@@ -95,7 +133,7 @@ func TestRenovate_BaseImagesGrouped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Automerge == nil || *cfg.Automerge {
-		t.Error("renovate.json does not turn automerge off by default (N10)")
+		t.Error("renovate.json does not turn automerge off by default")
 	}
 	bases, image, tool := -1, -1, -1
 	imageGroup, toolGroup := "", ""

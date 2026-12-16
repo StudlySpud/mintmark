@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"net/http"
 	"sync"
 	"time"
@@ -42,7 +43,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, c client, 
 	if t != nil {
 		stored = t.SHA256
 	}
-	matches := tokens.Matches(tok, stored) // one comparison, also for an unknown id (N4)
+	matches := tokens.Matches(tok, stored) // one comparison, also for an unknown id
 	now := time.Now()
 	switch {
 	case t == nil:
@@ -75,7 +76,7 @@ func (s *Server) noteStore(err error) {
 	case err != nil && err.Error() != s.storeErr:
 		s.storeErr = err.Error()
 		s.log.Warn("token_store_unreadable", F("reason", s.storeErr),
-			F("action", "see docs/operator-guide.md, \"Recovering an unreadable token store\": after restoring a backup, revoke again every token revoked since it was taken; the minter reads the store again on the next request"))
+			F("action", "see "+runbook.Ref(runbook.RecoveringTokenStore)+": after restoring a backup, revoke again every token revoked since it was taken; the minter reads the store again on the next request"))
 	case err == nil && s.storeErr != "":
 		s.storeErr = ""
 		s.log.Info("token_store_readable")
