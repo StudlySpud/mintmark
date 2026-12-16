@@ -64,6 +64,11 @@ frozen, so the frozen record and the as-built documentation agree.
 - Q: When should a pending hand acceptance in the host ledger stop counting if it is never used
   (#40)? → A: The next render whose scope covers that secret and does not find the accepted
   content drops it. No time-based expiry.
+- Operator direction for the documentation (not a question): day 1 must be simple, frictionless
+  and quick to learn, with all the safety and contingency depth there to fall back on, because
+  that depth is what makes it trustworthy. The guides and the links between them shape this: a
+  fast onboarding path covering only the everyday flow, and every "in this scenario" runbook and
+  reference findable at the moment it is needed, never front-loaded (FR-040 to FR-043).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -413,6 +418,20 @@ recorded; `v0.1.0` exists and installs.
 - **FR-020**: Requirement numbers MUST be removed from every document outside `docs/history/`,
   keeping any meaning that depended on them.
 - **FR-021**: No document may offer a script that installs whatever a server sends.
+- **FR-040**: The documentation MUST have one day-1 path, linked first from the README, that takes
+  a new operator from nothing to a first secret minted, verified and deployed (on the local test
+  kit, then on a real host) covering only the everyday flow: install, mint, verify, render. It
+  MUST NOT require reading any contingency runbook, and it links out to depth only as
+  "if you need it" pointers.
+- **FR-041**: The operator guide MUST open with an *If this happens* index keyed by what the user
+  sees (a symptom, a CI failure, a refusal, an error message), each entry linking to the one
+  runbook or reference section that answers it; every runbook is reachable from it.
+- **FR-042**: Every refusal or error that has a runbook MUST name it in its message (the guide's
+  path and the runbook's heading), as operator commands' `--help` already does; a test MUST fail
+  when a message names a heading the guide does not have.
+- **FR-043**: Every install guide and the day-1 path MUST end with "where to go next" links (the
+  everyday commands' reference, the *If this happens* index), so depth is one link away and never
+  inline.
 
 **Phase 3: promised pieces**
 
@@ -506,6 +525,10 @@ recorded; `v0.1.0` exists and installs.
 - **SC-009**: An agent given only the skill, a token and an app's documentation completes the
   mint-to-commit loop on the local test kit with `verify` passing.
 - **SC-010**: The full-history secret scan has a recorded verdict for every match.
+- **SC-012**: A newcomer following only the day-1 path, with no other reading, mints, verifies
+  and deploys a first secret on the local test kit in under 30 minutes.
+- **SC-013**: Every error message and CI refusal a user can hit, and every runbook, is reachable
+  from the *If this happens* index in one step.
 - **SC-011**: The build, vet and full test suite pass, and the required checks pass on the
   milestone's pull request.
 
