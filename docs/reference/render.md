@@ -79,7 +79,9 @@ entry this run retired ("<NAME>  retired by its deletion approval: the name is f
 per unused acceptance by hand it dropped (see below), then
 `wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
 "files":[...],"retired":[...],"dropped_acceptances":[{"identity":...,"accepted_at":...}],
-"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`.
+"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`. A render that fails saves
+nothing, so its `retired` and `dropped_acceptances` are empty, except when only the `.env` could
+not be written: the ledger is saved then, and they say what it records.
 
 ### Unused acceptances by hand are dropped
 

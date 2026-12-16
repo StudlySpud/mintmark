@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -357,7 +358,43 @@ func StagedFiles(dir string) ([]File, error) {
 		}
 		files = append(files, File{Path: path, Mode: mode, OID: fields[1]})
 	}
-	return files, nil
+	return dropIntentToAdd(dir, files)
+}
+
+// emptyBlob is the object ID of the empty blob, SHA-1 and SHA-256.
+var emptyBlob = map[string]bool{
+	"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391":                         true,
+	"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813": true,
+}
+
+// dropIntentToAdd leaves out paths added with git add -N (intent to add): they are in the index
+// with the empty blob, but the next commit does not hold them (phase 4 review L1). Such a path is
+// new, so it is neither in HEAD nor, as Git counts intent-to-add entries by default, among the
+// staged changes; a real empty file is in one or the other.
+func dropIntentToAdd(dir string, files []File) ([]File, error) {
+	if !slices.ContainsFunc(files, func(f File) bool { return emptyBlob[f.OID] }) {
+		return files, nil
+	}
+	keep := map[string]bool{}
+	staged, err := run(dir, nil, "diff", "--cached", "--name-only", "-z", "--no-renames", "--ita-invisible-in-index", "--no-ext-diff")
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range strings.Split(string(staged), "\x00") {
+		keep[p] = true
+	}
+	if unborn, err := Unborn(dir); err != nil {
+		return nil, err
+	} else if !unborn {
+		head, err := run(dir, nil, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD")
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range strings.Split(string(head), "\x00") {
+			keep[p] = true
+		}
+	}
+	return slices.DeleteFunc(files, func(f File) bool { return emptyBlob[f.OID] && !keep[f.Path] }), nil
 }
 
 // ReadStaged reads index files' contents from the object store, as ReadAll does for a commit.

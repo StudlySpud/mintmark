@@ -102,7 +102,8 @@ func (r *Result) fail(code int, check, p, hint, format string, a ...any) *Result
 		r.Result = "error"
 	}
 	r.Failure = &Failure{Check: check, Path: p, Detail: fmt.Sprintf(format, a...), Hint: hint}
-	r.Files = []File{}
+	// Nothing was saved, so nothing was dropped, retired or marked absent (phase 4 review L2).
+	r.Files, r.Retired, r.Dropped, r.Absent = []File{}, []string{}, []Dropped{}, nil
 	return r
 }
 
@@ -251,8 +252,12 @@ func Render(ctx context.Context, o Options) *Result {
 		return r.fail(ExitCannotRun, "ledger", o.Ledger, "", "cannot write the ledger %s: %v (nothing was written)", o.Ledger, err)
 	}
 	if err := writeEnvFn(o.Out, env); err != nil {
-		return r.fail(ExitCannotRun, "out", o.Out, "fix the cause and render again: the ledger already records this render, the .env is the previous one",
+		// The ledger is saved: what it dropped and retired stands, and is still reported.
+		retired, dropped, absent := r.Retired, r.Dropped, r.Absent
+		r.fail(ExitCannotRun, "out", o.Out, "fix the cause and render again: the ledger already records this render, the .env is the previous one",
 			"cannot write %s: %v", o.Out, err)
+		r.Retired, r.Dropped, r.Absent = retired, dropped, absent
+		return r
 	}
 	return r
 }

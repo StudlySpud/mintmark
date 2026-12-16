@@ -89,6 +89,27 @@ func TestVerify_Staged_ReadsTheIndexNotTheWorkingTree(t *testing.T) {
 		f.r.WriteFile(".mintmark/allowed_signers", []byte("not a key\n"))
 		expectOK(t, f.verify("--staged"), 1)
 	})
+	t.Run("intent to add is not committed", func(t *testing.T) {
+		f := newFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		for _, commit := range []bool{false, true} { // before the first commit, and after one
+			if commit {
+				f.r.Commit("base")
+			}
+			p := host1 + "draft.env.sops"
+			f.r.WriteFile(p, []byte("not encrypted yet\n"))
+			f.r.Git("add", "-A")
+			f.r.Git("rm", "--cached", "--quiet", p)
+			f.r.Git("add", "-N", p)
+			expectOK(t, f.verify("--staged"), 1)
+			// A real empty file, staged, is in the commit and is checked.
+			f.r.WriteFile(p, nil)
+			f.r.Git("add", p)
+			expectFail(t, f.verify("--staged"), CheckPairing, p)
+			f.remove(p)
+			f.r.Git("rm", "--cached", "--quiet", p)
+		}
+	})
 	t.Run("staged deletion", func(t *testing.T) {
 		f := newFixture(t)
 		p := f.mint("MYAPP_JWT_SECRET", testkit.Fields{})

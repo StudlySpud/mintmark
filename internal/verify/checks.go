@@ -29,7 +29,7 @@ const (
 )
 
 const lineEndingsHint = `Git probably converted the line endings when it checked the file out (core.autocrlf).
-Add these lines to .gitattributes so Git never converts secret files and receipts:
+Add these lines to .gitattributes so Git never converts secret files, receipts and trust files:
   *.env.sops -text
   .env.sops -text
   *.mint -text
@@ -39,6 +39,8 @@ Add these lines to .gitattributes so Git never converts secret files and receipt
   *.sops.yaml -text
   *.sops.json -text
   mintmark.index -text
+  *.sig -text
+  .mintmark/** -text
 then check the files out again.`
 
 // checker runs the checks over one tree.

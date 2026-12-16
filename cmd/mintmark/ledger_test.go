@@ -461,6 +461,29 @@ func TestRender_Issue40_UnusedHandAcceptanceDropped(t *testing.T) {
 			t.Fatalf("render of its service: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
 		}
 	})
+	t.Run("not saved when the render fails", func(t *testing.T) {
+		e := newRenderHost(t)
+		refusedThenAccepted(t, e, name)
+		// A hand-written file under another rule defining the same name fails the render at
+		// its duplicate-name step, after the drop: nothing is saved, so nothing is reported.
+		_, other := testkit.NewAgeKey(t, true)
+		e.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/app-host-01/extra/`, Age: []string{e.h.Recipient, other}},
+			testkit.Rule{PathRegex: `^hosts/app-host-01/`, Age: []string{e.h.Recipient}})
+		testkit.SignFile(t, e.r, ".sops.yaml", e.op.Signer(), testkit.NSSops)
+		e.sealed(t, renderDir+"/extra/dup.env.sops", name)
+		var j struct {
+			Result  string            `json:"result"`
+			Dropped []json.RawMessage `json:"dropped_acceptances"`
+			Retired []string          `json:"retired"`
+		}
+		res := e.render(t, "--json")
+		if res.Code != 1 || json.Unmarshal(res.Stdout, &j) != nil || j.Result != "refused" || j.Dropped == nil || len(j.Dropped) != 0 || j.Retired == nil {
+			t.Fatalf("failed render --json: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if n := pending(t, e); n != 1 {
+			t.Errorf("%d acceptances, want the one kept", n)
+		}
+	})
 	t.Run("used", func(t *testing.T) {
 		e := newRenderHost(t)
 		e.mint(t, "alpha", name, "forbidden")

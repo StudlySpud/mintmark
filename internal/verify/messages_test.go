@@ -23,7 +23,8 @@ func expectFail(t *testing.T, res testkit.Result, check, path string, mentions .
 	if len(lines) < 2 || !strings.HasPrefix(lines[1], "  ") || strings.TrimSpace(lines[1]) == "" {
 		t.Errorf("no explanation after the FAILED line:\n%s", res.Stdout)
 	}
-	if check == CheckLineEndings && !strings.Contains(string(res.Stdout), "*.env.sops -text") {
+	if check == CheckLineEndings && (!strings.Contains(string(res.Stdout), "*.env.sops -text") ||
+		!strings.Contains(string(res.Stdout), "*.sig -text") || !strings.Contains(string(res.Stdout), ".mintmark/** -text")) {
 		t.Errorf("line-endings failure without the .gitattributes fix:\n%s", res.Stdout)
 	}
 	for _, m := range mentions {
