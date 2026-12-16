@@ -397,6 +397,11 @@ recorded; `v0.1.0` exists and installs.
 - **FR-018**: `docs/install/` MUST hold `workstation.md`, `ci.md`, `minter.md`, `deploy-host.md`
   and `agent.md`, each ending in a check that the install works, each explaining how to check
   the download, and each covering access while the repository is private (decision 3).
+  `agent.md` MUST cover preloading `mintmark` into a cloud agent environment such as Claude Code
+  on the web: a setup script that downloads the pinned release and checks its checksum (and
+  signature) before installing it, the read-only token while the repository is private, the
+  agent's `MINTMARK_TOKEN` as an environment secret, and allowing the minter's hostname in the
+  environment's network policy.
 - **FR-019**: The operator guide MUST hold runbooks only; setup material moves to the install
   guides.
 - **FR-020**: Requirement numbers MUST be removed from every document outside `docs/history/`,
@@ -406,7 +411,9 @@ recorded; `v0.1.0` exists and installs.
 **Phase 3: promised pieces**
 
 - **FR-022**: `skills/mintmark/SKILL.md` MUST cover everything F56 lists, in the Agent Skills
-  format, and be tested as F57 describes against the local test kit.
+  format, and be tested as F57 describes against the local test kit. It MUST tell agents to mint
+  with `mintmark mint` and never by calling the minter's API directly, since the client's local
+  checks (FR-029, response checking, the secrets index) only run there.
 - **FR-023**: `examples/integration/` MUST provide a CI workflow (using the Action), CODEOWNERS,
   `.gitattributes`, `.gitignore`, a Komodo stack, a plain deploy script and a pre-commit hook,
   each with a line saying where it goes and what to change.
@@ -429,7 +436,9 @@ recorded; `v0.1.0` exists and installs.
 - **FR-029**: `mintmark mint` MUST check the checkout, before sending anything to the minter, for
   a secret whose `(minted_for, name)` matches one it is about to mint other than by `--replace`,
   and refuse with a non-zero exit that names the existing file and the fix (a new name mapped in
-  compose, as the operator guide describes) (#41).
+  compose, as the operator guide describes) (#41). This is an early, convenience check: a
+  requester that calls the minter's API directly skips it, and CI (`mintmark verify`) remains the
+  point that enforces it.
 
 **Phase 5: tidy and release**
 
