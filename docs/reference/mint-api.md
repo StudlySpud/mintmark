@@ -78,6 +78,59 @@ Every `429` has the detail `"too many requests; retry later"`.
 
 ## `POST /v1/mint`
 
+### Request body
+
+```json
+{
+  "host": "app-host-02",
+  "service": "myapp",
+  "secrets": [
+    { "name": "MYAPP_JWT_SECRET", "type": "base64", "bytes": 32, "rotation": "allowed",
+      "comment": "Signs login sessions. Changing it logs everyone out." },
+    { "name": "MYAPP_DB_PASSWORD", "type": "alphanumeric", "length": 32, "rotation": "allowed" },
+    { "name": "MYAPP_DATA_KEY", "type": "base64", "bytes": 32, "rotation": "forbidden",
+      "comment": "Encrypts stored files. Changing it makes them unreadable." }
+  ],
+  "dry_run": false
+}
+```
+
+Every rule must hold; any failure refuses the whole request:
+
+| Field | Rule |
+|---|---|
+| Body | `Content-Type: application/json`; at most 16 KiB; valid UTF-8; strict JSON parsing; unknown fields and duplicate keys refused |
+| `host` | exactly a host in the signed policy, and permitted for the token; host names match `^[a-z0-9][a-z0-9.-]{0,62}$` |
+| `service` | `^[a-z0-9][a-z0-9-]{0,62}$` |
+| `secrets` | 1 to 32 entries |
+| `name` | `^[A-Z][A-Z0-9_]{0,63}$`; unique within the request; not starting `SOPS_`; not ending with an unencrypted suffix (default `_unencrypted`); starting with the service prefix when the policy requires it (below) |
+| `type` | one of the value types below |
+| `bytes` / `length` | present for the types that take it, absent otherwise, within its bounds |
+| `comment` | optional; 1 to 200 characters; printable only (Unicode graphic characters and the ASCII space, no control or format characters such as bidirectional overrides), no leading or trailing space; written into the receipt, never into the encrypted file |
+| `rotation` | required on every secret: `allowed` or `forbidden` |
+| `dry_run` | optional boolean |
+
+The validated `host`, `service` and each `name` are the only request values that reach a file
+path. The minter never writes to the requester's repository or filesystem: the path is returned
+as data.
+
+### Value types
+
+Every value comes from the operating system's cryptographically secure random generator.
+
+| Type | Parameter | Bounds | Output |
+|---|---|---|---|
+| `base64` | `bytes` | 16 to 128 | standard base64 with padding |
+| `base64url` | `bytes` | 16 to 128 | URL-safe base64, no padding |
+| `hex` | `bytes` | 16 to 128 | lowercase hex |
+| `alphanumeric` | `length` | 16 to 128 | `A-Z a-z 0-9`, uniform (no modulo bias) |
+| `uuid` | none | none | UUID version 4 |
+
+No type produces a character that needs quoting in a dotenv file (`$`, quotes, spaces, `#`), so
+no value can be changed by Docker Compose's variable interpolation.
+
+### Processing
+
 Processing order, each step answering with the first failure (steps 1 and 2 sit inside the
 request order above, at its steps 5 and 7):
 
@@ -89,14 +142,14 @@ request order above, at its steps 5 and 7):
    step 8), no token can be checked, so every request with a token in the grammar gets step 2's
    `503 not_ready`: telling real callers the truth outweighs hiding from a stranger that the
    minter is broken.
-2. Not ready (6.3) → `503 not_ready`, detail `"the minter is not ready; see its log"`.
+2. Not ready (startup checks, [mintmark-config.md](mintmark-config.md)) → `503 not_ready`, detail `"the minter is not ready; see its log"`.
 3. `Content-Type` is exactly `application/json`, optionally `; charset=utf-8` (case-insensitive
    parameter name and value) → else `415 unsupported_media_type`.
 4. Body over 16,384 bytes → `413 too_large`.
 5. Body not valid UTF-8, not one JSON object, duplicate key at any depth, unknown field, wrong
    type, or trailing data → `400 invalid_request`, detail naming the JSON path (`secrets[2].name`)
    and the rule (`"unknown field"`, `"duplicate key"`, `"must be a string"`).
-6. Field rules of 5.2, in field order (`host`, `service`, then each secret in order: `name`,
+6. The field rules above, in field order (`host`, `service`, then each secret in order: `name`,
    `type`, `bytes`/`length`, `rotation`, `comment`) → `400 invalid_request` naming the path and
    the rule (`"must match ^[A-Z][A-Z0-9_]{0,63}$"`, `"must start with MYAPP_"`, `"duplicate
    name"`). Never the submitted value.
@@ -118,7 +171,26 @@ case with `-` turned into `_`, followed by `_` (`myapp` → `MYAPP_`, `my-app` �
 
 ### `201 Created`
 
-As 5.3. `signing_key_fingerprint` is `SHA256:` and the unpadded base64 of the public key's
+```json
+{
+  "request_id": "0b7d6c1e-...-3f2a",
+  "signing_key_fingerprint": "SHA256:...",
+  "files": [
+    {
+      "name": "MYAPP_JWT_SECRET",
+      "rotation": "allowed",
+      "path": "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops",
+      "file": "<the SOPS-encrypted dotenv file, as text>",
+      "receipt_path": "hosts/app-host-02/secrets/myapp/MYAPP_JWT_SECRET.env.sops.mint",
+      "receipt": "<the receipt, as text>"
+    }
+  ]
+}
+```
+
+`files` has one entry per requested secret, in request order. The requester writes each `file`
+to its `path` and each `receipt` to its `receipt_path`, byte for byte; `mintmark mint` does this.
+`signing_key_fingerprint` is `SHA256:` and the unpadded base64 of the public key's
 SHA-256, as `ssh-keygen -l` prints it. `receipt_path` is `path` + `.mint`. `file` and `receipt`
 are the exact bytes to write, LF line endings, each ending with `\n`.
 

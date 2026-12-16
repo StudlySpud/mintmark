@@ -12,7 +12,7 @@ in the [operator guide](../operator-guide.md).
   an unreadable or unparseable input).
 - **Repository**: commands that work on a repository take `--repo <dir>` (default: current
   directory), which must be the top of a Git checkout, as for `verify`. They never run a Git
-  command that writes, and never commit (section 4.15).
+  command that writes, and never commit.
 - **Policy**: `--policy <file>`, else `MINTMARK_POLICY`, else `.mintmark/policy.yaml`. The path
   used is printed first. `verify` is the exception: it never reads `MINTMARK_POLICY`
   ([verify.md](verify.md)).
@@ -30,7 +30,7 @@ in the [operator guide](../operator-guide.md).
   terminal; `--yes` skips the question; without a terminal and without `--yes` they refuse before
   changing anything; `--dry-run` shows the plan, changes nothing and exits 0.
 - **Closing check**: commands that change secret files end by running `verify` on the repository
-  (without `--base`) and printing its verdict (section 4.15).
+  (without `--base`) and printing its verdict.
 - **Output** names files, hosts, variable names, recipients and fingerprints; never a value
  .
 - **`--help`** names the runbook in the operator guide for the command.

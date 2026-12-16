@@ -25,9 +25,9 @@ Line 1 is exactly `mintmark/v1`. Then the field lines, **in this order**, each w
 | # | Key | Required | Value |
 |---|---|---|---|
 | 1 | `content_sha256` | yes | 64 lowercase hex characters: the file's content hash ([secret-file.md](secret-file.md)) |
-| 2 | `name` | yes | `^[A-Z][A-Z0-9_]{0,63}$`, not starting `SOPS_`, not ending `_unencrypted` (section 5.2) |
+| 2 | `name` | yes | `^[A-Z][A-Z0-9_]{0,63}$`, not starting `SOPS_`, not ending `_unencrypted` |
 | 3 | `service` | yes | `^[a-z0-9][a-z0-9-]{0,62}$` |
-| 4 | `minted_for` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, a host name (section 5.2) |
+| 4 | `minted_for` | yes | `^[a-z0-9][a-z0-9.-]{0,62}$`, a host name |
 | 5 | `rotation` | yes | `allowed` or `forbidden` |
 | 6 | `requester` | yes | `^[a-z0-9][a-z0-9-]{0,62}$`, the token's name |
 | 7 | `requester_id` | yes | `^tok_[A-Za-z0-9]{22}$`, the token's id, never reused |

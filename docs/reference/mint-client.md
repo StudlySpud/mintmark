@@ -20,8 +20,8 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
   `Authorization` header. A token file must hold one line, the token; anything else is a
   usage error that never prints the file's content.
 - `--ca-file`, else `MINTMARK_CA_FILE`: PEM certificates added to the system's.
-- Plain HTTP: research R3. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
-- `--secret` and `--comment` follow section 5.2's rules exactly; `TYPE` and `SIZE` as
+- Plain HTTP is refused except to a loopback address, unless `MINTMARK_ALLOW_HTTP=1`. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
+- `--secret` and `--comment` follow the [request rules](mint-api.md#request-body) exactly; `TYPE` and `SIZE` as
   `GET /v1/types` lists them (`hex:32`, `base64:32`, `alphanumeric:32`, ...); SIZE omitted is 32
   (bytes for base64, base64url and hex; characters for alphanumeric), the client's own default,
   which `--list-types` shows; uuid takes no SIZE. `--rotation allowed|forbidden` sets every secret; `--rotation NAME=...` one; a
@@ -31,7 +31,7 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
 
 ## Steps
 
-1. Parse and check locally (section 5.2 rules, duplicates, the service-name prefix rule is the minter's to judge
+1. Parse and check locally (the request rules, duplicates, the service-name prefix rule is the minter's to judge
    and is not repeated). Any failure: exit 2, nothing sent.
 2. Unless `--replace`: refuse (exit 2, nothing sent) when a target path already holds a file,
    the paths taken from the checkout's own `.mintmark/policy.yaml` template when it has one

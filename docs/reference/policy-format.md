@@ -52,7 +52,7 @@ trailing `/`. `{host}` and `{service}` each fill a whole segment.
 
 ### `hosts`
 
-Each key is a host name, `^[a-z0-9][a-z0-9.-]{0,62}$` (section 5.2). Each value is a mapping with
+Each key is a host name, `^[a-z0-9][a-z0-9.-]{0,62}$`. Each value is a mapping with
 exactly one key, `recipients`, whose value is either:
 
 - the string `sops_config`: recipients come from `.sops.yaml`; or
@@ -138,4 +138,33 @@ ssh-keygen -Y verify -f .mintmark/operator_signers \
 
 ## Example
 
-As in product spec section 6.2.
+As the operator writes it; `mintmark sign` adds `serial` and `sops_config_sha256` when it signs.
+
+```yaml
+repository: acme/infra                     # this repository, as its Git host names it
+output:
+  path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
+  unencrypted_suffixes: ["_unencrypted"]   # names ending with these are refused
+
+require_service_prefix: true               # names must start with SERVICE_
+
+sops_config_file: /repo/.sops.yaml         # needed only by hosts using sops_config
+
+allow_classic_recipients: false            # classic X25519 keys refused
+
+operator_recipients:                       # the operator's own age public keys
+  - age1pq1examplepcxxxxxxxx...            # workstation
+  - age1pq1examplemasterxxxx...            # offline master key
+operator_recipient_check: error            # or warn
+
+hosts:                                     # no two may have identical recipients
+  app-host-01:
+    recipients: sops_config
+  app-host-02:
+    recipients: sops_config
+  lab-host:
+    recipients:
+      - age1pq1examplepublickeyxxxxxxxx...  # a real one is about 1,960 characters
+      - age1pq1examplepcxxxxxxxx...
+      - age1pq1examplemasterxxxx...
+```

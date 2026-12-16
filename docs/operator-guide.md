@@ -180,7 +180,7 @@ How the minter is reached, watched and recorded. The configuration keys are in
 repository with the signed policy and `.sops.yaml`, the configuration and the TLS pair. Most
 tools replace a file with a new one (Git, editors, certificate renewers), and under a
 single-file Docker mount the container keeps seeing the old file, so a reload never sees the
-change. Section 7.4 of the product spec mounts the repository read-only at `/repo` and the
+change. The compose entry in [install/minter.md](install/minter.md) mounts the repository read-only at `/repo` and the
 configuration directory at `/config`. The minter can read everything in that checkout, which
 by design is ciphertext and public files: keep it clean, with no rendered `.env` or other
 plaintext left in it.
@@ -357,8 +357,8 @@ The same events are on the minter's log at any log level. Back up `audit.jsonl` 
 
 ## First setup
 
-**When:** adopting Mintmark in a repository that keeps SOPS-encrypted secrets (product spec
-section 8.1, steps 2 to 4, and pinning your key on each host).
+**When:** adopting Mintmark in a repository that keeps SOPS-encrypted secrets, up to pinning
+your key on each host.
 
 **You need:** your operator key; an age identity that is (or will be) an operator recipient;
 push access to the repository and the ability to merge a change that fails CI.
@@ -423,7 +423,7 @@ that, CI checks everything against the keys the base branch holds.
 
 5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
    (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
-   naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
+   naming you for `.sops.yaml`, `.mintmark/` and the CI workflows.
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
    repository:
@@ -434,8 +434,8 @@ that, CI checks everything against the keys the base branch holds.
 
    Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
 
-7. **Start the minter and trust your key on it.** Deploy the container as in section 7.4 of the
-   product spec, with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
+7. **Start the minter and trust your key on it.** Deploy the container as in
+   [install/minter.md](install/minter.md), with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
    Docker and Komodo show the container unhealthy until the minter is ready (warnings do not
    count). The test kit's `compose.yaml` is a working example. It starts, generates its signing key, and stays **not ready** until it trusts an operator key:
 
@@ -1096,7 +1096,7 @@ values), and `mintmark verify --base refs/heads/main --repository <owner>/<name>
 
 ## Issuing a token
 
-**When:** an agent or a person needs to mint secrets for one or more hosts (product spec 4.4).
+**When:** an agent or a person needs to mint secrets for one or more hosts.
 
 **You need:** shell access to the minter's container or host, and a validly signed policy there
 that names every host the token is for.

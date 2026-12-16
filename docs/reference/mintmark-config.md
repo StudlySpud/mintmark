@@ -14,7 +14,7 @@ mintmark serve [--config <file>] [--policy <file>] [--sops-config <file>] [--dat
 
 - `--config`: default `$MINTMARK_CONFIG`, else `/config/mintmark.yaml`.
 - `--policy`: default `/config/policy.yaml`; its signature is `<policy>.sig`. The reference
-  compose entry (product spec 7.4) mounts the repository at `/repo` and passes
+  compose entry ([install/minter.md](../install/minter.md)) mounts the repository at `/repo` and passes
   `--policy /repo/.mintmark/policy.yaml`. (`MINTMARK_POLICY`
   is a workstation variable, and `serve` does not read it.)
 - `--data-dir`: default `/data`.

@@ -161,11 +161,15 @@ func TestDocs_RelativeLinksResolve(t *testing.T) {
 // the feature specs, outside docs/history/.
 func TestDocs_NoRequirementNumbersOrOldSpecLinks(t *testing.T) {
 	reqNum := regexp.MustCompile(`\b[FN][0-9]{1,2}\b`)
+	specRef := regexp.MustCompile(`(?i)product spec|\bsection [0-9]+(\.[0-9]+)?\b`)
 	for _, rel := range userDocs(t) {
 		raw := readFile(t, rel)
 		for i, l := range strings.Split(withoutFences(raw), "\n") {
 			if m := reqNum.FindString(l); m != "" {
 				t.Errorf("%s:%d: requirement number %s: say what it means instead", rel, i+1, m)
+			}
+			if m := specRef.FindString(l); m != "" {
+				t.Errorf("%s:%d: %q points into the frozen product spec: say it here or link the doc that does", rel, i+1, m)
 			}
 		}
 		for _, old := range []string{"product-spec.md", "](specs/", "](../specs/", "](../../specs/"} {
