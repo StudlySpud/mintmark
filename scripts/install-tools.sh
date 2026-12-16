@@ -82,9 +82,10 @@ amd64) sops_sha256=$SOPS_SHA256_LINUX_AMD64 age_sha256=$AGE_SHA256_LINUX_AMD64 ;
 arm64) sops_sha256=$SOPS_SHA256_LINUX_ARM64 age_sha256=$AGE_SHA256_LINUX_ARM64 ;;
 esac
 
-for cmd in curl sha256sum tar; do
+for cmd in curl sha256sum; do
 	command -v "$cmd" >/dev/null || die "$cmd is required"
 done
+$sops_only || command -v tar >/dev/null || die "tar is required"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -108,7 +109,7 @@ fi
 if $sops_only; then
 	case ":$PATH:" in
 	*":$prefix:"*) ;;
-	*) echo "note: $prefix is not on PATH; mintmark render runs sops by name, so add it to PATH" ;;
+	*) echo "note: $prefix is not on PATH; mintmark render runs sops by name, so if render runs on this host, add it to PATH (for Komodo, the Periphery container's PATH, as the operator guide shows)" ;;
 	esac
 	exit 0
 fi

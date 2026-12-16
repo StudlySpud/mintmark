@@ -371,8 +371,9 @@ mintmark render --dir .. --service myapp --out mintmark.env
 ```
 
 `--dir` is the host's folder and `--service` keeps other apps' secrets out. Add `mintmark.env` as
-an additional env file with tracking off (Komodo keeps its own `.env` for the stack's
-Environment), track `../secrets/mintmark.index` so a new or rotated secret redeploys the stack,
+an additional env file with tracking off: a tracked env file is read and stored by Komodo and
+shown in its UI, which would put every decrypted value there. (Komodo keeps its own `.env` for the
+stack's Environment, passed last, so set no minted name there.) Track `../secrets/mintmark.index` so a new or rotated secret redeploys the stack,
 and list `mintmark.env` and `*.mintmark-tmp-*` in `.gitignore`. `mintmark`, `sops` (on `PATH`),
 the pinned keys, the ledger and the host's age key are mounted into the Periphery container; the
 operator guide's [Deploying with render](docs/operator-guide.md#deploying-with-render) has the

@@ -515,10 +515,12 @@ policy: [Updating the minter after a re-key](#updating-the-minter-after-a-re-key
 Once the change above is merged, set the host up to deploy. You need on the host:
 
 - **`mintmark`.** Until release binaries are published, build it from the source on any machine
-  with Go and copy it over (`GOARCH=arm64` for an ARM host):
+  with Go, at one commit you have reviewed, and copy the same binary to every host
+  (`GOARCH=arm64` for an ARM host). The `install-tools.sh` copied with it pins the matching `sops`:
 
   ```bash
   git clone https://github.com/StudlySpud/mintmark && cd mintmark
+  git checkout <reviewed commit>
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o mintmark ./cmd/mintmark
   scp mintmark scripts/install-tools.sh app-host-03:
   ```
@@ -532,7 +534,15 @@ Once the change above is merged, set the host up to deploy. You need on the host
   environment `render` runs in.
 - **The deploy user:** the user that runs `render` and Docker Compose on every deploy (the same
   one, since the `.env` is readable only by it). For Komodo it is the user Periphery runs as,
-  root unless you changed it.
+  root unless you changed it. The host's age key must be readable by it.
+
+**Run every `render` and `ledger` command as the deploy user**, never with plain `sudo`: they
+rewrite `/var/lib/mintmark/ledger.json`, and a ledger written by root (mode `0600`) stops every
+later deploy with "permission denied". On a plain host, from the checkout:
+`sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key mintmark <command> ...` (here and below,
+`deploy` is the deploy user). With Komodo, run them inside the Periphery container in the stack's
+folder: `docker exec -it -w /etc/komodo/stacks/<stack>/<run directory> <periphery container>
+mintmark <command> ...`, with `--dir ..` as in its pre-deploy command.
 
 1. **Pin the minter's key**, checking its fingerprint against `mintmark signing-key show` run on
    the minter's own host (by hand, never from the repository):
@@ -555,9 +565,10 @@ Once the change above is merged, set the host up to deploy. You need on the host
 3. **Start the ledger** with the first render, run once by hand with `--init-ledger`:
 
    ```bash
-   sudo install -d -m 0700 -o deploy -g deploy /var/lib/mintmark   # deploy: the deploy user
-   cd /srv/infra   # the host's checkout of the repository, as the deploy user
-   mintmark render --dir hosts/app-host-03 --service myapp --out /srv/myapp/.env --init-ledger
+   sudo install -d -m 0700 -o deploy /var/lib/mintmark
+   cd /srv/infra   # the host's checkout of the repository
+   sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
+     mintmark render --dir hosts/app-host-03 --service myapp --out /srv/myapp/.env --init-ledger
    ```
 
    The ledger's folder belongs to the deploy user, mode `0700`: every deploy takes its lock and
@@ -593,6 +604,10 @@ configuration: see [A deploy was refused](#a-deploy-was-refused).
   secrets.
 - **Run `render` as the same user as Compose.** The `.env` belongs to whoever runs `render`, with
   mode `0600`, so Compose must run as that user to read it.
+- **Name each secret in the compose file.** The `.env` (or Komodo's `--env-file`) only fills
+  `${NAME}` in the compose file; nothing reaches a container unless the file names it. Pass each
+  as `NAME: ${NAME}` under the service's `environment:`, or give the service `env_file:` with the
+  rendered file.
 - **Keep `--out` outside the checkout**, or ignored by Git: add its name, and `*.mintmark-tmp-*`
   for the temporary file `render` writes beside it, to the repository's `.gitignore`. `render`
   refuses an `--out` that Git would commit.
@@ -628,8 +643,13 @@ directory `hosts/app-host-01/myapp`).
      `mintmark render --dir .. --service myapp --out mintmark.env` (`--dir` is the host's folder;
      `--service` keeps other apps' secrets out; add `--include ../.env.sops` only if this app needs
      the host's hand-written secrets);
-   - additional env file `mintmark.env`, with tracking turned off (Komodo passes it to Compose with
-     `--env-file`; it keeps its own `.env` for the stack's Environment, so do not write to `.env`);
+   - additional env file `mintmark.env`, **with tracking turned off**. A tracked env file is read
+     and stored by Komodo and shown in its UI, which would put every decrypted value there (and a
+     tracked file must exist before the pre-deploy command runs). In a resource sync's TOML that is
+     `additional_env_files = [{ path = "mintmark.env", track = false }]`; the plain string form
+     means tracked. Komodo passes it to Compose with `--env-file`, and keeps its own `.env` for the
+     stack's Environment, so do not write to `.env`;
+   - **no minted name in the stack's Environment:** Komodo passes its own `.env` last, and it wins;
    - config files to track: `../secrets/mintmark.index` (and `../.env.sops` if included), so a
      newly minted or rotated secret redeploys the stack.
 5. **Start the ledger:** deploy the stack once. Its pre-deploy step fails saying the host has no
@@ -674,9 +694,19 @@ configuration, so nothing is broken yet; take your time.
    - **The break glass, on this host only**, when the repository cannot wait:
 
      ```bash
-     mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
+     cd /srv/infra
+     sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
+       mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
      ```
 
+     With Komodo, in the stack's folder inside the Periphery container (`-it`: it asks):
+
+     ```bash
+     docker exec -it -w /etc/komodo/stacks/myapp/hosts/app-host-01/myapp <periphery container> \
+       mintmark ledger accept --dir .. --service myapp MYAPP_DATA_KEY
+     ```
+
+     Run it as the deploy user, as above, never with plain `sudo` ([why](#on-the-host-itself)).
      Give it the same `--dir`, `--service` and `--include` as the refused render. It verifies the
      repository with the pinned keys, shows the secret, what the ledger holds and what would
      replace it, and asks. It holds the ledger's lock while it asks, so answer the prompt, then
@@ -713,8 +743,10 @@ not match the new rules, with a hint to run `mintmark rekey`.
 deployed. The removed key can still decrypt the copies in Git history: if it was removed because
 it leaked, rotate the secrets it could read (F67).
 
-**On the host:** a rebuilt host has no ledger. Pin the keys again and run the first render with
-`--init-ledger`, as in [On the host itself](#on-the-host-itself). If you restored
+**On the host:** a rebuilt host has no ledger. Set it up again as in
+[On the host itself](#on-the-host-itself) (or [With Komodo](#deploying-with-render)): pin the keys,
+make `/var/lib/mintmark` owned by the deploy user, and run the first render as the deploy user
+with `--init-ledger`. If you restored
 `/var/lib/mintmark` from a backup, render without `--init-ledger`: secrets rotated since the backup show as
 rotated, and a forbidden one that changed is refused as usual.
 
@@ -1390,10 +1422,13 @@ holds the name, so its render refuses the new value. A move carries no deletion 
 that host). So accept it on that host:
 
 ```bash
-mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
+cd /srv/infra
+sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
+  mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
 ```
 
-with the refused render's `--dir`, `--service` and `--include`, then deploy again, as in
+(with Komodo, the `docker exec -it` form in [A deploy was refused](#a-deploy-was-refused)), as the
+deploy user, with the refused render's `--dir`, `--service` and `--include`, then deploy again, as in
 [A deploy was refused](#a-deploy-was-refused). Other hosts are not affected.
 
 Using a different name for the new secret avoids this altogether.
