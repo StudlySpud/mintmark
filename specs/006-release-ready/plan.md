@@ -58,18 +58,15 @@ changes
 | V. Focused on one job | Every addition is in product spec section 13/N10/N26/F56 or an issue; the version command, `--staged`, #40 and #41 enter the product spec's revision history before it freezes (FR-014). No new Go dependency. The minter still makes no outbound call. | Pass |
 | VI. Product spec is source of truth | Amended in this milestone (FR-031): from the freeze, `how-it-works.md` and `reference/` are the source of truth. Until phase 2's freeze commit, the product spec still governs, and FR-014's entry lands first. | Pass, with the planned amendment |
 
-Post-design re-check: unchanged. One deviation from the spec text is proposed for the operator
-(FR-007 built-in checksums, below), and one is made (badges at 1.0, R15); neither weakens a
+Post-design re-check: unchanged. Two spec details changed during planning, and the spec now says so: the Action trusts by
+signature (FR-007, the operator's choice) and badges wait for 1.0 (R15). Neither weakens a
 principle.
 
-## Open decision for the operator
+## Decided after planning
 
-**FR-007: should the Action carry a built-in list of release checksums?** The spec says yes. The
-plan recommends checking the release's keyless signature instead, pinned to this repository's
-release workflow (research R8): equally strong against a tampered download, and no second commit
-after every release. The plan is written for the recommendation; if the operator keeps built-in
-checksums, Phase 1 adds a `action/checksums/` file and a release step that opens a pull request
-updating it.
+**FR-007** (operator, 2026-12-16): the Action checks the release's keyless signature, pinned to this
+repository's release workflow, and the archive's hash against the signed checksums file. No
+built-in checksum list; the spec is updated to match.
 
 ## Project Structure
 

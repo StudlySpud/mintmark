@@ -57,6 +57,8 @@ frozen, so the frozen record and the as-built documentation agree.
   downloads the release binary and checks its checksum and signature with a short documented
   recipe. CI verification stays fully supported either way. Product spec N26 is revised in the
   pre-freeze revision entry.
+- Q: Should the CI Action check downloads by signature alone, or also a built-in checksum list
+  (plan)? → A: Signature check only, pinned to this repository's release workflow.
 - Q: When an agent mints a secret whose identity (`minted_for`, name) already exists in the
   checkout, should `mintmark mint` refuse or warn (#41)? → A: Refuse before contacting the minter,
   naming the existing file and the fix (a new name mapped in compose, per the operator guide).
@@ -133,9 +135,8 @@ it is the first thing a release is checked with.
 ### User Story 3 - A repository's CI checks secrets with one step (Priority: P1)
 
 A maintainer of an integrating repository adds one step that uses the Mintmark Action at a
-pinned commit, naming a version. The Action downloads exactly that release, checks its checksum
-against a value built into the Action and its signature against the release workflow's
-identity, fetches enough history, and runs `mintmark verify --base` against the right base ref.
+pinned commit, naming a version. The Action downloads exactly that release, checks its signature
+against the release workflow's identity and its checksum against the signed checksums file, fetches enough history, and runs `mintmark verify --base` against the right base ref.
 While the Mintmark repository is private, the step passes a read-only token; once public, it
 needs none.
 
@@ -155,8 +156,8 @@ download (refused before running).
    the commit before the push.
 3. **Given** a downloaded archive whose checksum or signature does not match, **When** the
    Action runs, **Then** it stops with a clear message and never runs the binary.
-4. **Given** a `version` input the Action has no built-in checksum for, **Then** it refuses rather
-   than trusting the download.
+4. **Given** a `version` input that is not an exact `vX.Y.Z`, or a release whose signature is not
+   from this repository's release workflow, **Then** it refuses rather than trusting the download.
 5. **Given** a `token` input, **Then** it is used for the download only and never printed.
 
 ---
@@ -332,8 +333,7 @@ recorded; `v0.1.0` exists and installs.
   image is signed). The release must not be left looking complete; the recovery is written in
   `docs/releasing.md`.
 - A tag pushed by mistake, or not on `main`: nothing is published (User Story 1, scenario 4).
-- The Action is asked for a version older than itself knows, or newer: refused, with a message
-  saying which Action version to use (User Story 3, scenario 4).
+- The Action is asked for a version that does not exist: refused, naming the version.
 - A private repository whose workflow cannot read the Mintmark release: the Action's error names
   the `token` input and the access setting.
 - `go install` from the private repository needs the Go module proxy bypassed and a token; the
@@ -370,10 +370,11 @@ recorded; `v0.1.0` exists and installs.
   downloads the release binary, checks its checksum and signature, and runs `mintmark verify
   --base` with a full base ref and enough history.
 - **FR-007**: The repository MUST provide a composite GitHub Action (`action.yml`) that downloads
-  an exact release version, checks it against a checksum built into the Action and its
-  signature against the release workflow's identity, refuses a version it has no checksum for,
-  fetches the history `--base` needs, runs `mintmark verify --base` with a full ref for pull
-  requests and pushes, and accepts an optional `token` used only for the download.
+  an exact release version, checks the keyless signature on its checksums file against this
+  repository's release workflow identity and the archive's hash against that file, refuses
+  anything that fails either check, fetches or demands the history `--base` needs, runs
+  `mintmark verify --base` with a full ref for pull requests and pushes, and accepts an optional
+  `token` used only for the download. It carries no built-in checksum list (operator, 2026-12-16).
 - **FR-008**: A weekly scheduled job MUST run `govulncheck` and open or update one issue labelled
   `security` when a reachable vulnerability is found; a later clean run MUST say so on the issue.
 - **FR-009**: A weekly scheduled job MUST scan the most recently published image and open or
@@ -496,8 +497,8 @@ recorded; `v0.1.0` exists and installs.
   checksums file, signature and certificate, SBOM, packages, notes, the image tag.
 - **Version information**: version, commit and build date compiled into the binary, or read from
   Go's build information when installed with `go install`.
-- **The Action**: a pinned reference integrators use in CI; carries the checksums of the releases
-  it knows.
+- **The Action**: a pinned reference integrators use in CI; trusts a release only by its signature
+  from this repository's release workflow.
 - **Security issue**: one open issue per kind of finding (code, image), opened or updated by the
   weekly jobs.
 - **Pending hand acceptance**: an `accepted_by_hand` ledger item not yet used by a render.

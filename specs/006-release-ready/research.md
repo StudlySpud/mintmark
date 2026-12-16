@@ -86,7 +86,7 @@ reachable from the build environment; the same docs live in the GoReleaser repos
 
 ## R8. The GitHub Action: signature-checked download
 
-- **Decision (recommended; the operator to confirm, see plan *Open decision*)**: a composite
+- **Decision (operator, 2026-12-16: signature check only)**: a composite
   `action.yml` at the repository root. It installs cosign with the official
   `sigstore/cosign-installer` pinned by commit, downloads the named release's `checksums.txt`, its
   bundle and the runner's archive with `gh release download` (using the `token` input, default the
