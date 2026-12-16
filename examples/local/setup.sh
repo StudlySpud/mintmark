@@ -245,10 +245,10 @@ mintmark verify --repo "$repo"
 echo
 echo "Done. To work in the kit: . $dir/env.sh && cd $repo"
 if [ "$tls" = 1 ]; then
-	echo "To mint: $dir/minter.sh start, then POST to https://127.0.0.1:8787/v1/mint with the token in $minter/token."
+	echo "To mint: $dir/minter.sh start, then mintmark mint --server https://127.0.0.1:8787 --ca-file $minter/tls/ca.crt, with MINTMARK_TOKEN from $minter/token (docs/getting-started.md)."
 	echo "To check it: curl --cacert $minter/tls/ca.crt https://127.0.0.1:8787/readyz"
 else
-	echo "To mint: $dir/minter.sh start, then POST to http://127.0.0.1:8787/v1/mint with the token in $minter/token."
+	echo "To mint: $dir/minter.sh start, then mintmark mint --server http://127.0.0.1:8787, with MINTMARK_TOKEN from $minter/token (docs/getting-started.md)."
 fi
 if [ "$loop" = 1 ]; then
 	echo

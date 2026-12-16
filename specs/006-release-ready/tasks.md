@@ -87,16 +87,16 @@ weekly jobs raise issues. **Independent test**: [quickstart](quickstart.md) sect
 
 **Goal**: day 1 is short and the depth is findable. **Independent test**: quickstart section 5.
 
-- [ ] T017 [US6] Freeze: move docs/product-spec.md to docs/history/product-spec-v1.md with the banner; docs/history/README.md (how Mintmark was built); fix every link (FR-015)
-- [ ] T018 [P] Archtest link rules 1 to 6 of contracts/docs-layout.md (runbook index coverage, runbook references in code, no requirement numbers or old-spec links outside history, relative links resolve, "Where to go next" sections) in internal/archtest/docs_test.go; see them fail before T019 to T025
-- [ ] T019 [US6] docs/how-it-works.md, as built and in present tense, from code and reference (FR-016)
-- [ ] T020 [US6] Remove requirement numbers from docs/reference/ and docs/operator-guide.md, keeping the meaning (FR-020)
-- [ ] T021 [US5] Operator guide: runbooks only, opening with the *If this happens* index keyed by symptom, CI failure, refusal and error message (FR-019, FR-041); setup material moves to install guides
-- [ ] T022 [US5] Errors and refusals that have a runbook name it via one helper (`docs/operator-guide.md, "<heading>"`), audited across cmd/ and internal/ (FR-042); tests updated for new messages
-- [ ] T023 [P] [US5] docs/install/workstation.md, ci.md (the Action, plus the other-CI recipe: download, verify signature and checksum, `verify --base`), minter.md, deploy-host.md, each ending in "Where to go next" and with no step that pipes a download into a shell (FR-018, FR-021, FR-043, contracts/docs-layout.md)
-- [ ] T024 [P] [US5] docs/install/agent.md: preload in a cloud agent environment (setup script with pinned download and checks, read-only token while private, `MINTMARK_TOKEN` as an environment secret, the minter's host in the network allowlist), and the command versus the API; ends in "Where to go next" (FR-018, FR-043)
-- [ ] T025 [US5] docs/getting-started.md, the day-1 path (FR-040, research R16), and the README restructure (about 120 lines, Try it in ten minutes, Get started table, docs map, Versions note for 0.x; no badges until 1.0) (FR-017, FR-043)
-- [ ] T026 Walk docs/getting-started.md on a fresh kit with a timer (SC-012); phase 2 checkpoint
+- [X] T017 [US6] Freeze: move docs/product-spec.md to docs/history/product-spec-v1.md with the banner; docs/history/README.md (how Mintmark was built); fix every link (FR-015)
+- [X] T018 [P] Archtest link rules 1 to 6 of contracts/docs-layout.md (runbook index coverage, runbook references in code, no requirement numbers or old-spec links outside history, relative links resolve, "Where to go next" sections) in internal/archtest/docs_test.go; see them fail before T019 to T025
+- [X] T019 [US6] docs/how-it-works.md, as built and in present tense, from code and reference (FR-016)
+- [X] T020 [US6] Remove requirement numbers from docs/reference/ and docs/operator-guide.md, keeping the meaning (FR-020)
+- [X] T021 [US5] Operator guide: runbooks only, opening with the *If this happens* index keyed by symptom, CI failure, refusal and error message (FR-019, FR-041); setup material moves to install guides
+- [X] T022 [US5] Errors and refusals that have a runbook name it via one helper (`docs/operator-guide.md, "<heading>"`), audited across cmd/ and internal/ (FR-042); tests updated for new messages
+- [X] T023 [P] [US5] docs/install/workstation.md, ci.md (the Action, plus the other-CI recipe: download, verify signature and checksum, `verify --base`), minter.md, deploy-host.md, each ending in "Where to go next" and with no step that pipes a download into a shell (FR-018, FR-021, FR-043, contracts/docs-layout.md)
+- [X] T024 [P] [US5] docs/install/agent.md: preload in a cloud agent environment (setup script with pinned download and checks, read-only token while private, `MINTMARK_TOKEN` as an environment secret, the minter's host in the network allowlist), and the command versus the API; ends in "Where to go next" (FR-018, FR-043)
+- [X] T025 [US5] docs/getting-started.md, the day-1 path (FR-040, research R16), and the README restructure (about 120 lines, Try it in ten minutes, Get started table, docs map, Versions note for 0.x; no badges until 1.0) (FR-017, FR-043)
+- [X] T026 Walk docs/getting-started.md on a fresh kit with a timer (SC-012); phase 2 checkpoint
 
 ---
 

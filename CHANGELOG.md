@@ -91,3 +91,7 @@ Notable changes to Mintmark, the software. Format:
 - Weekly security issues: reachable govulncheck findings, and fixable High or Critical vulnerabilities in the published image, are reported as issues labelled `security`.
 - `scripts/install-tools.sh --release-tools` installs the pinned release and scanning tools.
 - The Dockerfile's `release` target builds the minter image from a prebuilt binary.
+- `mintmark --help` (and `-h`, `help`) prints the commands and where the documentation starts.
+- Refusals and errors that have a runbook name it (`docs/operator-guide.md, "<runbook>"`): `verify`'s trust-file, rotation and deletion failures, `render`'s ledger refusals and missing ledger, and `mint`'s refusals.
+- Messages and help no longer cite product-spec requirement numbers; `policy check` names its checks in words.
+- Release archives include `install-tools.sh`; its `--user-tools` installs only `sops` and `age`.

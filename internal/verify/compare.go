@@ -99,7 +99,7 @@ func (c *checker) checkTrustFiles() *Failure {
 		}
 		f := fail(CheckTrustFiles, p, "trust file changed: needs operator review. %s\nat %s.\n"+
 			"Trust files are read from the base, never from the change being checked, so a change to one\n"+
-			"cannot pass verify. The operator reviews it and merges it deliberately. %s", how, c.baseRef, trustFileRunbook(p))
+			"cannot pass verify. The operator reviews it and merges it deliberately.\n%s", how, c.baseRef, trustFileRunbook(p))
 		if others := c.otherChanges(); len(others) > 0 {
 			f.Message += fmt.Sprintf("\nThis change also touches %s, which verify has not checked against the trust file\n"+
 				"being changed. Change trust files in a change of their own, then the rest:", plural(len(others), "other file"))
@@ -415,7 +415,7 @@ func (c *checker) deletionFor(b *side) (*ApprovalRef, *Failure) {
 	head := fmt.Sprintf("deletes %s for %s, which is rotation: forbidden: the data it protects becomes unreadable.", b.rc.Name, b.rc.MintedFor)
 	d := c.deletions[p]
 	if d == nil {
-		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change. %s", head, b.secretPath(), c.baseRef, p, runbook.See(runbook.DeletingForbidden))
+		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change.\n%s", head, b.secretPath(), c.baseRef, p, runbook.See(runbook.DeletingForbidden))
 	}
 	var hash string
 	if b.file != nil {
@@ -458,7 +458,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 	a := c.approvals[n.secretPath()+acceptSuffix]
 	if a == nil {
 		return nil, fail(CheckRotation, n.secretPath(), "%s\nIf this is deliberate, the operator approves it: run mintmark accept %s against\n"+
-			"%s, and commit %s%s with this change. %s", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix, runbook.See(runbook.ApprovingRotation))
+			"%s, and commit %s%s with this change.\n%s", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix, runbook.See(runbook.ApprovingRotation))
 	}
 	var from, to string
 	if b.file != nil {
@@ -476,7 +476,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 		if m.got != m.want {
 			return nil, fail(CheckRotation, n.secretPath(), "%s\nIts approval %s%s does not match this change: its %s is %s, the change's is %s.\n"+
 				"An approval covers exactly one change. If this change is deliberate, run mintmark accept %s\n"+
-				"against %s again, which replaces it. %s", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef, runbook.See(runbook.ApprovingRotation))
+				"against %s again, which replaces it.\n%s", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef, runbook.See(runbook.ApprovingRotation))
 		}
 	}
 	return &ApprovalRef{Reason: a.Reason, AcceptedBy: a.AcceptedBy, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
