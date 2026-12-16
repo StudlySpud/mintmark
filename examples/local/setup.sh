@@ -3,7 +3,10 @@
 # with a sealed hand-written secret file per host, and a minter to mint into it (milestone 4),
 # all in one directory.
 #
-#   examples/local/setup.sh [--fresh] [--tls] <dir>
+#   examples/local/setup.sh [--fresh] [--tls] [--loop] <dir>
+#
+# --loop then runs the kit's whole loop (loop.sh): pin the minter's key on a host, mint, verify,
+# render, and compose up a demo service with the rendered .env (skipped without Docker).
 #
 # --tls also makes a throwaway certificate authority and a certificate for localhost and
 # 127.0.0.1 with openssl, and has the local minter serve HTTPS with them (minter.sh renew
@@ -18,7 +21,7 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 [--fresh] [--tls] <dir>" >&2
+	echo "usage: $0 [--fresh] [--tls] [--loop] <dir>" >&2
 	exit 2
 }
 die() {
@@ -28,11 +31,13 @@ die() {
 
 fresh=0
 tls=0
+loop=0
 dir=
 for arg in "$@"; do
 	case "$arg" in
 	--fresh) fresh=1 ;;
 	--tls) tls=1 ;;
+	--loop) loop=1 ;;
 	-h | --help) usage ;;
 	-*) echo "setup.sh: unknown option $arg" >&2; usage ;;
 	*) [ -z "$dir" ] || usage; dir=$arg ;;
@@ -225,6 +230,8 @@ echo "token agent-local (all three hosts) in $minter/token"
 here=$(dirname -- "$0")
 install -m 0755 "$here/minter.sh" "$dir/minter.sh"
 install -m 0755 "$here/container.sh" "$dir/container.sh"
+install -m 0755 "$here/loop.sh" "$dir/loop.sh"
+install -m 0644 "$here/loop-compose.yaml" "$dir/loop-compose.yaml"
 if [ "$tls" = 1 ]; then
 	"$dir/minter.sh" renew >/dev/null || die "could not make the minter's certificate"
 	echo "TLS: the local minter serves HTTPS with $minter/tls/server.crt"
@@ -242,4 +249,8 @@ if [ "$tls" = 1 ]; then
 	echo "To check it: curl --cacert $minter/tls/ca.crt https://127.0.0.1:8787/readyz"
 else
 	echo "To mint: $dir/minter.sh start, then POST to http://127.0.0.1:8787/v1/mint with the token in $minter/token."
+fi
+if [ "$loop" = 1 ]; then
+	echo
+	"$dir/loop.sh"
 fi

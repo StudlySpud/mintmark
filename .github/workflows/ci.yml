@@ -348,3 +348,18 @@ jobs:
           examples/local/setup.sh --fresh "$kit" >/dev/null
           if docker volume inspect "${project}_data" >/dev/null 2>&1; then echo "--fresh left ${project}_data behind"; exit 1; fi
           [ "$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")" != "$project" ] || { echo "the new kit reuses the project name"; exit 1; }
+
+      # The kit's whole loop (milestone 6's "done when"): pin the minter's key on a host, mint
+      # with mintmark mint, verify, render, and compose up a demo service with the rendered .env,
+      # which prints each name and "present", never a value.
+      - name: The kit's loop mints, verifies, renders and deploys
+        run: |
+          set -eu
+          out=$(examples/local/setup.sh --loop "$RUNNER_TEMP/loopkit" 2>&1) || { echo "$out"; exit 1; }
+          echo "$out" | sed -n '/^== minter/,$p'
+          for want in "MYAPP_JWT_SECRET present" "MYAPP_DATA_KEY present" "Done: minted, verified, rendered and deployed."; do
+            echo "$out" | grep -qxF "$want" || { echo "the loop did not say: $want"; exit 1; }
+          done
+          # Run again: nothing new is minted, and the render still deploys.
+          again=$("$RUNNER_TEMP/loopkit/loop.sh" 2>&1) || { echo "$again"; exit 1; }
+          echo "$again" | grep -qxF "already minted: nothing to do" || { echo "$again"; exit 1; }

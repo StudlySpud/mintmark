@@ -514,3 +514,72 @@ func TestKit_US1_TLSRenewal(t *testing.T) {
 		t.Errorf("renew without TLS: %v %s", err, out)
 	}
 }
+
+// TestKit_US8_Loop: the kit's whole loop (loop.sh, setup.sh --loop) up to render: the host pins
+// the minter's key, the agent mints with mintmark mint, verify passes, render writes the .env
+// (mode 0600) with both names, and no value appears in the loop's output. Run again, it mints
+// nothing new and renders again. compose up is CI's image job; here, without Docker, it says so.
+func TestKit_US8_Loop(t *testing.T) {
+	RequireAgeKeygen(t)
+	parent, home := t.TempDir(), t.TempDir()
+	dir := filepath.Join(parent, "kit")
+	out, ok := runKit(t, home, "--loop", dir)
+	if !ok {
+		t.Fatalf("setup.sh --loop failed:\n%s", out)
+	}
+	CheckNoLeak(t, []byte(out))
+	if tok, err := os.ReadFile(filepath.Join(dir, "minter", "token")); err != nil || bytes.Contains([]byte(out), bytes.TrimSpace(tok)) {
+		t.Errorf("the kit's token appears in the loop's output (%v)", err)
+	}
+	loopOut := out[strings.Index(out, "== minter"):]
+	for _, want := range []string{"== trust add: pin the minter's key on app-host-01", "== mint: two secrets",
+		"== verify", "== render: app-host-01 deploys myapp", "deploy/myapp/.env (mode 600)", "== compose up"} {
+		if !strings.Contains(loopOut, want) {
+			t.Errorf("the loop did not say %q:\n%s", want, loopOut)
+		}
+	}
+	if !strings.Contains(loopOut, "compose up skipped: docker not found") && !strings.Contains(loopOut, "Done: minted, verified, rendered and deployed.") {
+		t.Errorf("the loop neither deployed nor said why not:\n%s", loopOut)
+	}
+	host := filepath.Join(dir, "hosts", "app-host-01")
+	env := filepath.Join(host, "deploy", "myapp", ".env")
+	fi, err := os.Stat(env)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf(".env: %v, mode %v", err, fi)
+	}
+	data, _ := os.ReadFile(env)
+	var values [][]byte
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		if name != "MYAPP_JWT_SECRET" && name != "MYAPP_DATA_KEY" || len(value) < 16 {
+			t.Errorf(".env has an unexpected line for %q", name)
+		}
+		values = append(values, []byte(value))
+	}
+	if len(values) != 2 {
+		t.Errorf(".env has %d lines, want 2", len(values))
+	}
+	for _, f := range []string{"ledger.json", "allowed_signers"} {
+		if _, err := os.Stat(filepath.Join(host, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	ledger, _ := os.ReadFile(filepath.Join(host, "ledger.json"))
+	for _, v := range values {
+		if bytes.Contains([]byte(out), v) || bytes.Contains(ledger, v) {
+			t.Errorf("a minted value appears in the loop's output or the ledger")
+		}
+	}
+
+	cmd := exec.Command(filepath.Join(dir, "loop.sh"))
+	cmd.Env = toolEnv([]string{"HOME=" + home, "PATH=" + filepath.Dir(Binary(t)) + string(os.PathListSeparator) + os.Getenv("PATH")})
+	again, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(again), "already minted: nothing to do") || !strings.Contains(string(again), "(mode 600)") {
+		t.Errorf("loop.sh again: %v\n%s", err, again)
+	}
+	for _, v := range values {
+		if bytes.Contains(again, v) {
+			t.Errorf("a minted value appears in the second run's output")
+		}
+	}
+}
