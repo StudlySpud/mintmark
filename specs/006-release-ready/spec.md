@@ -124,10 +124,10 @@ it is the first thing a release is checked with.
 1. **Given** the released binary, **When** `mintmark version` runs, **Then** it prints the version
    (`v0.1.0`), the full commit and the build date, and exits 0.
 2. **Given** a `go install ...@v0.1.0` build, **When** `mintmark version` runs, **Then** it prints
-   `v0.1.0` and the commit from the module's build information.
+   `v0.1.0`, and `unknown` for the commit and date, which Go does not record for a module install.
 3. **Given** a local build with no version information, **When** `mintmark version` runs, **Then**
-   it prints `devel` (or the equivalent marker) and whatever commit Go recorded, never a made-up
-   number.
+   it prints the version Go derived from the checkout (a tag or pseudo-version) or `devel`, and
+   whatever commit Go recorded, never a made-up number.
 4. **Given** `--json`, **Then** the same facts are printed as one JSON object.
 
 ---

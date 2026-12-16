@@ -29,4 +29,5 @@ them instead (F61).
 | [ledger-format.md](ledger-format.md) | The host ledger, `ledger.json`: entries, pending acceptances, lock, `--init-ledger`. | Milestone 6 |
 | [index-format.md](index-format.md) | The secrets index, `mintmark.index`, and check 11. | Milestone 6 |
 | [deletion-approval-format.md](deletion-approval-format.md) | The `mintmark-delete/v1` approval to delete a forbidden secret. *Permanent.* | Milestone 6 |
+| [version.md](version.md) | `mintmark version` and `--version`: what each kind of build reports. | Milestone 7 |
 | [test-kit.md](test-kit.md) | The local test kit, `examples/local/setup.sh`, with its minter as a local process and in a container, optionally with native TLS, and the whole loop (`--loop`). | Milestone 3, extended in 4, 5 and 6 |
