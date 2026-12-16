@@ -309,6 +309,13 @@ func TestAccept_US6_Deletion(t *testing.T) {
 	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
 		t.Errorf("verify --base after re-signing: exit %d:\n%s", v.Code, v.Stdout)
 	}
+
+	// A tampered deletion approval is not re-signed (phase 7 review I1).
+	r.WriteFile(out, []byte(strings.Replace(after, "reason: service retired", "reason: service gone", 1)))
+	s = mm(t, "sign", "--repo", r.Dir, "--key", r.opKey.Private, "--yes", "--all-approvals")
+	if s.code == 0 || !strings.Contains(s.stdout+s.stderr, "its signature is not valid") {
+		t.Errorf("sign re-signed a tampered deletion approval: exit %d\n%s%s", s.code, s.stdout, s.stderr)
+	}
 }
 
 // TestAccept_US6_DeletionNotNeeded: deleting an allowed secret needs no approval; nothing is
@@ -323,5 +330,28 @@ func TestAccept_US6_DeletionNotNeeded(t *testing.T) {
 	res := r.accept(t, "--reason", "test", "--yes", acceptSecret)
 	if res.code != 1 || !strings.Contains(res.stderr, "needs no approval") || r.exists(".mintmark/deleted") {
 		t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+}
+
+// TestAccept_Review7_L1_FolderGone: retiring a service usually removes its whole folder; accept
+// still writes the deletion approval, and verify --base then passes.
+func TestAccept_Review7_L1_FolderGone(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	dir := filepath.Dir(r.Path(acceptSecret))
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 || !r.exists(".mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete") {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Errorf("accept made the removed folder again")
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
 	}
 }

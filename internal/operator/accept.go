@@ -374,16 +374,33 @@ func readLine(r io.Reader) string {
 // acceptDeletion writes the deletion approval for a minted secret this change deletes: the file
 // is gone from the working tree and has a receipt at the base (F47, #27, research R10). Only a
 // rotation: forbidden secret needs one; for an allowed one it says so and writes nothing.
+// resolveExisting resolves symbolic links in the nearest folder of the absolute, clean path p
+// that still exists and appends the rest unchanged. Retiring a service usually removes its whole
+// folder (git rm -r), so the deleted file's folder is often gone too (phase 7 review L1).
+func resolveExisting(p string) (string, error) {
+	tail := ""
+	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+		if tail == "" {
+			tail = filepath.Base(p)
+		}
+		r, err := filepath.EvalSymlinks(d)
+		if err == nil {
+			return filepath.Join(r, tail), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(d) == d {
+			return "", err
+		}
+		tail = filepath.Join(filepath.Base(d), tail)
+	}
+}
+
 func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	fa, err := filepath.Abs(o.File)
 	if err == nil {
-		var d string
-		if d, err = filepath.EvalSymlinks(filepath.Dir(fa)); err == nil {
-			fa = filepath.Join(d, filepath.Base(fa))
-		}
+		fa, err = resolveExisting(fa)
 	}
 	if err != nil {
-		return report(io, CannotRun("%s does not exist, nor does its folder. Nothing was written.", o.File))
+		return report(io, CannotRun("%s: %v. Nothing was written.", o.File, err))
 	}
 	rel, err := filepath.Rel(abs, fa)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

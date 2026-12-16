@@ -306,6 +306,21 @@ func TestRender_US6_Retire(t *testing.T) {
 			t.Fatalf("a beta render retired alpha's entry: %+v", en)
 		}
 	})
+	t.Run("an approval for another host retires nothing", func(t *testing.T) {
+		e := newRenderHost(t)
+		p := e.mint(t, "myapp", name, "forbidden")
+		if res := e.render(t, "--init-ledger"); res.Code != 0 {
+			t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+		}
+		hash := e.deleteMinted(t, p)
+		testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-02", Name: name, DeletedSHA256: hash})
+		if res := e.render(t); res.Code != 0 || strings.Contains(string(res.Stdout), "retired") {
+			t.Fatalf("deletion render: exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		if en := e.entry(t, name); en.Status != ledger.StatusAbsent {
+			t.Fatalf("entry %+v", en)
+		}
+	})
 	t.Run("an approval for other content retires nothing", func(t *testing.T) {
 		e := newRenderHost(t)
 		p := e.mint(t, "myapp", name, "forbidden")
