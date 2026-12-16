@@ -188,3 +188,55 @@ func contains(xs []string, s string) bool {
 	}
 	return false
 }
+
+// TestRelease_ImageScan_FR009: the weekly image scan uses the pinned Trivy from install-tools
+// (never a Trivy action), only fixable High/Critical, the newest published release, and the
+// issue script; only its job may write issues (contracts/security-issues.md).
+func TestRelease_ImageScan_FR009(t *testing.T) {
+	raw := readFile(t, ".github/workflows/image-scan.yml")
+	var wf struct {
+		On          map[string]any    `yaml:"on"`
+		Permissions map[string]string `yaml:"permissions"`
+		Jobs        map[string]struct {
+			TimeoutMinutes int               `yaml:"timeout-minutes"`
+			Permissions    map[string]string `yaml:"permissions"`
+			Steps          []struct {
+				Uses string `yaml:"uses"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wf.On["schedule"]; !ok || len(wf.On) != 2 {
+		t.Errorf("image-scan.yml runs on %v: want schedule and workflow_dispatch only", wf.On)
+	}
+	if len(wf.Permissions) != 1 || wf.Permissions["contents"] != "read" {
+		t.Errorf("image-scan.yml top-level permissions %v: want contents: read only", wf.Permissions)
+	}
+	job, ok := wf.Jobs["scan"]
+	if !ok || len(wf.Jobs) != 1 {
+		t.Fatalf("image-scan.yml jobs %v: want one job, scan", wf.Jobs)
+	}
+	if job.TimeoutMinutes == 0 || job.Permissions["issues"] != "write" || job.Permissions["packages"] != "read" {
+		t.Errorf("scan job: timeout %d, permissions %v", job.TimeoutMinutes, job.Permissions)
+	}
+	var all strings.Builder
+	for _, st := range job.Steps {
+		if strings.Contains(strings.ToLower(st.Uses), "trivy") {
+			t.Errorf("scan job uses %s: install Trivy with scripts/install-tools.sh instead", st.Uses)
+		}
+		all.WriteString(st.Run + "\n" + st.Uses + "\n")
+	}
+	for _, want := range []string{"scripts/install-tools.sh --release-tools", "select(.draft == false)",
+		"trivy image --ignore-unfixed --severity HIGH,CRITICAL", "ghcr.io/studlyspud/mintmark:$TAG",
+		"scripts/security-issue.sh trivy", "exit 1"} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("scan job does not run %q", want)
+		}
+	}
+	if strings.Contains(raw, "latest") {
+		t.Error("image-scan.yml mentions latest: scan an exact release tag")
+	}
+}
