@@ -17,4 +17,6 @@ whose trace reaches a function in this module are "reachable".
 - Findings: open or comment on `Image scan: fixable High/Critical in <tag>`, listing package,
   installed and fixed version, severity, and IDs.
 - None: close any open image-scan issue with a comment.
-- No published release yet, a registry or database error: the job fails, no issue is touched.
+- No published release yet: the job notes it and succeeds, touching no issue (so the weekly run is
+  quiet until `v0.1.0`).
+- A registry or database error: the job fails, no issue is touched.

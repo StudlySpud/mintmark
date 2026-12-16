@@ -78,6 +78,7 @@ weekly jobs raise issues. **Independent test**: [quickstart](quickstart.md) sect
 ### Docs and housekeeping for phase 1
 
 - [ ] T015 [US1] docs/releasing.md: cutting a release, the partial-failure rule (research R7), rebuilding a binary to compare, checking signatures (contracts/release.md), when to release (security PR with reachable govulncheck finding, or an image-scan issue: soon; else the operator's choice), and the operator's repository settings (immutable releases, `v*` tag ruleset) (FR-011)
+- [ ] T016a **Operator step, at the phase 1 stop**: turn on Dependabot alerts for the repository so Renovate's security pull requests get the advisory (Settings, Advanced Security). The build thread checks GitHub's current docs, writes the click-by-click steps with the expected result into the phase report, and asks the operator then. The thread creates the `security` label itself if its access allows, otherwise adds that step too
 - [ ] T016 CHANGELOG lines; close issue #9 with a note (FR-013); phase 1 checkpoint (full suite, one push, CI green, report range, stop for review)
 
 ---
@@ -137,10 +138,21 @@ quickstart section 6.
 - [ ] T043 [US9] Final pass of every document against the built binary: commands, flags, outputs, paths (FR-034)
 - [ ] T044 Finish (FR-037 checked throughout; CI failure detection was proven in milestone 4, so no failing draft pull request unless the operator asks): `/speckit-converge` and its tasks; `/code-review` and `/security-review` on the branch with a regression test per confirmed finding; walk quickstart.md; CHANGELOG `Unreleased` ready to become 0.1.0
 - [ ] T045 Milestone pull request into `main` once CI passes (the operator merges); file the *At 1.0* checklist issue from the proposal's section 9 plus badges (FR-036)
+- [ ] T045a **Operator step, after the merge and before the tag**: turn on immutable releases, and add a tag ruleset so only the repository admin can create, move or delete `v*` tags. The build thread checks GitHub's current docs, gives click-by-click steps with the expected result (also kept in docs/releasing.md), asks the operator, and waits for confirmation before T046
 - [ ] T046 [US9] After merge and **the operator's go-ahead**: CHANGELOG section `0.1.0`, tag `v0.1.0` on main, watch release.yml, confirm the pre-release and image (US1 scenarios), apply the partial-failure rule if needed (FR-035)
-- [ ] T047 [US9] Follow every docs/install/*.md word for word in a clean container against v0.1.0 (SC-003, SC-007); any fix goes in a follow-up pull request and, if user-facing, v0.1.1 (FR-035)
+- [ ] T047 [US9] Follow every docs/install/*.md word for word in a clean container against v0.1.0 (SC-003, SC-007), using the read-only token path from T047a where a guide needs it; any fix goes in a follow-up pull request and, if user-facing, v0.1.1 (FR-035)
 
 ---
+
+- [ ] T047a **Operator steps, once v0.1.0 exists, for the infrastructure trial**: (1) on the image package, under *Manage Actions access*, give the infrastructure repository read access; (2) in Actions settings, *Access*, allow repositories owned by the operator's account to use this repository's Action; (3) create the fine-grained, read-only token (this repository only, contents read, an expiry date), to be stored in the infrastructure repository and listed with its expiry there. Click-by-click steps with expected results, checked against GitHub's current docs, are given to the operator at that point and kept in docs/install/ci.md and docs/install/minter.md; the thread waits for confirmation, then completes T047
+
+## Operator steps at a glance
+
+| Task | When | What |
+|---|---|---|
+| T016a | Phase 1 stop | Dependabot alerts on |
+| T045a | After the M7 merge, before tagging | Immutable releases; `v*` tag ruleset |
+| T047a | After v0.1.0 is released | Package access for infra CI; Action access for own repos; read-only token |
 
 ## Dependencies and order
 
