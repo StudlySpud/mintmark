@@ -477,8 +477,10 @@ recorded; `v0.1.0` exists and installs.
   recorded; any real secret found stops the release until resolved.
 - **FR-034**: Every document MUST be checked once more against the built binary (commands, flags,
   outputs, paths).
-- **FR-035**: With the operator's go-ahead, `v0.1.0` MUST be tagged, and each install guide
-  followed against the real release, with any fix landing before the milestone's pull request.
+- **FR-035**: With the operator's go-ahead, and after the milestone's pull request has merged (a
+  release tag must be on `main`), `v0.1.0` MUST be tagged and each install guide followed against
+  the real release; any fix lands in a follow-up pull request, and in `v0.1.1` if it changes
+  something users run.
 - **FR-036**: An *At 1.0* checklist MUST record the steps deferred to going public (the milestone 7
   proposal, section 9), as an issue naming that milestone.
 
@@ -526,12 +528,13 @@ recorded; `v0.1.0` exists and installs.
 - **SC-009**: An agent given only the skill, a token and an app's documentation completes the
   mint-to-commit loop on the local test kit with `verify` passing.
 - **SC-010**: The full-history secret scan has a recorded verdict for every match.
+- **SC-011**: The build, vet and full test suite pass, and the required checks pass on the
+  milestone's pull request.
 - **SC-012**: A newcomer following only the day-1 path, with no other reading, mints, verifies
   and deploys a first secret on the local test kit in under 30 minutes.
 - **SC-013**: Every error message and CI refusal a user can hit, and every runbook, is reachable
   from the *If this happens* index in one step.
-- **SC-011**: The build, vet and full test suite pass, and the required checks pass on the
-  milestone's pull request.
+
 
 ## Assumptions
 
