@@ -1308,8 +1308,9 @@ shell script would make the boundary only as good as the weakest script. So the 
      to `sops` and reads only the plaintext output;
   5. refuses any variable name that appears in more than one file, and any value that Docker
      Compose would change on its way to the container: one holding a `$` (read as another
-     variable), a line break (passed on as `\n`), a quote at its start (stripped), a space or
-     tab at either end (trimmed), or a space or tab before `#` (the rest read as a comment).
+     variable), a quote at its start (stripped), a space or tab at either end (trimmed), or a
+     space before `#` (the rest read as a comment); and, to be safe, a `\n` (which `sops`
+     stores as a line break) or a tab before `#`.
      Minted values never hold these; a hand-written one can, and the app would otherwise get a
      different value with nothing pointing at why. The message names the variable and the
      reason, never the value;

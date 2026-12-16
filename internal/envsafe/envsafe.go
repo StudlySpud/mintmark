@@ -3,8 +3,10 @@
 // render writes each value into the .env exactly as sops prints it in dotenv form, and Compose
 // reads that file as a template (both as the project's .env and through --env-file or env_file:):
 // it replaces $NAME with another variable, strips quotes around a value, trims spaces at either
-// end, cuts the value at a space before #, and passes a line break (printed by sops as \n) on as
-// those two characters. A minted value never has any of these; a person-chosen password can, and
+// end and cuts the value at a space before #. Two more are refused to be safe, though Compose
+// leaves them alone: a tab before # (some readers treat it as a comment too), and \n (a typed
+// backslash then n), which sops stores as a line break, so any reader but Compose sees one.
+// A minted value never has any of these; a person-chosen password can, and
 // the app would then get a different value with nothing pointing at why. So such values are
 // refused, never repaired (invariant 5), naming the variable and the reason, never the value.
 // Measured against compose-go's dotenv parser (final M6 review J1).
@@ -23,7 +25,7 @@ func Check(v []byte) string {
 	case bytes.IndexByte(v, '$') >= 0:
 		return "it has a $, which Docker Compose reads as the start of another variable's name"
 	case bytes.Contains(v, []byte(`\n`)):
-		return "it has a line break (\\n), which Docker Compose passes on as the two characters \\ and n"
+		return "it has \\n, which sops stores as a line break"
 	case len(v) > 0 && (v[0] == '\'' || v[0] == '"'):
 		return "it starts with a quote, which Docker Compose removes (with the matching quote, and anything after it)"
 	}
@@ -36,7 +38,7 @@ func Check(v []byte) string {
 	prevSpace := false
 	for _, r := range string(v) {
 		if r == '#' && prevSpace {
-			return "it has a space before #, where Docker Compose ends the value as a comment"
+			return "it has a space or tab before #, where Docker Compose may end the value as a comment"
 		}
 		prevSpace = unicode.IsSpace(r)
 	}

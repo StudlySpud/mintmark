@@ -912,7 +912,7 @@ mintmark edit hosts/app-host-01/.env.sops
 It runs `sops edit` on your terminal (only `sops` shows you the plaintext), then checks the file
 as `seal` would and seals it again. For a dotenv file it also has `sops` decrypt it once, in
 memory, to check that Docker Compose will pass each value on unchanged, and refuses to seal a
-value that holds a `$`, a line break, a quote at its start, a space or tab at either end, or a
+value that holds a `$`, a `\n`, a quote at its start, a space or tab at either end, or a
 space or tab before `#`. The message names the variable and the reason, never the value: change
 the password, or pick one without those characters (see
 [Choosing a hand-written value](#choosing-a-hand-written-value)). Closing the editor without changes
@@ -931,12 +931,14 @@ Docker Compose reads the `.env` that `render` writes and changes some values on 
 app: it reads `$` as the start of another variable's name (and `$$` as one `$`), removes a quote
 at the start of a value and spaces at either end, and ends the value at a space followed by `#`.
 The app would then get a different password from the one you typed, with no error. So `edit`
-refuses to seal such a value, and `render` refuses to deploy one.
+refuses to seal such a value, and `render` refuses to deploy one. Two more are refused to be
+safe, though Compose leaves them alone: a tab before `#`, and `\n` typed as a backslash then
+`n`, which `sops` stores as a line break.
 
 | Accepted anywhere in the value | Refused |
 |---|---|
 | Letters, digits | `$`, anywhere |
-| `- _ . , : ; ! ? @ % ^ & * + = ~ / \ \| < > ( ) [ ] { } ` and backticks | A line break |
+| `- _ . , : ; ! ? @ % ^ & * + = ~ / \ \| < > ( ) [ ] { } ` and backticks | `\n` (a backslash then `n`), or a line break |
 | `'` and `"` after the first character | `'` or `"` as the first character |
 | `#`, unless a space or tab comes just before it | A space or tab before `#` |
 | Spaces and tabs between other characters | A space or tab at the start or end |
@@ -1111,8 +1113,9 @@ that names every host the token is for.
    Each token also gets an id (`tok_7Q2mX4pLr9WcK3vN8sYd1B`), never reused, which receipts and logs record with
    the name. Each host must be in the signed policy the minter loads; if one is not,
    sign the policy change first. The token lasts 365 days unless you give `--expires 30d` (1h to
-   3650d) or `--no-expiry`. The flags `--config`, `--policy`, `--sops-config` and `--data-dir`
-   default as for `mintmark serve`.
+   3650d) or `--no-expiry`. The flags `--config`, `--sops-config` and `--data-dir`
+   default as for `mintmark serve`; without `--policy` it reads the first of
+   `/config/policy.yaml` and `/repo/.mintmark/policy.yaml` that exists.
 
 2. **Store the token at once** where the agent reads it. It is printed once and only its hash is
    kept. Without a terminal (`docker exec` without `-t`, or in a script), standard output gets the
@@ -1213,6 +1216,12 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
 1. **Give the minter a new key.** Stop it, move the old key aside, and start it: it generates a
    new one and logs `signing_key_generated` with the new public key and fingerprint.
 
+   `<data volume>` and `<image>` are the minter's data volume and image; this prints both:
+
+   ```bash
+   docker inspect mintmark --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}} {{.Config.Image}}'
+   ```
+
    ```bash
    docker stop mintmark
    docker run --rm -v <data volume>:/data --entrypoint /bin/mv <image> /data/signing_key /data/signing_key.old
@@ -1230,7 +1239,9 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
    ```
 
 2. **Add the new line to `.mintmark/allowed_signers`**, keeping the old one for now, and merge
-   it (a trust-file change, so CI asks for your review). Files minted with the old key keep
+   it (a trust-file change, so CI asks for your review). Both lines carry the same name: the new
+   line is the one `signing-key show` printed, and the old one holds the key in
+   `signing_key.pub.old` (or the `.pub` you moved aside). Files minted with the old key keep
    verifying as long as its line stays.
 3. **Retire or remove the old key.**
    - **Lost, or replaced on schedule:** give the old line `valid-before` set to the UTC time
@@ -1353,6 +1364,12 @@ so nothing is lost until you act.
      edited as root. Give the data directory back to the minter's user with a one-off container
      on the same volume (root inside the hardened minter itself has no right to change
      ownership, so `docker exec -u root` does not work), then check it:
+
+     `<data volume>` and `<image>` are the minter's data volume and image; this prints both:
+
+     ```bash
+     docker inspect mintmark --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}} {{.Config.Image}}'
+     ```
 
      ```bash
      docker run --rm -u root -v <data volume>:/data --entrypoint /bin/chown <image> -R 65532:65532 /data
@@ -1508,13 +1525,14 @@ minted_for and name") before any host sees it. Nobody can re-sign the old receip
 otherwise, so this holds while the moved secret exists.
 
 The app does not have to change: Compose maps a secret to the name the app reads. Mint the new
-secret as, say, `MYAPP2_DATA_KEY`, and in the app's compose file write:
+secret under a new name that still starts with the service's prefix (the minter refuses any
+other), say `MYAPP_DATA_KEY_2`, and in the app's compose file write:
 
 ```yaml
 services:
   myapp:
     environment:
-      DATA_KEY: ${MYAPP2_DATA_KEY}
+      DATA_KEY: ${MYAPP_DATA_KEY_2}
 ```
 
 The app still sees `DATA_KEY`. If the moved secret is later deleted with an approval

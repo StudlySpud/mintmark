@@ -140,7 +140,7 @@ func TestEdit_FinalReview_J1_ComposeUnsafe(t *testing.T) {
 		{testkit.Canary("dollar") + "$word", "has a $"},
 		{"'" + testkit.Canary("quoted") + "'", "starts with a quote"},
 		{testkit.Canary("trail") + " ", "ends with a space"},
-		{testkit.Canary("hash") + " #x", "space before #"},
+		{testkit.Canary("hash") + " #x", "space or tab before #"},
 	} {
 		res := r.editPTY(t, []byte("SMTP_PASSWORD="+c.value+"\n"), true, p)
 		out := string(res.Transcript)
