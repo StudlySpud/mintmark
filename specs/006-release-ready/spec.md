@@ -51,7 +51,12 @@ frozen, so the frozen record and the as-built documentation agree.
 
 ### Session 2026-12-16
 
-(Questions and answers are recorded here as they are settled.)
+- Q: Should the minter's published image also run `mintmark verify` in CI, as N26 promised, when
+  `verify` needs Git and the image deliberately has none? → A: No. The promise is dropped and the
+  minter's image stays the minter only. GitHub Actions uses the Action; any other CI system
+  downloads the release binary and checks its checksum and signature with a short documented
+  recipe. CI verification stays fully supported either way. Product spec N26 is revised in the
+  pre-freeze revision entry.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -347,10 +352,11 @@ recorded; `v0.1.0` exists and installs.
 - **FR-005**: The release MUST publish the minter's image only as
   `ghcr.io/<owner>/mintmark:<version>` (no floating tag, N21), for amd64 and arm64, signed
   keylessly and with an SBOM, identified in the docs by digest (N11).
-- **FR-006**: The published image MUST also run `mintmark verify` on a mounted repository, as
-  N26 promises. [NEEDS CLARIFICATION: `verify` reads the repository through `git`, which the
-  minter's image does not contain. Add Git to the one image, publish a second image for
-  `verify`/`render`, or narrow the promise so CI uses the Action or the binary instead?]
+- **FR-006**: The minter's image MUST NOT be offered as a CI tool and gains no Git or other
+  tool for that purpose. CI verification MUST be fully supported by the Action (FR-007) on GitHub
+  Actions and, on any other CI system, by a documented recipe in `docs/install/ci.md` that
+  downloads the release binary, checks its checksum and signature, and runs `mintmark verify
+  --base` with a full base ref and enough history.
 - **FR-007**: The repository MUST provide a composite GitHub Action (`action.yml`) that downloads
   an exact release version, checks it against a checksum built into the Action and its
   signature against the release workflow's identity, refuses a version it has no checksum for,
@@ -374,8 +380,8 @@ recorded; `v0.1.0` exists and installs.
 **Phase 2: documentation**
 
 - **FR-014**: Before freezing, the product spec MUST gain a revision-history entry recording
-  milestone 7's changes to behaviour and process (FR-001, FR-007, FR-026 to FR-029, the 0.x
-  versioning and the change of source of truth).
+  milestone 7's changes to behaviour and process (FR-001, FR-006's revision of N26, FR-007, FR-026
+  to FR-029, the 0.x versioning and the change of source of truth).
 - **FR-015**: The product spec MUST move to `docs/history/product-spec-v1.md` with a banner, and
   `docs/history/README.md` MUST explain how Mintmark was built.
 - **FR-016**: `docs/how-it-works.md` MUST describe Mintmark as built, in present tense, covering the
@@ -440,7 +446,7 @@ recorded; `v0.1.0` exists and installs.
 **Throughout**
 
 - **FR-037**: Nothing in this milestone may weaken an invariant in AGENTS.md or a principle of the
-  constitution; the minter's image gains nothing it does not need unless FR-006's answer says so.
+  constitution; the minter's image gains nothing it does not need (FR-006).
 - **FR-038**: No file in the repository may contain the operator's real name; documents say "the
   operator" or "the maintainer".
 - **FR-039**: CHANGELOG.md gains a line under *Unreleased* for each change to the software, and its
