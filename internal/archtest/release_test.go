@@ -1,0 +1,190 @@
+package archtest
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// TestRelease_GoReleaserConfig_M7: .goreleaser.yaml builds what milestone 7's spec promises and
+// nothing else: Linux and macOS (no Windows: clarify 2026-12-16) on amd64 and arm64, reproducibly
+// (-trimpath, no build ID, the commit's time; FR-004), with the version facts internal/version
+// reads (FR-001); checksums.txt signed keylessly as one cosign bundle; the image from the
+// Dockerfile's release target under its exact tag only (N21); and a draft release, published
+// only after the workflow's checks (research R7).
+func TestRelease_GoReleaserConfig_M7(t *testing.T) {
+	raw := readFile(t, ".goreleaser.yaml")
+	var cfg struct {
+		Builds []struct {
+			Goos         []string `yaml:"goos"`
+			Goarch       []string `yaml:"goarch"`
+			Flags        []string `yaml:"flags"`
+			Ldflags      []string `yaml:"ldflags"`
+			Env          []string `yaml:"env"`
+			ModTimestamp string   `yaml:"mod_timestamp"`
+		} `yaml:"builds"`
+		Signs []struct {
+			Cmd       string   `yaml:"cmd"`
+			Artifacts string   `yaml:"artifacts"`
+			Args      []string `yaml:"args"`
+		} `yaml:"signs"`
+		Dockers []struct {
+			Images []string `yaml:"images"`
+			Tags   []string `yaml:"tags"`
+			Flags  []string `yaml:"flags"`
+		} `yaml:"dockers_v2"`
+		DockerSigns []struct {
+			Cmd string `yaml:"cmd"`
+		} `yaml:"docker_signs"`
+		Release struct {
+			Draft bool `yaml:"draft"`
+		} `yaml:"release"`
+		Checksum struct {
+			Name string `yaml:"name_template"`
+		} `yaml:"checksum"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Builds) != 1 {
+		t.Fatalf("want one build, got %d", len(cfg.Builds))
+	}
+	b := cfg.Builds[0]
+	if strings.Join(b.Goos, ",") != "linux,darwin" || strings.Join(b.Goarch, ",") != "amd64,arm64" {
+		t.Errorf("platforms %v x %v, want linux,darwin x amd64,arm64", b.Goos, b.Goarch)
+	}
+	if !contains(b.Flags, "-trimpath") || !contains(b.Env, "CGO_ENABLED=0") || b.ModTimestamp != "{{ .CommitTimestamp }}" {
+		t.Errorf("build is not reproducible: flags %v env %v mod_timestamp %q", b.Flags, b.Env, b.ModTimestamp)
+	}
+	ld := strings.Join(b.Ldflags, " ")
+	for _, want := range []string{"-buildid=",
+		"-X github.com/StudlySpud/mintmark/internal/version.Version={{ .Tag }}",
+		"-X github.com/StudlySpud/mintmark/internal/version.Commit={{ .FullCommit }}",
+		"-X github.com/StudlySpud/mintmark/internal/version.Date={{ .CommitDate }}"} {
+		if !strings.Contains(ld, want) {
+			t.Errorf("ldflags lack %q", want)
+		}
+	}
+	// The variables the ldflags set exist, as package-level strings.
+	v := readFile(t, "internal/version/version.go")
+	for _, name := range []string{"Version", "Commit", "Date"} {
+		if !regexp.MustCompile(`(?m)^\s+` + name + `\s+string$`).MatchString(v) {
+			t.Errorf("internal/version has no string variable %s for -X", name)
+		}
+	}
+	if cfg.Checksum.Name != "checksums.txt" {
+		t.Errorf("checksums file is %q, want checksums.txt", cfg.Checksum.Name)
+	}
+	if len(cfg.Signs) != 1 || cfg.Signs[0].Cmd != "cosign" || cfg.Signs[0].Artifacts != "checksum" ||
+		!contains(cfg.Signs[0].Args, "sign-blob") || !contains(cfg.Signs[0].Args, "--bundle=${signature}") {
+		t.Errorf("checksums.txt must be signed by cosign sign-blob --bundle: %+v", cfg.Signs)
+	}
+	if len(cfg.Dockers) != 1 {
+		t.Fatalf("want one image, got %d", len(cfg.Dockers))
+	}
+	d := cfg.Dockers[0]
+	if strings.Join(d.Images, ",") != "ghcr.io/studlyspud/mintmark" || strings.Join(d.Tags, ",") != "{{ .Tag }}" {
+		t.Errorf("image %v tags %v: want ghcr.io/studlyspud/mintmark with only the exact tag (N21)", d.Images, d.Tags)
+	}
+	if !contains(d.Flags, "--target=release") {
+		t.Errorf("image flags %v: want --target=release", d.Flags)
+	}
+	if len(cfg.DockerSigns) != 1 || cfg.DockerSigns[0].Cmd != "cosign" {
+		t.Error("the image is not signed with cosign")
+	}
+	if !cfg.Release.Draft {
+		t.Error("the release is not created as a draft: the workflow must check it before publishing")
+	}
+	if strings.Contains(raw, "latest") {
+		t.Error(".goreleaser.yaml mentions latest: no floating tag (N21)")
+	}
+}
+
+// TestRelease_Workflow_M7: release.yml runs only for v* tags, holds write permissions only in
+// the release job, gates on a version tag on main with notes and an unused image tag, checks
+// the draft as a user would, and publishes last (contracts/release.md).
+func TestRelease_Workflow_M7(t *testing.T) {
+	raw := readFile(t, ".github/workflows/release.yml")
+	var wf struct {
+		On struct {
+			Push struct {
+				Tags     []string `yaml:"tags"`
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+		} `yaml:"on"`
+		Permissions map[string]string `yaml:"permissions"`
+		Jobs        map[string]struct {
+			Needs          string            `yaml:"needs"`
+			TimeoutMinutes int               `yaml:"timeout-minutes"`
+			Permissions    map[string]string `yaml:"permissions"`
+			Steps          []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(wf.On.Push.Tags, ",") != "v*" || len(wf.On.Push.Branches) != 0 {
+		t.Errorf("release.yml must run only on v* tags, got tags %v branches %v", wf.On.Push.Tags, wf.On.Push.Branches)
+	}
+	if strings.Contains(raw, "pull_request") || strings.Contains(raw, "schedule:") || strings.Contains(raw, "workflow_dispatch") {
+		t.Error("release.yml runs on something other than a tag push")
+	}
+	if len(wf.Permissions) != 1 || wf.Permissions["contents"] != "read" {
+		t.Errorf("top-level permissions %v, want contents: read only", wf.Permissions)
+	}
+	gate, rel := wf.Jobs["gate"], wf.Jobs["release"]
+	if len(wf.Jobs) != 2 || rel.Needs != "gate" {
+		t.Fatalf("want jobs gate and release (needs gate), got %d jobs", len(wf.Jobs))
+	}
+	for name, j := range wf.Jobs {
+		if j.TimeoutMinutes == 0 {
+			t.Errorf("job %s has no timeout", name)
+		}
+		for k, v := range j.Permissions {
+			if v == "write" && name != "release" {
+				t.Errorf("job %s has %s: write", name, k)
+			}
+		}
+	}
+	if rel.Permissions["id-token"] != "write" || rel.Permissions["contents"] != "write" || rel.Permissions["packages"] != "write" {
+		t.Errorf("release job permissions %v", rel.Permissions)
+	}
+	var g, r []string
+	for _, s := range gate.Steps {
+		g = append(g, s.Run)
+	}
+	for _, s := range rel.Steps {
+		r = append(r, s.Run)
+	}
+	gs, rs := strings.Join(g, "\n"), strings.Join(r, "\n")
+	for _, want := range []string{`^v[0-9]+\.[0-9]+\.[0-9]+$`, "merge-base --is-ancestor", "scripts/release-notes.sh", "already exists"} {
+		if !strings.Contains(gs, want) {
+			t.Errorf("gate does not check %q", want)
+		}
+	}
+	order := []string{"goreleaser release", "cosign attest", "cosign verify-blob", "sha256sum --check",
+		"version --json", "cosign verify ", "cosign verify-attestation", "scripts/check-image.sh", "-F draft=false"}
+	at := 0
+	for _, want := range order {
+		i := strings.Index(rs[at:], want)
+		if i < 0 {
+			t.Errorf("release job does not run %q after the steps before it", want)
+			continue
+		}
+		at += i
+	}
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
