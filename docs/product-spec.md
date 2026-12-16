@@ -471,7 +471,9 @@ Git host's settings, so those are where the roots of trust sit.
   `git add -f` is tracked and checked like any other. `verify` therefore needs a Git checkout. A
   secret file is **any SOPS-encrypted file**, recognised by its SOPS metadata whatever its name
   or format: a minted file, a hand-written `.env.sops`, or an encrypted YAML or JSON
-  configuration file. Most checks below concern the **dotenv** secret files (`.env.sops` and
+  configuration file. With `--staged`, the repository is instead exactly what Git's index holds,
+  read from Git's object store, so a pre-commit hook judges the commit being made. Most checks
+  below concern the **dotenv** secret files (`.env.sops` and
   `*.env.sops`), the ones `render` decrypts; checks 1, 2, 3, 4 and 10 apply to every secret file.
 
   The verifier needs no path template and no layout flag. It tells hosts apart by their
@@ -1150,7 +1152,10 @@ mintmark mint --host app-host-02 --service myapp \
 - **F52 (must).** Refuses to overwrite an existing secret file unless `--replace` is given, so
   a rotation is always a deliberate act, and names exactly the secrets it replaces. It does not
   enforce `rotation: forbidden` itself: it cannot know what the target branch or the hosts hold.
-  CI and each host's ledger do that (section 4.9, F73).
+  CI and each host's ledger do that (section 4.9, F73). Before sending anything, it also refuses
+  a secret whose identity (`minted_for` and name) a receipt in the checkout already holds, as
+  after a move, naming that file and the fix; CI remains the check that enforces it, for
+  requesters that call the API directly.
 - **F53 (must).** Writes files only. It never runs Git: committing, pushing and opening a pull
   request stay with the requester and their own workflow.
 - **F54 (must).** Prints a short summary (paths written, names, rotation, request ID), or with `--json` the
@@ -1356,7 +1361,9 @@ shell script would make the boundary only as good as the weakest script. So the 
 
   **Break glass:** where an approval cannot be made, because the operator's key is not to hand
   during an incident, the operator can approve on the host itself: `mintmark ledger accept NAME`
-  records the new content as accepted, then the deploy is run again. This needs a shell on the
+  records the new content as accepted, then the deploy is run again. An acceptance the next
+  deploy does not use (the change was reverted first) is dropped by that deploy, so it never
+  stands as a lasting exception. This needs a shell on the
   host, not a container: the ledger and the binary are on the host's own filesystem (section 8).
 
   The ledger is replaceable state, like `/data` on the minter: losing it loses this protection
@@ -2014,9 +2021,11 @@ services:
   - each release publishes prebuilt binaries for Linux, macOS and Windows (amd64 and arm64),
     with SHA-256 checksums and signatures;
   - `go install github.com/<owner>/mintmark/cmd/mintmark@<version>` works for anyone with Go;
-  - the release image runs the client and verifier too
-    (`docker run --rm -v "$PWD:/work" -w /work ghcr.io/<owner>/mintmark:<version> verify`), so CI
-    needs no installation at all;
+  - CI verifies with a ready-made GitHub Action that downloads an exact release and checks its
+    signature before running `verify --base`; any other CI system downloads and checks the
+    release binary the same way, following the CI install guide. The minter's image is the
+    minter only: it carries no Git, so it is not a CI tool;
+  - `mintmark version` (and `--version`) prints the version, commit and build date;
   - the README shows a pinned, checksum-verified install for an agent's container setup script.
 
 ---
@@ -2808,6 +2817,15 @@ own changes are in `CHANGELOG.md`.
   `render` and `edit` refuse a hand-written value Docker Compose would change (F71 step 5,
   F77); a secret that moved away keeps its name on the host it left, so a new secret there
   takes a new name. Decided in milestone 6's final review.
+- **Milestone 7 (2026-12-16), the last revision before this spec is frozen**: the minter's image
+  is no longer offered as a CI tool, since `verify` needs Git and the image carries none; CI uses
+  a GitHub Action that checks the release's signature, or the downloaded binary (N26).
+  `mintmark version` (N26). `verify --staged` judges Git's index, for pre-commit hooks (F14,
+  issue #11). A hand acceptance the next deploy does not use is dropped (F73, issue #40). The
+  client refuses an identity the checkout already holds (F52, issue #41). Releases below 1.0.0
+  are pre-releases while the repository is private; 1.0.0 goes public. From the freeze,
+  `docs/how-it-works.md` and `docs/reference/` describe Mintmark and this document is a
+  historical record. Decided while specifying milestone 7.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
