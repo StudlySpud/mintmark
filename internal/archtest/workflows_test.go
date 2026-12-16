@@ -69,6 +69,10 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 			t.Errorf("ci.yml does not run on %q", strings.TrimSpace(want))
 		}
 	}
+	// Only the weekly issue job may write issues (FR-008).
+	if n := strings.Count(raw, "issues: write"); n != 1 {
+		t.Errorf("ci.yml grants issues: write %d times: only the vulncheck-issue job may", n)
+	}
 	// A step or job that is allowed to fail would let a failure through.
 	if strings.Contains(raw, "continue-on-error") {
 		t.Error("ci.yml has continue-on-error: every step must be able to fail the run")
@@ -96,6 +100,8 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		"image": {"docker/build-push-action@", "examples/local/setup.sh", "container.sh\" up", "mintmark verify --base",
 			"memory.swap.max", "Max core file size"},
 		"changes": {"dorny/paths-filter@"},
+		// Weekly and manual runs on main only, so it is not one of main's required checks.
+		"vulncheck-issue": {"scripts/install-tools.sh", "govulncheck -format json ./...", "scripts/security-issue.sh govulncheck"},
 	}
 	noGo := map[string]bool{"changes": true}
 	for name := range wf.Jobs {
@@ -114,7 +120,12 @@ func TestWorkflows_CIRunsEverything_FR021(t *testing.T) {
 		}
 		var all []string
 		setupGo, depth := false, ""
-		if name != "changes" {
+		if name == "vulncheck-issue" {
+			cond := strings.Join(strings.Fields(job.If), " ")
+			if job.Needs != "" || cond != "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}" {
+				t.Errorf("job %s needs %q if %q: it must run only on the weekly or a manual run on main (FR-008)", name, job.Needs, job.If)
+			}
+		} else if name != "changes" {
 			// A skipped job reports success to the required checks, so each job may be skipped
 			// only on the changes job's word: if changes fails, the job must run, not skip.
 			cond := strings.Join(strings.Fields(job.If), " ")
