@@ -212,7 +212,7 @@ release nobody can install is not a release.
    **Then** the piece is installed and checked, with every hands-on step stating its expected
    result.
 3. **Given** the README, **Then** it is about 120 lines, has the *Get started* table, *Try it in
-   ten minutes*, a documentation map, CI/release/licence badges and a *Versions* note in place of
+   ten minutes*, a documentation map and a *Versions* note in place of
    the milestone *Status* section, and keeps the existing *Why it exists*, *How it meets them*,
    *Please read before relying on it*, *What it is, and is not*, Security and License sections.
 4. **Given** any install guide, **Then** no step pipes a download into a shell.
@@ -548,6 +548,8 @@ recorded; `v0.1.0` exists and installs.
   plan after checking which mainstream scanners are currently maintained and safe to pin.
 - The integration examples and install guides use the generic names from AGENTS.md
   (`app-host-01`, `myapp`, `mint.example.com`), never the operator's infrastructure.
+- Badges (CI, latest release, licence) do not render for anonymous readers of a private
+  repository, so they are added at 1.0 and are on the *At 1.0* checklist (plan research R15).
 - Moving the documentation may break tests that read documents by path; those tests move with
   them in the same change.
 - Phase reviews follow the project's usual process: the build stops after each phase, and fixes
