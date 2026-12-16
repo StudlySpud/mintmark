@@ -7,6 +7,7 @@
 #
 #   scripts/install-tools.sh [--prefix DIR] [--link-go]
 #   scripts/install-tools.sh --sops-only [--prefix DIR]
+#   scripts/install-tools.sh --user-tools [--prefix DIR]
 #   scripts/install-tools.sh --release-tools [--prefix DIR]
 #
 # DIR defaults to /usr/local/bin as root, otherwise ~/.local/bin; it must be on PATH.
@@ -16,6 +17,8 @@
 # --sops-only installs only sops, at its pinned version and checksum: what a deploy host needs
 # beside mintmark for `mintmark render` (no Go there, so no govulncheck); for a Komodo Periphery
 # container, give the folder bind-mounted into it, e.g. --prefix /opt/mintmark/bin.
+# --user-tools installs only sops and age: what an operator's workstation and the local test kit
+# need beside mintmark (no Go, so no govulncheck). It ships in each release archive for this.
 # --release-tools installs only the release and scanning tools: GoReleaser, Syft (which
 # GoReleaser runs for SBOMs), cosign, Trivy and gitleaks. The release workflow, the weekly image
 # scan and a maintainer cutting or checking a release use them; the tests need none of them.
@@ -80,6 +83,7 @@ die() { echo "install-tools: $*" >&2; exit 1; }
 prefix=""
 link_go=false
 sops_only=false
+user_tools=false
 release_tools=false
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -96,6 +100,10 @@ while [ $# -gt 0 ]; do
 		sops_only=true
 		shift
 		;;
+	--user-tools)
+		user_tools=true
+		shift
+		;;
 	--release-tools)
 		release_tools=true
 		shift
@@ -104,7 +112,8 @@ while [ $# -gt 0 ]; do
 	esac
 done
 ! { $sops_only && $link_go; } || die "--link-go is for a development machine, not with --sops-only"
-! { $release_tools && { $sops_only || $link_go; }; } || die "--release-tools installs only the release tools; run it on its own"
+! { $release_tools && { $sops_only || $link_go || $user_tools; }; } || die "--release-tools installs only the release tools; run it on its own"
+! { $user_tools && { $sops_only || $link_go; }; } || die "--user-tools installs sops and age only; give no other choice with it"
 if [ -z "$prefix" ]; then
 	if [ "$(id -u)" -eq 0 ]; then prefix=/usr/local/bin; else prefix=$HOME/.local/bin; fi
 fi
@@ -192,7 +201,7 @@ fi
 if $sops_only; then
 	case ":$PATH:" in
 	*":$prefix:"*) ;;
-	*) echo "note: $prefix is not on PATH; mintmark render runs sops by name, so if render runs on this host, add it to PATH (for Komodo, the Periphery container's PATH, as the operator guide shows)" ;;
+	*) echo "note: $prefix is not on PATH; mintmark render runs sops by name, so if render runs on this host, add it to PATH (for Komodo, the Periphery container's PATH, as docs/install/deploy-host.md shows)" ;;
 	esac
 	exit 0
 fi
@@ -208,6 +217,14 @@ else
 	install -m 0755 "$work/age/age" "$prefix/age"
 	install -m 0755 "$work/age/age-keygen" "$prefix/age-keygen"
 	echo "installed age $AGE_VERSION"
+fi
+
+if $user_tools; then
+	case ":$PATH:" in
+	*":$prefix:"*) ;;
+	*) echo "note: $prefix is not on PATH; add it, since mintmark runs sops by name" ;;
+	esac
+	exit 0
 fi
 
 # govulncheck

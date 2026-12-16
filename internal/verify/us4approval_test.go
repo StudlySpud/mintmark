@@ -78,7 +78,8 @@ func TestVerify_US4_2_ApprovedChangePasses(t *testing.T) {
 func TestVerify_US4_3_MissingOrMismatched(t *testing.T) {
 	f := newSealFixture(t)
 	p, from, to := f.forbiddenChange()
-	wantFail(t, f.verify("--base", "main"), CheckRotation, p, "rotation: forbidden at main", "mintmark accept "+p)
+	wantFail(t, f.verify("--base", "main"), CheckRotation, p, "rotation: forbidden at main", "mintmark accept "+p,
+		`Runbook: docs/operator-guide.md, "Approving a forbidden rotation".`)
 
 	other := strings.Repeat("0", 64)
 	for field, a := range map[string]testkit.ApprovalFields{

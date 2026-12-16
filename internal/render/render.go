@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io/fs"
 	"os"
 	"path"
@@ -130,7 +131,7 @@ func Render(ctx context.Context, o Options) *Result {
 	l, err := ledger.Load(o.Ledger)
 	switch {
 	case errors.Is(err, ledger.ErrMissing) && !o.InitLedger:
-		return r.fail(ExitCannotRun, "ledger", o.Ledger, "on a new or rebuilt host run once with --init-ledger; otherwise restore the ledger from backup",
+		return r.fail(ExitCannotRun, "ledger", o.Ledger, "on a new or rebuilt host run once with --init-ledger; otherwise restore the ledger from backup. "+runbook.See(runbook.RebuildingAHost),
 			"no ledger at %s", o.Ledger)
 	case errors.Is(err, ledger.ErrMissing):
 		l = &ledger.Ledger{Entries: []ledger.Entry{}, AcceptedByHand: []ledger.Pending{}}

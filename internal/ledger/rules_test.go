@@ -70,7 +70,7 @@ func TestRules_US3(t *testing.T) {
 		l := deployed(t, minted("forbidden", hA, tA))
 		_, r := judge(t, l, minted("forbidden", hB, tB))
 		wantRefused(t, r, "forbidden")
-		if !r.Approvable || !r.ByHand || r.From != hA || r.To != hB || !strings.Contains(r.Hint(""), "mintmark accept") ||
+		if !r.Approvable || !r.ByHand || r.From != hA || r.To != hB || !strings.Contains(r.Hint(""), "mintmark accept") || !strings.Contains(r.Hint(""), `"A deploy was refused"`) ||
 			!strings.Contains(r.Hint("--dir hosts/h --service myapp "), "mintmark ledger accept --dir hosts/h --service myapp ") {
 			t.Errorf("refusal %+v hint %q", r, r.Hint("--dir hosts/h --service myapp "))
 		}

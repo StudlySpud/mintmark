@@ -49,7 +49,7 @@ proxies' own addresses (at most /8 for IPv4, /16 for IPv6)`. List only the hop t
 the minter. There is no path-prefix key: a reverse proxy serving the minter under a prefix strips
 it.
 
-## Startup (6.3)
+## Startup
 
 Order, stopping at the first fatal:
 

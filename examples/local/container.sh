@@ -55,7 +55,7 @@ up)
 	line=$(dc exec -T mintmark mintmark signing-key show | sed -n 's/^allowed_signers: //p')
 	[ -n "$line" ] || die "signing-key show gave no allowed_signers line"
 	if ! grep -qxF -- "$line" repo/.mintmark/allowed_signers; then
-		# A trust-file change belongs on main, not in a branch of mints (CI flags it there, F59).
+		# A trust-file change belongs on main, not in a branch of mints (CI flags it there).
 		branch=$(git -C repo symbolic-ref --quiet --short HEAD || true)
 		[ "$branch" = main ] || die "the container is running, but its signing key is not pinned: the pin is committed on main, and repo is on '${branch:-a detached HEAD}'. Check out main and run: $0 up"
 		echo "== pinning the container's signing key (mint-02) in repo/.mintmark/allowed_signers"

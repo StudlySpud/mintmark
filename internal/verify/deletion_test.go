@@ -42,7 +42,8 @@ func TestVerify_US6_AC1_AC2_Deletion(t *testing.T) {
 	f := newSealFixture(t)
 	p, hash := f.deletedForbidden()
 	res := f.verify("--base", "main")
-	expectFail(t, res, CheckRotation, p, "mintmark accept "+p, ".mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete")
+	expectFail(t, res, CheckRotation, p, "mintmark accept "+p, ".mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete",
+		`Runbook: docs/operator-guide.md, "Deleting a forbidden secret or retiring a service".`)
 
 	f.approveDeletion(testkit.DeletionFields{DeletedSHA256: hash, Reason: "service retired"})
 	res = f.verify("--base", "main")

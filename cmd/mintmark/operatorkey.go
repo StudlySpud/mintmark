@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	"os"
 	"path/filepath"
@@ -195,7 +196,7 @@ func warnIfPolicySigner(stderr io.Writer, fp string, policyPath onceString) {
 			continue
 		}
 		if signer == fp {
-			fmt.Fprintf(stderr, "warning: this key signed the policy in force (%s); the minter will stop minting within 30 seconds until a policy signed by another trusted key is deployed. Runbook: docs/operator-guide.md, \"Adding or retiring an operator key\".\n", p)
+			fmt.Fprintf(stderr, "warning: this key signed the policy in force (%s); the minter will stop minting within 30 seconds until a policy signed by another trusted key is deployed. %s\n", p, runbook.See(runbook.AddingOrRetiringOperator))
 			return
 		}
 	}

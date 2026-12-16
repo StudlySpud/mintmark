@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	"os"
 	"path/filepath"
@@ -626,9 +627,9 @@ func refusalHint(rf *client.Refused) string {
 		if rf.NoToken {
 			return "no token was sent: set MINTMARK_TOKEN or --token-file, or have your platform add the\nAuthorization header"
 		}
-		return "the token is missing, malformed, unknown, expired or revoked: ask the minter's operator for a\nworking one"
+		return "the token is missing, malformed, unknown, expired or revoked: ask the minter's operator for a\nworking one. For the operator: " + runbook.See(runbook.IssuingAToken, runbook.RotatingAToken)
 	case 403:
-		return "this token may not mint for that host: mintmark mint --list-hosts shows the hosts it may"
+		return "this token may not mint for that host: mintmark mint --list-hosts shows the hosts it may.\nFor the operator: " + runbook.See(runbook.IssuingAToken, runbook.AddingAHost)
 	case 413, 415:
 		return "the request was not what the minter accepts: mint fewer secrets per call"
 	case 429:
@@ -648,7 +649,7 @@ func (m *mintRun) badResponse(err error) int {
 		check = bad.Check
 	}
 	return m.fail(exitBadResponse, "bad_response", check, "the minter's answer failed the "+check+" check, so nothing was written: "+detail,
-		"do not retry blindly: this can mean the minter has not loaded the current .sops.yaml or policy,\nor that something between you and it changed the answer. Tell the minter's operator")
+		"do not retry blindly: this can mean the minter has not loaded the current .sops.yaml or policy,\nor that something between you and it changed the answer. Tell the minter's operator. "+runbook.See(runbook.UpdatingTheMinter))
 }
 
 // done prints the summary or the JSON document.

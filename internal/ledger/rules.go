@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"slices"
 	"strings"
 	"time"
@@ -237,5 +238,5 @@ func (r *Refusal) Hint(scope string) string {
 	if r.ByHand {
 		ways = append(ways, "break glass, on this host, as the deploy user: mintmark ledger accept "+scope+r.Identity+", then deploy again")
 	}
-	return "the ledger holds " + r.From + ", this deploy brings " + r.To + ".\nIf this is deliberate: " + strings.Join(ways, ";\nor ")
+	return "the ledger holds " + r.From + ", this deploy brings " + r.To + ".\nIf this is deliberate: " + strings.Join(ways, ";\nor ") + ".\n" + runbook.See(runbook.ADeployWasRefused)
 }

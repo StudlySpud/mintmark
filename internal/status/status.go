@@ -6,6 +6,7 @@ package status
 
 import (
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	"strings"
 )
@@ -64,7 +65,7 @@ func (r Report) Write(w io.Writer) {
 }
 
 // Runbook is the operator guide section the verdict points to.
-const Runbook = `See the operator guide, "Updating the minter after a re-key".`
+var Runbook = runbook.See(runbook.UpdatingTheMinter)
 
 // short is a hash's first 12 characters, enough to tell two apart at a glance.
 func short(h string) string {

@@ -50,6 +50,9 @@ archives:
       - README.md
       - CHANGELOG.md
       - SECURITY.md
+      # The tool installer, so a host can install the sops it pins from the signed archive.
+      - src: scripts/install-tools.sh
+        strip_parent: true
     builds_info:
       mtime: "{{ .CommitDate }}"
 

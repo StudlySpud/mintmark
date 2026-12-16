@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	fs2 "io/fs"
 	"os"
@@ -192,7 +193,7 @@ func runTrustAdd(args []string, stdout, stderr io.Writer) int {
 		case bytes.Equal(s.PublicKey.Marshal(), mk.Key.Marshal()):
 			return fail(exitFailed, "this key is already in %s (line %d), but not as the line the minter gives\n(%s): fix that line by hand. Nothing was written", out.value, s.Line, mk.Line)
 		case s.HasPrincipal(mk.Name):
-			return fail(exitFailed, "the name %s is already used in %s (line %d) by another key, %s: a replaced\nsigning key is retired by its runbook first (docs/operator-guide.md, \"Replacing the minter's\nsigning key\"). Nothing was written", mk.Name, out.value, s.Line, sshsig.Fingerprint(s.PublicKey))
+			return fail(exitFailed, "the name %s is already used in %s (line %d) by another key, %s: a replaced\nsigning key is retired by its runbook first (%s). Nothing was written", mk.Name, out.value, s.Line, sshsig.Fingerprint(s.PublicKey), runbook.Ref(runbook.ReplacingSigningKey))
 		}
 	}
 	var plan operator.Plan

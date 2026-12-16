@@ -208,7 +208,7 @@ func TestVerify_US2_4_F59_TrustFileChanged(t *testing.T) {
 			if !isTrustFile(path) {
 				t.Fatalf("first line %q names no trust file\n%s", lines[0], res.Stdout)
 			}
-			expectFail(t, res, CheckTrustFiles, path, "trust file changed: needs operator review")
+			expectFail(t, res, CheckTrustFiles, path, "trust file changed: needs operator review", `docs/operator-guide.md, "First setup"`)
 		})
 	}
 	t.Run("alone: no other files listed", func(t *testing.T) {

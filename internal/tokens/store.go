@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/runbook"
 	"io"
 	"io/fs"
 	"os"
@@ -360,7 +361,7 @@ type ErrUnreadable struct {
 }
 
 func (e *ErrUnreadable) Error() string {
-	return fmt.Sprintf("%s cannot be used (%s). It is never rewritten while it cannot be read: see docs/operator-guide.md, \"Recovering an unreadable token store\"", e.Path, e.Reason)
+	return fmt.Sprintf("%s cannot be used (%s). It is never rewritten while it cannot be read: see %s", e.Path, e.Reason, runbook.Ref(runbook.RecoveringTokenStore))
 }
 
 // readFile reads a store file, nil when it does not exist.

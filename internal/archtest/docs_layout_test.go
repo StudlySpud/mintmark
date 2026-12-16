@@ -255,9 +255,17 @@ func TestDocs_RunbooksNamedInCodeExist(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			rel, _ := filepath.Rel(root, p)
+			if filepath.Dir(rel) == filepath.Join("internal", "runbook") {
+				return nil // its own test checks its headings against the guide
+			}
+			// A message built at run time names a runbook through internal/runbook, one way
+			// everywhere; only help text (a raw string) spells the reference out.
+			if strings.Contains(string(b), `operator-guide.md, \"`) {
+				t.Errorf("%s names a runbook in a message by hand: use runbook.See or runbook.Ref", rel)
+			}
 			// Help text wraps lines; join them so a heading split across two lines is whole.
 			src := regexp.MustCompile(`\s*\n\s*`).ReplaceAllString(string(b), " ")
-			rel, _ := filepath.Rel(root, p)
 			for _, m := range named.FindAllStringSubmatch(src, -1) {
 				for _, q := range quoted.FindAllStringSubmatch(m[1], -1) {
 					n++
