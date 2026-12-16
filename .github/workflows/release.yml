@@ -197,7 +197,7 @@ jobs:
               jq -r --arg p "$platform" '.manifests[] | select((.platform.os + "/" + .platform.architecture) == $p) | .digest')
             [[ "$pd" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no $platform image in $IMAGE@$DIGEST"; exit 1; }
             docker pull --platform "$platform" "$IMAGE@$pd"
-            scripts/check-image.sh "$IMAGE@$pd"
+            scripts/check-image.sh "$IMAGE@$pd" "$platform"
           done
 
       - name: Publish the release

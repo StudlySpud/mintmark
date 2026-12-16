@@ -6,8 +6,8 @@
 # (docs/releasing.md, *When to release*).
 #
 # Trivy is installed by scripts/install-tools.sh at a pinned version and SHA-256, never through
-# its GitHub Action. Before any release is published the run notes that and succeeds without
-# touching an issue. A registry or database error fails the run and touches no issue.
+# its GitHub Action. Before any release is published the run touches no issue; it checks instead
+# that the release gate's registry check can answer for an unused version. A registry or database error fails the run and touches no issue.
 name: Image scan
 
 on:
@@ -51,6 +51,19 @@ jobs:
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # Before the first release there is nothing to scan, so the run instead asks the registry
+      # about an unused version the way the release gate will, with the same kind of token. A
+      # green run here means v0.1.0's gate can tell "unused" from "cannot tell" (docs/releasing.md).
+      - name: Before the first release, the gate's registry check answers
+        if: steps.release.outputs.tag == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_API: users/studlyspud/packages/container/mintmark
+        run: |
+          state=$(scripts/image-tag-state.sh ghcr.io/studlyspud/mintmark:v0.0.0)
+          echo "ghcr.io/studlyspud/mintmark:v0.0.0 is $state"
+          [ "$state" = absent ]
 
       - name: Install pinned Trivy
         if: steps.release.outputs.tag != ''

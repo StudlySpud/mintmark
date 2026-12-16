@@ -22,6 +22,14 @@ Each release `vX.Y.Z` publishes, all built from the tagged commit:
 The release notes are the version's section of `CHANGELOG.md`. Versions below 1.0.0 are marked
 as pre-releases.
 
+## Before the first release
+
+Run the *Image scan* workflow once by hand (Actions, *Image scan*, *Run workflow*, on `main`).
+With no release yet it scans nothing; instead it asks the registry about an unused version
+exactly as the release gate will. It must end green. If it fails with "cannot tell", the gate
+would stop the first release the same way, before building anything: fix that first, so the
+first tag is not spent on it.
+
 ## Cutting a release
 
 1. **Choose the version.** Below 1.0.0, a release that changes behaviour or a file format raises

@@ -104,6 +104,13 @@
         "sigstore/cosign"
       ],
       "groupName": "cosign"
+    },
+    {
+      "description": "QEMU's binfmt image is tagged qemu-vX.Y.Z, which Renovate's docker versioning would not read as a version.",
+      "matchDepNames": [
+        "tonistiigi/binfmt"
+      ],
+      "versioning": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ]
 }

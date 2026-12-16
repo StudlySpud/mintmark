@@ -168,7 +168,7 @@ func TestRelease_Workflow_M7(t *testing.T) {
 		}
 	}
 	order := []string{"goreleaser release", "cosign attest", "cosign verify-blob", "sha256sum --check",
-		"version --json", "cosign verify ", "cosign verify-attestation", "scripts/check-image.sh", "-F draft=false"}
+		"version --json", "cosign verify ", "cosign verify-attestation", `scripts/check-image.sh "$IMAGE@$pd" "$platform"`, "-F draft=false"}
 	at := 0
 	for _, want := range order {
 		i := strings.Index(rs[at:], want)
@@ -231,7 +231,9 @@ func TestRelease_ImageScan_FR009(t *testing.T) {
 	}
 	for _, want := range []string{"scripts/install-tools.sh --release-tools", "select(.draft == false)",
 		"trivy image --ignore-unfixed --severity HIGH,CRITICAL", "ghcr.io/studlyspud/mintmark:$TAG",
-		"scripts/security-issue.sh trivy", "exit 1"} {
+		"scripts/security-issue.sh trivy", "exit 1",
+		// Before the first release: the gate's registry check is tried (Phase 1 re-review N1).
+		"scripts/image-tag-state.sh ghcr.io/studlyspud/mintmark:v0.0.0"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("scan job does not run %q", want)
 		}
