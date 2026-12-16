@@ -131,7 +131,7 @@ quickstart section 6.
 
 **Goal**: the repository is tidy, the release is proven. **Independent test**: quickstart section 8.
 
-- [ ] T039 [US9] Rewrite AGENTS.md short (build and test, invariants, rules for changes); CLAUDE.md only imports it (FR-030)
+- [ ] T039 [US9] Rewrite AGENTS.md short (build and test, invariants, rules for changes); CLAUDE.md only imports it (FR-030). It names docs/how-it-works.md and docs/reference/ as the source of truth, never the frozen product spec (Phase 2 review Info)
 - [ ] T040 [US9] Amend .specify/memory/constitution.md principle VI (source of truth: how-it-works and reference), version raised, reason stated (FR-031)
 - [ ] T041 [US9] Move specs/ to docs/history/specs/ (this spec included); CI filters (`docs/history/**` skipped), archtest paths and links in the same commit (FR-032, research R15)
 - [ ] T042 [US9] gitleaks over the full history with the pinned binary; record path, commit, rule and verdict per match (never the matched text) in docs/history/specs/006-release-ready/secret-scan.md; stop if any real secret (FR-033)
