@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Mode is a tree entry's kind.
@@ -296,4 +297,42 @@ func gitMissing(err error) error {
 		return &Error{Msg: "git is not installed"}
 	}
 	return err
+}
+
+// Introduced is the commit where some exact content first appeared.
+type Introduced struct {
+	Commit    string
+	Committed time.Time // the committer's date, as Git records it
+	Author    string
+}
+
+// FirstWith finds the earliest commit, in the history of this one, that added a file with
+// exactly data's bytes anywhere in the tree. ok is false when no commit did.
+func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
+	cmd := gitCmd(c.dir, nil, "hash-object", "--stdin")
+	cmd.Stdin = bytes.NewReader(data)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if e := gitMissing(err); e != err {
+			return in, false, e
+		}
+		return in, false, fmt.Errorf("git hash-object: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	blob := strings.TrimSpace(string(out))
+	out, err = run(c.dir, nil, "log", "--reverse", "--format=%H%x00%cI%x00%an", "--find-object="+blob, c.id)
+	if err != nil {
+		return in, false, err
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	f := strings.Split(line, "\x00")
+	if len(f) != 3 {
+		return in, false, nil
+	}
+	t, err := time.Parse(time.RFC3339, f[1])
+	if err != nil {
+		return in, false, fmt.Errorf("git log: commit %s has date %q: %v", f[0], f[1], err)
+	}
+	return Introduced{Commit: f[0], Committed: t.UTC(), Author: f[2]}, true, nil
 }

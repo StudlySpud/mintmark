@@ -9,10 +9,16 @@ import (
 	"github.com/StudlySpud/mintmark/internal/testkit"
 )
 
-// sealMinted runs mintmark seal --minted on acceptSecret with the operator key.
+// sealMinted runs mintmark seal --minted on acceptSecret with the operator key, the key copied
+// (--since) long after anything in the test was committed.
 func (r *sealRepo) sealMinted(t *testing.T, args ...string) result {
 	t.Helper()
-	full := append([]string{"seal", "--minted", "--repo", r.Dir, "--key", r.opKey.Private}, args...)
+	return r.sealMintedSince(t, "2099-01-01", args...)
+}
+
+func (r *sealRepo) sealMintedSince(t *testing.T, since string, args ...string) result {
+	t.Helper()
+	full := append([]string{"seal", "--minted", "--since", since, "--repo", r.Dir, "--key", r.opKey.Private}, args...)
 	res := mm(t, append(full, r.Path(acceptSecret))...)
 	testkit.CheckNoLeak(t, []byte(res.stdout), []byte(res.stderr))
 	return res
@@ -161,7 +167,7 @@ func TestSeal_US7_Refusals(t *testing.T) {
 		hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
 		r.WriteAllowedSigners(strings.Replace(testkit.AllowedSigner("mint-01", r.mintPubK), `namespaces=`, `valid-before="20261201Z",namespaces=`, 1))
 		r.Commit("base")
-		if res := r.sealMinted(t, "--confirm-sha256", hash); !r.exists(acceptSecret+".seal") {
+		if res := r.sealMinted(t, "--confirm-sha256", hash); !r.exists(acceptSecret + ".seal") {
 			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 	})
@@ -169,7 +175,7 @@ func TestSeal_US7_Refusals(t *testing.T) {
 		r := newSealRepo(t)
 		r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
 		r.Commit("base")
-		args := []string{"seal", "--minted", "--key", r.opKey.Private, acceptSecret}
+		args := []string{"seal", "--minted", "--since", "2099-01-01", "--key", r.opKey.Private, acceptSecret}
 		no := testkit.RunPTY(t, r.Dir, nil, "n\n", testkit.Binary(t), args...)
 		if no.ExitCode != 1 || !r.exists(acceptSecret+".mint") || r.exists(acceptSecret+".seal") {
 			t.Fatalf("declined: exit %d\n%s", no.ExitCode, no.Transcript)
@@ -279,4 +285,60 @@ func TestAccept_US7_AC4_Vouched(t *testing.T) {
 			t.Errorf("verify --base: exit %d\n%s", v.Code, v.Stdout)
 		}
 	})
+}
+
+// TestSeal_Review8_J1_Since: seal --minted names the commit that first added the receipt and
+// refuses one first committed on or after --since, naming the ways forward; --since is required.
+func TestSeal_Review8_J1_Since(t *testing.T) {
+	r := newSealRepo(t)
+	hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	first := r.Git("rev-parse", "HEAD")
+
+	if res := mm(t, "seal", "--minted", "--repo", r.Dir, "--key", r.opKey.Private, "--confirm-sha256", hash, r.Path(acceptSecret)); res.code != 2 ||
+		!strings.Contains(res.stderr, "--minted needs --since") {
+		t.Errorf("no --since: exit %d\n%s", res.code, res.stderr)
+	}
+	if res := r.sealMintedSince(t, "last tuesday", "--confirm-sha256", hash); res.code != 2 || !strings.Contains(res.stderr, "is not a date") {
+		t.Errorf("bad --since: exit %d\n%s", res.code, res.stderr)
+	}
+	res := r.sealMintedSince(t, "2000-01-01", "--confirm-sha256", hash)
+	if res.code != 1 || r.exists(acceptSecret+".seal") || !r.exists(acceptSecret+".mint") {
+		t.Fatalf("receipt committed after --since: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	for _, want := range []string{"first appeared in commit " + first[:12], "on or after 2000-01-01T00:00:00Z",
+		"1. Find a version from before", "approval for the rollback", "mintmark ledger show", "3. Last resort: rotate",
+		"Replacing the minter's signing key"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Errorf("refusal lacks %q:\n%s", want, res.stderr)
+		}
+	}
+
+	// Not in history at all: a receipt only in the working tree.
+	r2 := newSealRepo(t)
+	r2.Commit("trust")
+	h2 := r2.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	if res := r2.sealMinted(t, "--confirm-sha256", h2); res.code != 1 || !strings.Contains(res.stderr, "is not in Git history at HEAD") ||
+		r2.exists(acceptSecret+".seal") {
+		t.Errorf("uncommitted receipt: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+
+	// Removed and added back later: the first commit that added it is the one that counts.
+	r3 := newSealRepo(t)
+	h3 := r3.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r3.Commit("first")
+	firstAdd := r3.Git("rev-parse", "HEAD")
+	receipt := r3.ReadFile(acceptSecret + ".mint")
+	os.Remove(r3.Path(acceptSecret + ".mint"))
+	r3.Commit("removed")
+	r3.WriteFile(acceptSecret+".mint", receipt)
+	r3.Commit("back")
+	if res := r3.sealMintedSince(t, "2000-01-01", "--confirm-sha256", h3); !strings.Contains(res.stderr, "first appeared in commit "+firstAdd[:12]) {
+		t.Errorf("not the first commit:\n%s", res.stderr)
+	}
+
+	ok := r.sealMintedSince(t, "2099-01-01T00:00:00Z", "--confirm-sha256", hash)
+	if ok.code != 0 || !strings.Contains(ok.stdout, "receipt first committed in "+first[:12]) {
+		t.Errorf("receipt committed before --since: exit %d\n%s%s", ok.code, ok.stdout, ok.stderr)
+	}
 }

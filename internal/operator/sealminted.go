@@ -23,8 +23,11 @@ type SealMintedOptions struct {
 	// ConfirmSHA256 is the content hash the operator checked against a record from before the
 	// minter's key may have been copied; it is the confirmation. "" to be asked on a terminal.
 	ConfirmSHA256 string
-	Confirm       ConfirmOptions
-	File          string
+	// Since is when the minter's key may have been copied: a receipt first committed on or after
+	// it may be the copied key's work and is refused (phase 8 review J1, the operator's choice B).
+	Since   time.Time
+	Confirm ConfirmOptions
+	File    string
 }
 
 // committedMinter checks rc's signature against the minter keys in .mintmark/allowed_signers as
@@ -61,6 +64,39 @@ func committedMinter(repo string, rc *receipt.Receipt) (*sshsig.Signer, error) {
 	return nil, Failed("its receipt is not signed by a minter key in %s as committed at HEAD (%v).\n"+
 		"A minted-file seal vouches only for a receipt a minter really signed, with the key that may have\n"+
 		"been copied: this one no minter key made, so it is not the minter's. Nothing was written.", verify.DefaultAllowedSigners, err)
+}
+
+// firstCommitted finds the commit, in HEAD's history, that first added this exact receipt, and
+// refuses one first committed on or after since, when the copied key could have made it (phase 8
+// review J1). The refusal names the ways forward.
+func firstCommitted(repo, rel string, rdata []byte, since time.Time) (gitread.Introduced, error) {
+	commit, err := gitread.Open(repo, "HEAD")
+	if err != nil {
+		return gitread.Introduced{}, CannotRun("%v", err)
+	}
+	in, ok, err := commit.FirstWith(rdata)
+	if err != nil {
+		return in, CannotRun("looking up %s.mint in Git history: %v", rel, err)
+	}
+	s := since.UTC().Format(receipt.TimeLayout)
+	ways := fmt.Sprintf("Ways forward, in order:\n"+
+		"  1. Find a version from before %s in Git (git log -p -- %s.mint) and restore that file and\n"+
+		"     receipt with a mintmark accept approval for the rollback; merge it, then vouch for it.\n"+
+		"  2. Check a host's ledger (mintmark ledger show on the host): the content hash it deployed tells\n"+
+		"     you which version is live, and so which one to restore.\n"+
+		"  3. Last resort: rotate the secret for real with mintmark mint --replace (a forbidden one needs\n"+
+		"     an approval), and update what it protects.\n"+
+		"Runbook: docs/operator-guide.md, \"Replacing the minter's signing key\". Nothing was written.", s, rel)
+	switch {
+	case !ok:
+		return in, Failed("%s.mint is not in Git history at HEAD: nothing shows it existed before %s, when the\n"+
+			"minter's key may have been copied.\n%s", rel, s, ways)
+	case !in.Committed.Before(since):
+		return in, Failed("%s.mint first appeared in commit %s on %s (by %s), on or after %s, when\n"+
+			"the minter's key may have been copied: the copied key could have made it, so it is not vouched for.\n%s",
+			rel, in.Commit[:min(12, len(in.Commit))], in.Committed.Format(receipt.TimeLayout), in.Author, s, ways)
+	}
+	return in, nil
 }
 
 // SealMinted replaces a minted file's receipt with the operator's minted-file seal, keeping the
@@ -108,6 +144,10 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 	if err != nil {
 		return report(io, err)
 	}
+	in, err := firstCommitted(repo, rel, rdata, o.Since)
+	if err != nil {
+		return report(io, err)
+	}
 	data, err := readBounded(file)
 	if err != nil {
 		return report(io, CannotRun("%s: %v", rel, err))
@@ -122,6 +162,8 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 		rc.Name, rc.MintedFor, rc.Service, rc.Rotation, rc.MintedBy, rc.MintedAt.UTC().Format(receipt.TimeLayout))
 	fmt.Fprintf(io.Stdout, "  receipt signed by %s, key %s: the key that may have been copied\n",
 		rc.MintedBy, sshsig.Fingerprint(signer.PublicKey))
+	fmt.Fprintf(io.Stdout, "  receipt first committed in %s on %s by %s, before %s\n", in.Commit[:min(12, len(in.Commit))],
+		in.Committed.Format(receipt.TimeLayout), in.Author, o.Since.UTC().Format(receipt.TimeLayout))
 	fmt.Fprintf(io.Stdout, "  the file's content hash:       %s\n", hash)
 	fmt.Fprintf(io.Stdout, "  its receipt's content_sha256:  %s\n", rc.ContentSHA256)
 	if hash != rc.ContentSHA256 {

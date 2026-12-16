@@ -27,15 +27,24 @@ Signature namespace `mintmark-seal-minted/v1`, by an operator key, as for seals.
 ## Made by
 
 ```text
-mintmark seal --minted [--confirm-sha256 <hash>] [--repo] [--key] [--operator-signers]
-              [--yes | --dry-run] <file>
+mintmark seal --minted --since <date> [--confirm-sha256 <hash>] [--repo] [--key]
+              [--operator-signers] [--dry-run] <file>
 ```
 
 Requires `<file>.mint` to exist and parse, and its signature to verify against the minter keys in
 `.mintmark/allowed_signers` as committed at `HEAD`, `valid-before` ignored (phase 8 review M2): the
 copied key is still the one that signed the genuine receipts, and checking `HEAD` lets the operator
 remove its line in the working tree first; a receipt no minter key signed is a forgery and is
-refused (exit 1), nothing written. The output names the minter and the key's fingerprint. Shows the file's content
+refused (exit 1), nothing written. The output names the minter and the key's fingerprint.
+
+`--since` (required; a date `YYYY-MM-DD`, meaning its start in UTC, or a UTC time
+`YYYY-MM-DDTHH:MM:SSZ`) is when the key may have been copied (phase 8 review J1, the operator's
+choice B). The command finds the earliest commit in `HEAD`'s history that added a file with exactly
+the receipt's bytes (`git log --find-object`), prints its hash, committer date and author, and
+refuses (exit 1, nothing written) a receipt first committed on or after `--since`, or not in the
+history at all, since the copied key could have made it. The refusal lists the ways forward:
+restore a version from before `--since` with a rollback approval, merge, then vouch; check a host's
+ledger for the live content hash; as a last resort rotate for real. Shows the file's content
 hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says
 "compare this hash with a record from before the key may have been copied: the receipt in Git
 history (`git log -p -- <file>.mint`) or a host's ledger (`mintmark ledger show`)". Writes only

@@ -949,11 +949,33 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      copy can sign a receipt with any `minted_at`, before your cutoff, for a file holding a
      value they chose. Remove the old line instead. Every file the old key minted then fails
      `verify`, so mint each `rotation: allowed` one again (the same request with the same
-     service and names) and merge the new files with the line's removal. **Known gap:** a
+     service and names) and merge the new files with the line's removal. A
      `rotation: forbidden` file the old key minted cannot be re-minted without losing its
-     data, and there is no way yet to vouch for it in place of its receipt, so it fails
-     `verify` from the moment the old line goes. Milestone 6 is to let you seal it with your
-     operator key instead (issue #28).
+     data: vouch for it with your operator key instead, **before** the change removing the
+     line is merged (removing it in your working tree first is fine):
+
+     ```bash
+     mintmark seal --minted --since 2026-12-14 hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
+     ```
+
+     `--since` is when the key may have been copied (a date, or a UTC time ending in `Z`). The
+     command checks that the receipt is signed by a minter key committed at `HEAD`, finds the
+     commit that first added this exact receipt and refuses one first committed on or after
+     `--since`, since the copied key could have made it. It shows that commit, the minter key
+     and the file's content hash; compare the hash with a record from before the copy (the
+     receipt in `git log -p -- <file>.mint`, or a host's `mintmark ledger show`), then confirm
+     with `--confirm-sha256 <hash>` or answer `y`. It replaces `<file>.mint` with `<file>.seal`,
+     which keeps the receipt's host, name and rotation, so the secret stays forbidden. CI reports
+     it as "vouched for by the operator", and hosts deploy it unchanged.
+
+     **If it refuses because the receipt is too new**, in order:
+     1. Find a version from before `--since` in Git (`git log -p -- <file>.mint`), restore that
+        file and receipt with a `mintmark accept` approval for the rollback, and merge it. Then
+        vouch for it.
+     2. Check a host's ledger (`mintmark ledger show` on the host): the content hash it deployed
+        tells you which version is live, and so which one to restore.
+     3. Last resort: rotate the secret for real with `mintmark mint --replace` (a forbidden one
+        needs an approval), and update whatever it protects.
 
    Delete `signing_key.old` from the data directory once you are done.
 4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
