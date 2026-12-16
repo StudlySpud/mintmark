@@ -4,13 +4,18 @@
 
 - Push of a tag matching `^v[0-9]+\.[0-9]+\.[0-9]+$` whose commit is an ancestor of `origin/main`.
   Anything else: the first job fails and nothing is built or published.
-- Jobs: `gate` → `goreleaser` (draft release with all assets; image pushed by digest, then tagged) →
-  `sign-image` (cosign sign + SBOM attestation by digest) → `check` (downloads the draft's
-  `checksums.txt` and bundle, `cosign verify-blob` with the pinned identity, `sha256sum --check` on
-  one archive per OS, `cosign verify` and `cosign verify-attestation` on the image, runs the linux
-  amd64 binary's `version` and compares) → `publish` (undraft; `prerelease: true` below 1.0.0).
-- Permissions: `contents: write` (release), `packages: write` (image), `id-token: write`
-  (keyless signing), each on the job that needs it only.
+- Jobs: `gate` (read-only: the tag is `vX.Y.Z` on `main`, CHANGELOG.md has its section, and the
+  version's image tag does not exist yet) → `release`, one job so nothing is handed between jobs:
+  GoReleaser builds every archive, package, SBOM and `checksums.txt`, signs `checksums.txt` with a
+  cosign bundle, pushes the image by digest with its one version tag and signs it, and uploads a
+  **draft** release; the image's SBOM is attached as a signed attestation; the draft is then checked
+  as a user would (download by asset id, `cosign verify-blob` with the pinned identity,
+  `sha256sum --check`, all four archives present, the linux amd64 binary's `version --json` matches
+  the tag and commit, `cosign verify` and `cosign verify-attestation` on the image, no floating
+  tag), the published image passes the same hardening checks as CI's (`scripts/check-image.sh`),
+  and only then is the draft published (`prerelease: true` below 1.0.0).
+- Permissions: the workflow and `gate` read only; `release` alone has `contents: write`,
+  `packages: write` and `id-token: write` (keyless signing).
 
 ## Published names
 
@@ -35,5 +40,5 @@ patch (`docs/releasing.md`).
 
 ## Reproducibility
 
-`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -buildid= -X <pkg>.version=vX.Y.Z -X <pkg>.commit=<sha> -X <pkg>.date=<commit time>" ./cmd/mintmark`
+`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -buildid= -X <pkg>.Version=vX.Y.Z -X <pkg>.Commit=<sha> -X <pkg>.Date=<commit time>" ./cmd/mintmark`
 with go.mod's toolchain gives the released binary's bytes; `docs/releasing.md` gives the exact line.

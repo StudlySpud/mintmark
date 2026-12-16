@@ -1,0 +1,154 @@
+# Releasing Mintmark
+
+How a version of Mintmark is released, how anyone can check a release, and when to cut one.
+Releases are cut by the maintainer, from `main`, by pushing a version tag. Everything else is
+done by the release workflow (`.github/workflows/release.yml`).
+
+## What a release contains
+
+Each release `vX.Y.Z` publishes, all built from the tagged commit:
+
+- `mintmark_X.Y.Z_<os>_<arch>.tar.gz` for Linux and macOS, on amd64 and arm64. (Windows is not
+  built: use the Linux binary under WSL.) Each archive holds the binary, `LICENSE`, `README.md`,
+  `CHANGELOG.md` and `SECURITY.md`, and has an SPDX SBOM beside it (`.sbom.json`).
+- `.deb` and `.rpm` packages for Linux.
+- `checksums.txt`, the SHA-256 of every file above, and `checksums.txt.sigstore.json`, a cosign
+  signature bundle for it. Checking that one signature and then the checksums checks everything.
+- The minter's image, `ghcr.io/studlyspud/mintmark:vX.Y.Z`, for amd64 and arm64, signed with
+  cosign and carrying a signed SBOM attestation. There is no `latest` or other moving tag: a
+  deployment names the exact version.
+
+The release notes are the version's section of `CHANGELOG.md`. Versions below 1.0.0 are marked
+as pre-releases.
+
+## Cutting a release
+
+1. **Choose the version.** Below 1.0.0, a release that changes behaviour or a file format raises
+   the minor version (`v0.2.0`); a fix raises the patch version (`v0.1.1`). A version number is
+   used once, ever (see *When a release fails*).
+2. **Write the notes.** In a pull request to `main`, rename `CHANGELOG.md`'s `## [Unreleased]`
+   heading to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty `## [Unreleased]` above it. Check
+   the notes print:
+
+   ```sh
+   scripts/release-notes.sh vX.Y.Z
+   ```
+
+   Merge the pull request once CI passes.
+3. **Tag the merged commit on `main` and push the tag.** Use the merge commit itself, after
+   fetching:
+
+   ```sh
+   git fetch origin main
+   git tag -a vX.Y.Z -m "Mintmark vX.Y.Z" origin/main
+   git push origin vX.Y.Z
+   ```
+
+4. **Watch the release workflow** in the repository's Actions tab. It:
+   1. refuses a tag that is not `vX.Y.Z`, is not on `main`, has no `CHANGELOG.md` section, or
+      whose image tag already exists, before building anything;
+   2. builds everything, signs it, pushes the image and uploads a **draft** release;
+   3. checks the draft as a user would (the signature, every checksum, all four archives, the
+      binary's `mintmark version`, the image's signature, SBOM attestation and hardening);
+   4. publishes the release only if every check passed.
+
+   A run that ends green has published the release.
+5. **Check it from outside**, on your own machine, as in *Checking a release* below.
+
+## When a release fails
+
+What to do depends on whether anything was published.
+
+- **The run failed before the image was pushed** (in the gate, or before the step "Build, sign
+  and upload a draft release" finished): nothing was published. If the cause was outside the code
+  (a setting, an outage), fix it and re-run the failed jobs from the Actions tab. If the code
+  needs a fix, delete the draft release if there is one and release the fix as the next patch
+  version: the tag already names the broken commit, and the tag ruleset stops it moving.
+- **The image tag `vX.Y.Z` exists, or the release was published:** someone may already have
+  downloaded or pulled it. Never reuse the version. Delete the draft release if one is left, fix
+  the cause, and release the next patch version (`vX.Y.Z+1`). The gate refuses to rebuild a
+  version whose image exists, so this cannot happen by accident.
+- **A published release turns out to be broken:** mark it as such in its release notes (the
+  notes can be edited; the files cannot), and release the next patch version with the fix.
+
+## Checking a release
+
+Anyone can check that a release was built by this repository's release workflow from a tagged
+commit, and has not been changed since. You need [cosign](https://github.com/sigstore/cosign)
+v3 or later. In a folder holding `checksums.txt`, `checksums.txt.sigstore.json` and the files you
+downloaded:
+
+```sh
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/StudlySpud/mintmark/.github/workflows/release.yml@refs/tags/vX.Y.Z
+sha256sum --check --ignore-missing checksums.txt   # on macOS: shasum -a 256 --check --ignore-missing
+```
+
+Both must succeed. The first proves `checksums.txt` was signed by the release workflow running
+for exactly that tag; the second proves your files match it. Then check the image:
+
+```sh
+cosign verify ghcr.io/studlyspud/mintmark:vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/StudlySpud/mintmark/.github/workflows/release.yml@refs/tags/vX.Y.Z
+cosign verify-attestation --type spdxjson ghcr.io/studlyspud/mintmark:vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/StudlySpud/mintmark/.github/workflows/release.yml@refs/tags/vX.Y.Z
+```
+
+The signatures are keyless: there is no Mintmark signing key to leak. Each one is recorded in
+Sigstore's public transparency log, Rekor, which is what lets anyone check it later.
+
+While the repository is private, downloading needs a GitHub token that can read it (for example
+`gh release download vX.Y.Z --repo StudlySpud/mintmark`), and pulling the image needs a
+`docker login ghcr.io` with one.
+
+## Rebuilding a binary to compare
+
+The binaries are reproducible: the same source and the same Go give the same bytes. To rebuild
+one, take the commit and build date from the released binary itself:
+
+```sh
+mintmark version --json      # the released binary: note "commit" and "date"
+git checkout vX.Y.Z          # in a clone of this repository
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o mintmark-rebuilt \
+  -ldflags "-s -w -buildid= \
+    -X github.com/StudlySpud/mintmark/internal/version.Version=vX.Y.Z \
+    -X github.com/StudlySpud/mintmark/internal/version.Commit=<commit> \
+    -X github.com/StudlySpud/mintmark/internal/version.Date=<date>" \
+  ./cmd/mintmark
+sha256sum mintmark-rebuilt   # equals the released binary's sha256sum
+```
+
+Set `GOOS` and `GOARCH` to the archive you are comparing. Go fetches the toolchain `go.mod`
+names, so any recent Go works.
+
+## When to release
+
+Releases happen when the maintainer chooses, with two exceptions that mean **release soon**:
+
+- **A security fix that reaches Mintmark's code.** Renovate opens a pull request labelled
+  `security`, with the advisory linked. Check whether the code can reach it: the weekly
+  govulncheck run opens an issue titled *govulncheck: reachable vulnerability* when it can, and
+  CI's `vulncheck` job fails. Reachable: merge the fix and release the next patch version. Not
+  reachable: merge it with the next ordinary release.
+- **A fixable High or Critical vulnerability in the published image.** The weekly image scan
+  opens an issue titled *Image scan: fixable High/Critical in vX.Y.Z*. The image's Debian packages
+  are installed at their current version when the image is built, so releasing the next patch
+  version is the fix, even with no code change. The issue closes itself after a clean scan.
+
+Both issues carry the `security` label and close themselves once a later run finds nothing.
+
+## Repository settings that protect releases
+
+Two settings stop a published release from being changed or replaced. They are set once by
+the maintainer, in the repository's settings on GitHub:
+
+- **Release immutability** (Settings, General, *Releases*: **Enable release immutability**).
+  Once published, a release's files and its tag can no longer be changed or deleted, and the
+  version number cannot be reused even if the release is deleted. Drafts are not affected, which
+  is why the workflow uploads a draft first and publishes it last.
+- **A tag ruleset for `v*`** (Settings, Rules, Rulesets, *New tag ruleset*): targets tags
+  matching `v*`, and turns on *Restrict updates*, *Restrict deletions* and *Block force pushes*,
+  so a version tag, once pushed, always names the same commit.

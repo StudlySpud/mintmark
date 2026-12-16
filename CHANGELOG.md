@@ -86,3 +86,8 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark operator-key remove` warns when the key signed the policy the minter serves (`--policy`, or `/config/policy.yaml` and `/repo/.mintmark/policy.yaml`), since the minter then stops minting within 30 seconds.
 - `mintmark edit` and `mintmark render` refuse a dotenv value Docker Compose would change on its way to the app: a `$`, a `\n` (stored by `sops` as a line break), a quote at its start, a space or tab at either end, or a space or tab before `#`.
 - `mintmark version` and `mintmark --version` print the version, commit and build date the binary was built from.
+- Releases: a version tag builds signed Linux and macOS binaries (amd64 and arm64), `.deb` and `.rpm` packages, SBOMs, and the signed minter image `ghcr.io/studlyspud/mintmark:vX.Y.Z` with no floating tag; see `docs/releasing.md`.
+- A GitHub Action (`uses: StudlySpud/mintmark@…`) that downloads an exact release, checks its signature and checksum, and runs `mintmark verify --base` in CI.
+- Weekly security issues: reachable govulncheck findings, and fixable High or Critical vulnerabilities in the published image, are reported as issues labelled `security`.
+- `scripts/install-tools.sh --release-tools` installs the pinned release and scanning tools.
+- The Dockerfile's `release` target builds the minter image from a prebuilt binary.
