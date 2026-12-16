@@ -57,6 +57,10 @@ frozen, so the frozen record and the as-built documentation agree.
   downloads the release binary and checks its checksum and signature with a short documented
   recipe. CI verification stays fully supported either way. Product spec N26 is revised in the
   pre-freeze revision entry.
+- Q: When an agent mints a secret whose identity (`minted_for`, name) already exists in the
+  checkout, should `mintmark mint` refuse or warn (#41)? → A: Refuse before contacting the minter,
+  naming the existing file and the fix (a new name mapped in compose, per the operator guide).
+  `--replace` is unaffected.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -285,8 +289,8 @@ cheaper now than after users rely on the current behaviour.
 2. **Given** a pending hand acceptance whose content never arrives, **Then** it stops allowing that
    content as described in FR-028.
 3. **Given** a checkout where `(minted_for, name)` already exists for the requested host,
-   **When** `mintmark mint` runs, **Then** it behaves as FR-029 says before anything is sent to
-   the minter.
+   **When** `mintmark mint` runs, **Then** it refuses before anything is sent to the minter, naming
+   the existing file and the fix (FR-029).
 
 ---
 
@@ -422,9 +426,10 @@ recorded; `v0.1.0` exists and installs.
   can no longer be the change it was accepted for (#40). [NEEDS CLARIFICATION: drop it on the next
   render whose scope covers that secret and does not see that content, expire it after a fixed
   time, or both?]
-- **FR-029**: `mintmark mint` MUST check the checkout, before sending anything, for a secret whose
-  `(minted_for, name)` matches one it is about to mint other than by `--replace` (#41).
-  [NEEDS CLARIFICATION: refuse, naming the existing file and the runbook, or warn and continue?]
+- **FR-029**: `mintmark mint` MUST check the checkout, before sending anything to the minter, for
+  a secret whose `(minted_for, name)` matches one it is about to mint other than by `--replace`,
+  and refuse with a non-zero exit that names the existing file and the fix (a new name mapped in
+  compose, as the operator guide describes) (#41).
 
 **Phase 5: tidy and release**
 
