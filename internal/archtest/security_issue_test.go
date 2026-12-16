@@ -58,7 +58,7 @@ func TestSecurityIssue_FR008_Govulncheck(t *testing.T) {
 	const existing = `[{"number":7,"title":"govulncheck: reachable vulnerability"},{"number":8,"title":"Image scan: fixable High/Critical in v0.1.0"}]`
 	cases := []struct {
 		name, report, open string
-		want, notWant     []string
+		want, notWant      []string
 	}{
 		{"reachable opens an issue", govulnReachable, `[]`,
 			[]string{"would: POST issues title=govulncheck: reachable vulnerability label=security",
