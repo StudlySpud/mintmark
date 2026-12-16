@@ -197,15 +197,15 @@ mistake is caught locally; every bad response writes nothing.
 
 ### Tests
 
-- [ ] T043 [P] [US7] Format tests: grammar, namespace `mintmark-seal-minted/v1`, every field (data-model.md `Minted-file seal` fields), a fuzz test, in `internal/seal/minted_test.go`
-- [ ] T044 [P] [US7] `seal --minted` tests: shows both hashes and the record hint (US7 AC1); refuses a content mismatch; `--confirm-sha256` wrong or missing without a terminal; terminal prompt through `RunPTY`; removes the `.mint`, writes the `.seal`, index unchanged; a forbidden minted-file seal carries `rotation` into `HostSecret`, so render's forbidden and forbidden-to-allowed ledger rules still refuse (phase 6 review I2), in `cmd/mintmark/seal_test.go`
-- [ ] T045 [P] [US7] `verify` and `verify --base` tests: reported "vouched" (US7 AC2); identity, rotation or content differing from the replaced receipt fails; a seal by a non-base key fails; later new content refused without an approval and passes with one (AC4); a minter key standing in for an operator key, and the reverse, both fail (invariant 7), in `internal/verify/mintedseal_test.go`
-- [ ] T046 [P] [US7] Host tests: `render` keeps the ledger entry unchanged and forbidden (US7 AC3); `move`, `rekey` and `sign` handle the new seal, in `cmd/mintmark/render_test.go`, `cmd/mintmark/move_test.go`, `cmd/mintmark/rekey_test.go`, `cmd/mintmark/sign_test.go`
+- [X] T043 [P] [US7] Format tests: grammar, namespace `mintmark-seal-minted/v1`, every field (data-model.md `Minted-file seal` fields), a fuzz test, in `internal/seal/minted_test.go`
+- [X] T044 [P] [US7] `seal --minted` tests: shows both hashes and the record hint (US7 AC1); refuses a content mismatch; `--confirm-sha256` wrong or missing without a terminal; terminal prompt through `RunPTY`; removes the `.mint`, writes the `.seal`, index unchanged; a forbidden minted-file seal carries `rotation` into `HostSecret`, so render's forbidden and forbidden-to-allowed ledger rules still refuse (phase 6 review I2), in `cmd/mintmark/seal_test.go`
+- [X] T045 [P] [US7] `verify` and `verify --base` tests: reported "vouched" (US7 AC2); identity, rotation or content differing from the replaced receipt fails; a seal by a non-base key fails; later new content refused without an approval and passes with one (AC4); a minter key standing in for an operator key, and the reverse, both fail (invariant 7), in `internal/verify/mintedseal_test.go`
+- [X] T046 [P] [US7] Host tests: `render` keeps the ledger entry unchanged and forbidden (US7 AC3); `move`, `rekey` and `sign` handle the new seal, in `cmd/mintmark/render_test.go`, `cmd/mintmark/move_test.go`, `cmd/mintmark/rekey_test.go`, `cmd/mintmark/sign_test.go` (built: T044 and T046 in `cmd/mintmark/sealminted_test.go`, with accept's base reading; `mint --replace` removing a minted-file seal in `internal/client/write_test.go`)
 
 ### Implementation
 
-- [ ] T047 [US7] Implement the minted-file seal in `internal/seal/minted.go`, and `seal --minted` in `internal/operator/seal.go` and `cmd/mintmark/seal.go` (research R11)
-- [ ] T048 [US7] Teach `verify` (checks 1, 2, 6, 7, 9, summary), `internal/rotation`, the ledger, `move`, `rekey` and `sign` the new seal, in `internal/verify/checks.go`, `internal/verify/compare.go`, `internal/rotation/match.go`, `internal/ledger/rules.go`, `internal/operator/move.go`, `internal/operator/rekey.go`, `internal/operator/sign.go`
+- [X] T047 [US7] Implement the minted-file seal in `internal/seal/minted.go`, and `seal --minted` in `internal/operator/seal.go` and `cmd/mintmark/seal.go` (research R11)
+- [X] T048 [US7] Teach `verify` (checks 1, 2, 6, 7, 9, summary), `internal/rotation`, the ledger, `move`, `rekey` and `sign` the new seal, in `internal/verify/checks.go`, `internal/verify/compare.go`, `internal/rotation/match.go`, `internal/ledger/rules.go`, `internal/operator/move.go`, `internal/operator/rekey.go`, `internal/operator/sign.go`
 
 **Checkpoint**: quickstart part 6 works. Stop for review.
 

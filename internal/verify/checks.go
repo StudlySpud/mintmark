@@ -54,9 +54,13 @@ type checker struct {
 	baseRef      string          // --base as given
 	repository   string          // --repository: the policy must name it (F86); "" when not given
 
-	receipts    map[string]*receipt.Receipt   // by receipt path
-	files       map[string]*sopsfile.File     // minted dotenv secret files, by path
-	seals       map[string]*seal.Seal         // by seal path
+	receipts    map[string]*receipt.Receipt // by receipt path
+	files       map[string]*sopsfile.File   // minted dotenv secret files, by path
+	seals       map[string]*seal.Seal       // by seal path
+	mintedSeals map[string]*seal.Minted     // minted-file seals, by seal path (#28)
+	// vouched maps the receipt path a minted-file seal stands in for to that seal: c.receipts
+	// holds its receipt fields there, so the checks of minted secrets apply to it unchanged.
+	vouched     map[string]*seal.Minted
 	approvals   map[string]*approval.Approval // by approval path
 	deletions   map[string]*deletion.Approval // deletion approvals, by path
 	sealed      map[string]*sealedFile        // sealed files, by path
@@ -243,8 +247,12 @@ func (c *checker) checkPairing() *Failure {
 			}
 		case strings.HasSuffix(base, sealSuffix):
 			secret := strings.TrimSuffix(p, sealSuffix)
-			if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
+			s := c.tree.get(secret)
+			if s == nil || s.format == sopsfile.NotSOPS {
 				return fail(CheckPairing, p, "is a seal with no SOPS-encrypted file beside it (%s). Remove the seal, or restore\nthe file it seals.", secret)
+			}
+			if seal.IsMinted(e.data) && !isDotenvSecret(s) {
+				return fail(CheckPairing, p, "is a minted-file seal, but %s is not a minted dotenv file (*.env.sops). Only a file\nthat had a receipt is vouched for this way: seal a hand-written file with mintmark seal.", secret)
 			}
 		case strings.HasSuffix(base, receiptSuffix):
 			secret := strings.TrimSuffix(p, receiptSuffix)
@@ -399,13 +407,23 @@ func displayDir(d string) string {
 // seal: every seal parses strictly, and has names exactly when it seals a dotenv file (F72,
 // N3, FR-016).
 func (c *checker) checkSeals() *Failure {
-	c.seals = map[string]*seal.Seal{}
+	c.seals, c.mintedSeals, c.vouched = map[string]*seal.Seal{}, map[string]*seal.Minted{}, map[string]*seal.Minted{}
 	for _, p := range c.tree.paths {
 		if !c.inScope(p) || !strings.HasSuffix(p, sealSuffix) {
 			continue
 		}
 		e := c.tree.get(p)
 		if e == nil {
+			continue
+		}
+		if seal.IsMinted(e.data) {
+			m, err := seal.ParseMinted(e.data)
+			if err != nil {
+				return fail(CheckSeal, p, "is not a valid %s seal: %v. Vouch for the file again with mintmark seal --minted.", seal.MintedVersion, err)
+			}
+			rp := strings.TrimSuffix(p, sealSuffix) + receiptSuffix
+			c.mintedSeals[p], c.vouched[rp] = m, m
+			c.receipts[rp] = &receipt.Receipt{Fields: m.Receipt()}
 			continue
 		}
 		s, err := seal.Parse(e.data)
@@ -439,6 +457,20 @@ func (c *checker) checkSignatures() *Failure {
 		if _, err := sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
 			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, c.opSigners); err != nil {
 			return fail(CheckSignature, p, "%v.\nOnly seals signed by an operator key in the operator signers, under that operator's own\nname, are accepted: never the minter's key. Seal the file again with a trusted operator key.", err)
+		}
+	}
+	for _, p := range sortedKeys(c.mintedSeals) {
+		m := c.mintedSeals[p]
+		if c.opSigners == nil {
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a minted file. Add the operator's key (F43).")
+		}
+		sig, err := sshsig.ParseSignature(m.Signature)
+		if err != nil {
+			return fail(CheckSignature, p, "%v", err)
+		}
+		if _, err := sshsig.VerifyWith(m.Manifest, sig, sshsig.Options{Namespace: seal.MintedNamespace, Principal: m.SealedBy,
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: m.SealedAt}, c.opSigners); err != nil {
+			return fail(CheckSignature, p, "%v.\nOnly minted-file seals signed by an operator key in the operator signers (the base's, with\n--base), under that operator's own name, are accepted: never the minter's key. Vouch for the\nfile again with mintmark seal --minted and a trusted operator key.", err)
 		}
 	}
 	for _, p := range sortedKeys(c.deletions) {
@@ -490,7 +522,10 @@ func (c *checker) checkApprovals() *Failure {
 		if err != nil {
 			return fail(CheckApproval, p, "is not a valid %s approval: %v. Approve the change again with mintmark accept.", approval.Version, err)
 		}
-		sealed, minted := c.tree.get(secret+sealSuffix) != nil, c.tree.get(secret+receiptSuffix) != nil
+		se := c.tree.get(secret + sealSuffix)
+		// A minted-file seal stands for a receipt: its secret is approved as a minted one (F83).
+		vouched := se != nil && seal.IsMinted(se.data)
+		sealed, minted := se != nil && !vouched, c.tree.get(secret+receiptSuffix) != nil || vouched
 		switch {
 		case !sealed && !minted:
 			return fail(CheckPairing, p, "is an approval beside %s, which has neither a receipt nor a seal. Seal the file, or\nrestore its receipt, then approve the change again with mintmark accept.", secret)
@@ -536,6 +571,9 @@ func (c *checker) checkDeletions() *Failure {
 func (c *checker) checkReceiptSignatures() *Failure {
 	for _, p := range sortedKeys(c.receipts) {
 		rc := c.receipts[p]
+		if c.vouched[p] != nil { // a minted-file seal, checked against the operator keys
+			continue
+		}
 		sig, err := sshsig.ParseSignature(rc.Signature)
 		if err != nil {
 			return fail(CheckSignature, p, "%v", err)
@@ -608,6 +646,9 @@ func (c *checker) checkParse() *Failure {
 func (c *checker) checkContentHash() *Failure {
 	for _, p := range sortedKeys(c.files) {
 		got, want := c.files[p].ContentHash, c.receipts[p+receiptSuffix].ContentSHA256
+		if got != want && c.vouched[p+receiptSuffix] != nil {
+			return fail(CheckContentHash, p, "does not match its minted-file seal: the file's content hash is %s,\nthe seal's content_sha256 is %s. The file was changed after the operator vouched for it.", got, want)
+		}
 		if got != want {
 			return fail(CheckContentHash, p, "does not match its receipt: the file's content hash is %s,\nthe receipt's content_sha256 is %s. The file was changed after it was minted.", got, want)
 		}

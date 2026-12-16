@@ -246,6 +246,10 @@ func examine(repo, rel string, rules *sopsrules.Rules) *candidate {
 		c.refusal = "it has a receipt (" + filepath.Base(rel) + ".mint): a minted file is never sealed, since a file has exactly one of the two"
 		return c
 	}
+	if sd, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)) + ".seal"); err == nil && seal.IsMinted(sd) {
+		c.refusal = "it has a minted-file seal: the operator vouched for it as a minted secret, which keeps its rotation;\n  sealing it as a hand-written file would drop that"
+		return c
+	}
 	data, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)))
 	if err != nil {
 		c.refusal = err.Error()

@@ -36,6 +36,7 @@ type signTarget struct {
 	path, ns string
 	data     []byte             // for the policy and .sops.yaml: the exact bytes to sign
 	seal     *seal.Seal         // for a seal: the seal as it is, whose signature is replaced
+	minted   *seal.Minted       // for a minted-file seal: likewise
 	approval *approval.Approval // for an approval: likewise
 	deletion *deletion.Approval // for a deletion approval: likewise
 }
@@ -99,7 +100,7 @@ func Sign(io *IO, o SignOptions) int {
 			checkPolicy, pi = f, len(targets)
 		case NSSops:
 			checkSops, si = f, len(targets)
-		case seal.Namespace, approval.Namespace, deletion.Namespace:
+		case seal.Namespace, seal.MintedNamespace, approval.Namespace, deletion.Namespace:
 			seals = true
 		}
 		targets = append(targets, t)
@@ -189,6 +190,8 @@ func Sign(io *IO, o SignOptions) int {
 			switch {
 			case t.seal != nil:
 				at = t.seal.SealedAt
+			case t.minted != nil:
+				at = t.minted.SealedAt
 			case t.approval != nil:
 				at = t.approval.AcceptedAt
 			case t.deletion != nil:
@@ -203,6 +206,10 @@ func Sign(io *IO, o SignOptions) int {
 		case t.seal != nil:
 			if _, err := verifySeal(t.seal, trusted); err != nil {
 				refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for a seal no\n  trusted key made: check the file, then seal it again with mintmark seal", displayPath(repo, t.path), err))
+			}
+		case t.minted != nil:
+			if _, err := verifyMintedSeal(t.minted, trusted); err != nil {
+				refusals = append(refusals, fmt.Sprintf("%s: its signature is not valid (%v). Re-signing would vouch for a minted file\n  no trusted key vouched for: check the file, then run mintmark seal --minted on it again from its receipt", displayPath(repo, t.path), err))
 			}
 		case t.deletion != nil:
 			if _, err := verifyDeletion(t.deletion, trusted); err != nil {
@@ -229,6 +236,14 @@ func Sign(io *IO, o SignOptions) int {
 			detail := "signature replaced; content_sha256, names and sealed_at kept"
 			if t.seal.SealedBy != name {
 				detail += "; sealed_by " + t.seal.SealedBy + " -> " + name
+			}
+			plan.Add("re-sign", displayPath(repo, t.path), detail)
+			continue
+		}
+		if t.minted != nil {
+			detail := "signature replaced; every field but sealed_by kept, sealed_at included"
+			if t.minted.SealedBy != name {
+				detail += "; sealed_by " + t.minted.SealedBy + " -> " + name
 			}
 			plan.Add("re-sign", displayPath(repo, t.path), detail)
 			continue
@@ -271,6 +286,10 @@ func Sign(io *IO, o SignOptions) int {
 		switch {
 		case t.seal != nil:
 			message = seal.ForSigner(t.seal, name)
+			out = func(sig []byte) []byte { return seal.Assemble(message, sig) }
+			outFile = t.path
+		case t.minted != nil:
+			message = seal.ForSignerMinted(t.minted, name)
 			out = func(sig []byte) []byte { return seal.Assemble(message, sig) }
 			outFile = t.path
 		case t.approval != nil:
@@ -329,6 +348,16 @@ func verifySeal(s *seal.Seal, ss []sshsig.Signer) (*sshsig.Signer, error) {
 		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, ss)
 }
 
+// verifyMintedSeal checks a minted-file seal's signature as verify does.
+func verifyMintedSeal(m *seal.Minted, ss []sshsig.Signer) (*sshsig.Signer, error) {
+	sig, err := sshsig.ParseSignature(m.Signature)
+	if err != nil {
+		return nil, err
+	}
+	return sshsig.VerifyWith(m.Manifest, sig, sshsig.Options{Namespace: seal.MintedNamespace, Principal: m.SealedBy,
+		KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: m.SealedAt}, ss)
+}
+
 // verifyApproval checks an approval's signature as verify does: by an operator key whose entry
 // lists accepted_by, valid at accepted_at.
 func verifyApproval(a *approval.Approval, ss []sshsig.Signer) (*sshsig.Signer, error) {
@@ -373,6 +402,13 @@ func recognise(f, policyPath string) (signTarget, error) {
 		data, err := readBounded(f)
 		if err != nil {
 			return signTarget{}, CannotRun("cannot read %s: %v. Nothing was signed.", f, err)
+		}
+		if seal.IsMinted(data) {
+			m, err := seal.ParseMinted(data)
+			if err != nil {
+				return signTarget{}, CannotRun("%s is not a valid minted-file seal: %v. Nothing was signed.", f, err)
+			}
+			return signTarget{path: f, ns: seal.MintedNamespace, minted: m}, nil
 		}
 		s, err := seal.Parse(data)
 		if err != nil {

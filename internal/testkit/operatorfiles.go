@@ -16,6 +16,8 @@ const (
 	NSSops   = "mintmark-sops/v1"
 	NSSeal   = "mintmark-seal/v1"
 	NSAccept = "mintmark-accept/v1"
+	// NSSealMinted is a minted-file seal's namespace (contracts/minted-file-seal.md).
+	NSSealMinted = "mintmark-seal-minted/v1"
 )
 
 // OpSigner signs a message in a namespace and returns the armored signature: an operator key
@@ -42,7 +44,7 @@ func (k *SKKey) Signer(flags byte) OpSigner {
 // OperatorSigner is the entry Mintmark writes for an operator key: principal "operator", the
 // operator namespaces (contracts/operator-signers.md).
 func OperatorSigner(publicKey string) string {
-	return `operator namespaces="` + NSPolicy + "," + NSSops + "," + NSSeal + "," + NSAccept + "," + NSDelete + `" ` + publicKey
+	return `operator namespaces="` + NSPolicy + "," + NSSops + "," + NSSeal + "," + NSAccept + "," + NSDelete + "," + NSSealMinted + `" ` + publicKey
 }
 
 // WriteOperatorSigners writes .mintmark/operator_signers with one entry per line.
@@ -300,4 +302,49 @@ func ApproveDeletion(t testing.TB, r *Repo, sign OpSigner, f DeletionFields) str
 	m := DeletionManifest(f)
 	r.WriteFile(p, append(append(m, '\n'), sign(t, m, ns)...))
 	return p
+}
+
+// MintedSealFields override a minted-file seal's fields, keyed by field name (content_sha256,
+// name, service, minted_for, rotation, minted_by, minted_at, receipt_sha256, sealed_by,
+// sealed_at); the rest come from the receipt beside the file. Namespace defaults to NSSealMinted.
+type MintedSealFields struct {
+	Override  map[string]string
+	Namespace string
+}
+
+// SealMinted replaces rel's receipt with a minted-file seal copying its fields, signed with sign,
+// as mintmark seal --minted does, and returns the seal's bytes.
+func SealMinted(t testing.TB, r *Repo, rel string, sign OpSigner, f MintedSealFields) []byte {
+	t.Helper()
+	rdata := r.ReadFile(rel + ".mint")
+	manifest, _, _ := strings.Cut(string(rdata), "\n\n")
+	got := map[string]string{}
+	for _, line := range strings.Split(manifest, "\n")[1:] {
+		if k, v, ok := strings.Cut(line, ": "); ok {
+			got[k] = v
+		}
+	}
+	sum := sha256.Sum256(rdata)
+	got["receipt_sha256"] = hex.EncodeToString(sum[:])
+	got["sealed_by"], got["sealed_at"] = "operator", "2026-12-08T10:00:00Z"
+	for k, v := range f.Override {
+		got[k] = v
+	}
+	var b strings.Builder
+	b.WriteString(NSSealMinted + "\n")
+	for _, k := range []string{"content_sha256", "name", "service", "minted_for", "rotation", "minted_by", "minted_at",
+		"receipt_sha256", "sealed_by", "sealed_at"} {
+		b.WriteString(k + ": " + got[k] + "\n")
+	}
+	ns := f.Namespace
+	if ns == "" {
+		ns = NSSealMinted
+	}
+	m := []byte(b.String())
+	out := append(append(m, '\n'), sign(t, m, ns)...)
+	if err := os.Remove(r.Path(rel + ".mint")); err != nil {
+		t.Fatal(err)
+	}
+	r.WriteFile(rel+".seal", out)
+	return out
 }

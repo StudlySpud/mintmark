@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/index"
+	"github.com/StudlySpud/mintmark/internal/seal"
 )
 
 // tmpMark is in every temporary file's name: .<name>.mintmark-tmp-<random> (research R5).
@@ -141,10 +142,29 @@ func WriteMinted(root string, files []MintedFile, replace bool) ([]Written, erro
 			renamed[i] = true
 		}
 	}
+	// A replaced file the operator had vouched for keeps no minted-file seal beside its new
+	// receipt: a file has one or the other (check 1; #28). Removing it can fail only as a write
+	// can, and verify then names the file.
+	for _, f := range files {
+		sp := filepath.Join(root, filepath.FromSlash(f.Path)) + ".seal"
+		if data, err := readSmall(sp); err == nil && seal.IsMinted(data) {
+			os.Remove(sp)
+		}
+	}
 	for d := range dirs {
 		syncDir(d)
 	}
 	return out, nil
+}
+
+// readSmall reads a file of at most a seal's size; larger is an error.
+func readSmall(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readBounded(f, seal.MaxSize)
 }
 
 // incomplete removes the temporary files not yet renamed and reports which files are in place:

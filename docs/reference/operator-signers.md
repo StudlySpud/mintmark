@@ -19,14 +19,14 @@ own, merged by the operator (F59); a change to it is never covered by the signed
 ## Entries Mintmark writes
 
 ```text
-operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1" <key type> <base64> [<comment>]
+operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1,mintmark-seal-minted/v1" <key type> <base64> [<comment>]
 ```
 
 - Principal: `operator` unless `--name <name>` (`^[a-z0-9][a-z0-9.-]{0,62}$`). It is the
   operator's **name** (F85): seals and approvals carry it (`sealed_by`, `accepted_by`) and must
   match it, and the commands print it for the policy's and `.sops.yaml`'s signatures. Give each
   person their own name, and each of one person's keys the same name.
-- The `namespaces` option lists the operator namespaces (the deletion approval's `mintmark-delete/v1` since milestone 6), so the entry can never vouch for a
+- The `namespaces` option lists the operator namespaces (the deletion approval's `mintmark-delete/v1` and the minted-file seal's `mintmark-seal-minted/v1` since milestone 6), so the entry can never vouch for a
   receipt (`mintmark/v1`), in Mintmark or in a hand check.
 - `valid-after` / `valid-before` are added by hand by the operator, for retiring a key (F70).
   Seals and approvals are judged at their signed time; the policy and `.sops.yaml` at the current

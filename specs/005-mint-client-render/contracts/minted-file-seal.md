@@ -38,6 +38,12 @@ history (`git log -p -- <file>.mint`) or a host's ledger (`mintmark ledger show`
 when `--confirm-sha256` equals the hash, or on a terminal after `Proceed? [y/N]`; without either,
 refuses. Then removes `<file>.mint`, writes `<file>.seal`, runs the closing `verify`.
 
+As built: the hash given with `--confirm-sha256` is the confirmation, so no prompt follows; a
+wrong hash is exit 1; `--yes` without `--confirm-sha256` is exit 2 (the hash is what is
+confirmed); no hash and no terminal is exit 2; `--dry-run` shows the plan. The seal is written
+before the receipt is removed, so an interrupted run leaves both (check 1 names it) and running
+the command again finishes. The secrets index is not touched (it lists files, not their receipts).
+
 ## What `verify` and `render` do with it
 
 - Treated as a minted secret, with the seal's fields standing for the receipt's (checks 6, 7, 9,
@@ -49,4 +55,17 @@ refuses. Then removes `<file>.mint`, writes `<file>.seal`, runs the closing `ver
 - Later changes to it are judged exactly as for a minted secret with that rotation (F46, F83).
 - On a host: a `minted` ledger entry, same identity, `signed_at` = `minted_at`.
 
-`sign`, `move` and `rekey` handle it as a seal.
+`sign` re-signs it as a seal (`--all-seals` includes it; a seal whose signature no trusted key
+made is refused, as for seals). `move` and `rekey` handle it as they handle a receipt: it moves with
+its file unchanged and survives a re-key (F65). The rest, as built:
+
+- Plain `mintmark seal` refuses a file with a minted-file seal (it would drop the rotation), and
+  `mintmark edit` refuses it as a minted file.
+- `mintmark accept` reads a minted-file seal where it reads a receipt, at the base and in the
+  change, so a later rotation or a deletion of a vouched-for forbidden secret is approved as usual.
+- `mintmark mint --replace` removes the replaced file's minted-file seal, so the new receipt stands
+  alone; a hand-written file's seal is never touched.
+- Summary line: `VOUCHED FOR BY THE OPERATOR (receipt replaced, by <sealed_by>)`, listed first;
+  JSON `kind: "vouched"` with `approval: {"reason":"","accepted_by":<sealed_by>,"accepted_at":<sealed_at>}`.
+- `verify --signed-by` lists it as a `seal` (and deletion approvals as `approval`).
+- Operator `allowed_signers` entries list `mintmark-seal-minted/v1` in their namespaces.

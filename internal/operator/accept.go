@@ -138,15 +138,11 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 		return f, from, to, "", CannotRun("reading %s: %v", rel, err)
 	}
 	baseRef := commit.Ref()
+	rc, minted, rerr := mintedRecord(repo, rel)
 	switch {
-	case exists(repo, rel+".mint"):
-		rdata, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)) + ".mint")
-		if err != nil {
-			return f, from, to, "", CannotRun("reading %s.mint: %v", rel, err)
-		}
-		rc, err := receipt.Parse(rdata)
-		if err != nil {
-			return f, from, to, "", CannotRun("%s.mint: %v", rel, err)
+	case minted:
+		if rerr != nil {
+			return f, from, to, "", CannotRun("%s's receipt: %v", rel, rerr)
 		}
 		file, err := sopsfile.Parse(rel, data)
 		if err != nil {
@@ -232,6 +228,42 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 	return f, from, to, why, nil
 }
 
+// parseRecord parses what stands for a minted file's receipt: the receipt, or the operator's
+// minted-file seal that replaced it (#28), whose fields count as the receipt's.
+func parseRecord(data []byte) (*receipt.Receipt, error) {
+	if seal.IsMinted(data) {
+		m, err := seal.ParseMinted(data)
+		if err != nil {
+			return nil, err
+		}
+		return &receipt.Receipt{Fields: m.Receipt()}, nil
+	}
+	return receipt.Parse(data)
+}
+
+// mintedRecord reads rel's receipt, or its minted-file seal, from the working tree; ok is false
+// when it has neither.
+func mintedRecord(repo, rel string) (rc *receipt.Receipt, ok bool, err error) {
+	abs := filepath.Join(repo, filepath.FromSlash(rel))
+	if exists(repo, rel+".mint") {
+		data, err := readBounded(abs + ".mint")
+		if err != nil {
+			return nil, true, err
+		}
+		rc, err := receipt.Parse(data)
+		return rc, true, err
+	}
+	if exists(repo, rel+".seal") {
+		data, err := readBounded(abs + ".seal")
+		if err != nil || !seal.IsMinted(data) {
+			return nil, false, err
+		}
+		rc, err := parseRecord(data)
+		return rc, true, err
+	}
+	return nil, false, nil
+}
+
 // baseReceipts reads every receipt of the base that parses, by its secret file's path.
 func baseReceipts(commit *gitread.Commit) (map[string]*receipt.Receipt, error) {
 	files, err := commit.Files()
@@ -240,14 +272,17 @@ func baseReceipts(commit *gitread.Commit) (map[string]*receipt.Receipt, error) {
 	}
 	var mints []gitread.File
 	for _, file := range files {
-		if strings.HasSuffix(file.Path, ".mint") && file.Mode == gitread.Regular {
+		if (strings.HasSuffix(file.Path, ".mint") || strings.HasSuffix(file.Path, ".seal")) && file.Mode == gitread.Regular {
 			mints = append(mints, file)
 		}
 	}
 	out := map[string]*receipt.Receipt{}
-	err = commit.ReadAll(mints, receipt.MaxSize, func(file gitread.File, c gitread.Content) error {
-		if rc, err := receipt.Parse(c.Head); err == nil {
-			out[strings.TrimSuffix(file.Path, ".mint")] = rc
+	err = commit.ReadAll(mints, max(receipt.MaxSize, seal.MaxSize), func(file gitread.File, c gitread.Content) error {
+		if strings.HasSuffix(file.Path, ".seal") && !seal.IsMinted(c.Head) {
+			return nil // a hand-written file's seal
+		}
+		if rc, err := parseRecord(c.Head); err == nil {
+			out[strings.TrimSuffix(strings.TrimSuffix(file.Path, ".mint"), ".seal")] = rc
 		}
 		return nil
 	})
@@ -266,15 +301,15 @@ func workingReceipts(repo string) map[string]*receipt.Receipt {
 		return out
 	}
 	for _, rel := range rels {
-		if !strings.HasSuffix(rel, ".mint") {
+		if !strings.HasSuffix(rel, ".mint") && !strings.HasSuffix(rel, ".seal") {
 			continue
 		}
 		data, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)))
-		if err != nil {
+		if err != nil || (strings.HasSuffix(rel, ".seal") && !seal.IsMinted(data)) {
 			continue
 		}
-		if rc, err := receipt.Parse(data); err == nil {
-			out[strings.TrimSuffix(rel, ".mint")] = rc
+		if rc, err := parseRecord(data); err == nil {
+			out[strings.TrimSuffix(strings.TrimSuffix(rel, ".mint"), ".seal")] = rc
 		}
 	}
 	return out
@@ -417,6 +452,13 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	}
 	data, ok, err1 := commit.Read(rel, sopsfile.MaxFileSize)
 	rdata, ok2, err2 := commit.Read(rel+".mint", receipt.MaxSize)
+	if err2 == nil && !ok2 { // the operator's minted-file seal stands for the receipt (#28)
+		var sdata []byte
+		if sdata, ok2, err2 = commit.Read(rel+".seal", seal.MaxSize); ok2 && !seal.IsMinted(sdata) {
+			ok2 = false
+		}
+		rdata = sdata
+	}
 	switch {
 	case err1 != nil || err2 != nil:
 		return report(io, CannotRun("reading %s at %s: %v", rel, base, firstErr(err1, err2)))
@@ -425,9 +467,9 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	case !ok2:
 		return report(io, Failed("%s has no receipt at %s: only a minted rotation: forbidden secret needs a deletion\napproval. Nothing was written.", rel, base))
 	}
-	rc, err := receipt.Parse(rdata)
+	rc, err := parseRecord(rdata)
 	if err != nil {
-		return report(io, CannotRun("%s.mint at %s: %v", rel, base, err))
+		return report(io, CannotRun("%s's receipt at %s: %v", rel, base, err))
 	}
 	file, err := sopsfile.Parse(rel, data)
 	if err != nil {

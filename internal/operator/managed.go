@@ -22,8 +22,9 @@ import (
 type managed struct {
 	rel    string
 	data   []byte
-	rc     *receipt.Receipt // minted
+	rc     *receipt.Receipt // minted (from the minted-file seal when there is one)
 	seal   *seal.Seal       // sealed
+	minted *seal.Minted     // minted, vouched for by the operator in place of a receipt (#28)
 	dotenv *sopsfile.File   // minted, or sealed dotenv
 	meta   *sopsfile.Meta   // sealed, not dotenv
 }
@@ -72,6 +73,14 @@ func readManaged(repo, rel string) (*managed, error) {
 		sdata, err := readBounded(abs + ".seal")
 		if err != nil {
 			return nil, err
+		}
+		if seal.IsMinted(sdata) { // a minted file still: moved and re-keyed as one, its seal kept
+			if m.minted, err = seal.ParseMinted(sdata); err != nil {
+				return nil, fmt.Errorf("its minted-file seal: %v", err)
+			}
+			m.rc = &receipt.Receipt{Fields: m.minted.Receipt()}
+			m.dotenv, err = sopsfile.Parse(rel, data)
+			return m, describe(err)
 		}
 		if m.seal, err = seal.Parse(sdata); err != nil {
 			return nil, fmt.Errorf("its seal: %v", err)

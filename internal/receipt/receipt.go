@@ -209,4 +209,6 @@ var (
 	CheckTime = checkTime
 	// CheckComment accepts a receipt comment; approvals use it for their reason.
 	CheckComment = checkComment
+	// CheckRotation accepts allowed or forbidden.
+	CheckRotation = checkRotation
 )

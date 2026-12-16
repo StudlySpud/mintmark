@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/approval"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
@@ -138,7 +139,35 @@ func ListSignedBy(o SignedByOptions) (*SignedByResult, error) {
 			res.Files = append(res.Files, SignedFile{Path: p, Kind: KindApproval, Verifies: verr == nil})
 			continue
 		}
+		if strings.HasSuffix(p, deletion.Suffix) {
+			d, err := deletion.Parse(e.data)
+			if err != nil {
+				continue // not a deletion approval: by no key
+			}
+			sig, err := sshsig.ParseSignature(d.Signature)
+			if err != nil || sshsig.Fingerprint(sig.PublicKey) != o.Fingerprint {
+				continue
+			}
+			_, verr := sshsig.VerifyWith(d.Manifest, sig, sshsig.Options{Namespace: deletion.Namespace, Principal: d.AcceptedBy,
+				KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: d.AcceptedAt}, signers)
+			res.Files = append(res.Files, SignedFile{Path: p, Kind: KindApproval, Verifies: verr == nil})
+			continue
+		}
 		if !strings.HasSuffix(p, sealSuffix) {
+			continue
+		}
+		if seal.IsMinted(e.data) {
+			m, err := seal.ParseMinted(e.data)
+			if err != nil {
+				continue
+			}
+			sig, err := sshsig.ParseSignature(m.Signature)
+			if err != nil || sshsig.Fingerprint(sig.PublicKey) != o.Fingerprint {
+				continue
+			}
+			_, verr := sshsig.VerifyWith(m.Manifest, sig, sshsig.Options{Namespace: seal.MintedNamespace, Principal: m.SealedBy,
+				KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: m.SealedAt}, signers)
+			res.Files = append(res.Files, SignedFile{Path: p, Kind: KindSeal, Verifies: verr == nil})
 			continue
 		}
 		s, err := seal.Parse(e.data)

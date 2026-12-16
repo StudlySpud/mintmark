@@ -2,13 +2,16 @@ package verify
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"github.com/StudlySpud/mintmark/internal/deletion"
 	"slices"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/rotation"
+	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 )
 
@@ -22,6 +25,9 @@ const (
 	KindChanged = "changed" // a sealed file with new content and a valid seal
 	// KindDeletedApproved is a deleted rotation: forbidden secret with its deletion approval.
 	KindDeletedApproved = "deleted_approved"
+	// KindVouched is a receipt replaced at its path by the operator's minted-file seal for the
+	// same secret and content (#28): neither a rotation nor a deletion.
+	KindVouched = "vouched"
 )
 
 // ApprovalRef is what the summary shows of the approval that let a change through (F83).
@@ -135,9 +141,22 @@ func (c *checker) otherChanges() []string {
 // side is one minted secret on one side of the comparison.
 type side struct {
 	receiptPath string
-	receipt     []byte
+	receipt     []byte // the receipt's bytes, or the minted-file seal's
 	rc          *receipt.Receipt
 	file        *sopsfile.File // nil when the secret file is missing or does not parse
+	vouched     *seal.Minted   // a minted-file seal standing for the receipt; nil for a receipt
+}
+
+// sameRecord reports whether a and b are the same receipt, or the same minted-file seal (re-signing
+// one changes only its signer).
+func sameRecord(a, b *side) bool {
+	switch {
+	case a.vouched == nil && b.vouched == nil:
+		return bytes.Equal(a.receipt, b.receipt)
+	case a.vouched != nil && b.vouched != nil:
+		return seal.SameRecord(a.vouched, b.vouched)
+	}
+	return false
 }
 
 func (s *side) secretPath() string { return strings.TrimSuffix(s.receiptPath, receiptSuffix) }
@@ -149,14 +168,28 @@ func minted(t *tree) map[[2]string][]*side {
 	out := map[[2]string][]*side{}
 	for _, p := range t.paths {
 		e := t.get(p)
-		if e == nil || !strings.HasSuffix(p, receiptSuffix) {
+		if e == nil {
 			continue
 		}
-		rc, err := receipt.Parse(e.data)
-		if err != nil {
+		var s *side
+		switch {
+		case strings.HasSuffix(p, receiptSuffix):
+			rc, err := receipt.Parse(e.data)
+			if err != nil {
+				continue
+			}
+			s = &side{receiptPath: p, receipt: e.data, rc: rc}
+		case strings.HasSuffix(p, sealSuffix) && seal.IsMinted(e.data):
+			m, err := seal.ParseMinted(e.data)
+			if err != nil {
+				continue
+			}
+			s = &side{receiptPath: strings.TrimSuffix(p, sealSuffix) + receiptSuffix, receipt: e.data,
+				rc: &receipt.Receipt{Fields: m.Receipt()}, vouched: m}
+		default:
 			continue
 		}
-		s := &side{receiptPath: p, receipt: e.data, rc: rc}
+		rc := s.rc
 		if f := t.get(s.secretPath()); f != nil {
 			s.file, _ = sopsfile.Parse(s.secretPath(), f.data)
 		}
@@ -219,11 +252,27 @@ func (c *checker) checkRotation() *Failure {
 			add(KindAdded, n, "") // row 2
 			continue
 		}
+		if n.vouched != nil {
+			if b := receiptAt(bs, n.receiptPath); b != nil {
+				// The operator vouches for the file in place of its receipt: it must stand for
+				// exactly that receipt, so a forbidden secret stays what it was (#28).
+				if f := c.vouchedFor(b, n); f != nil {
+					if first == nil {
+						first = f
+					}
+				} else {
+					add(KindVouched, n, b.secretPath())
+					changes[len(changes)-1].Approval = &ApprovalRef{AcceptedBy: n.vouched.SealedBy,
+						AcceptedAt: n.vouched.SealedAt.UTC().Format(receipt.TimeLayout)}
+				}
+				continue
+			}
+		}
 		forbidden := false
 		var same *side
 		for _, b := range bs {
 			forbidden = forbidden || b.rc.Rotation == receipt.RotationForbidden
-			if same == nil && bytes.Equal(b.receipt, n.receipt) && b.file != nil && n.file != nil &&
+			if same == nil && sameRecord(b, n) && b.file != nil && n.file != nil &&
 				b.file.ContentHash == n.file.ContentHash {
 				same = b
 			}
@@ -297,6 +346,43 @@ func (c *checker) checkRotation() *Failure {
 	}
 	c.changes = sortChanges(append(changes, c.sealedChanges()...))
 	return first
+}
+
+// receiptAt returns the base receipt (not a minted-file seal) for the secret at receiptPath, or nil.
+func receiptAt(bs []*side, receiptPath string) *side {
+	for _, b := range bs {
+		if b.vouched == nil && b.receiptPath == receiptPath {
+			return b
+		}
+	}
+	return nil
+}
+
+// vouchedFor checks that the minted-file seal n stands for the base receipt b it replaces: the
+// same name, service, host, rotation, minted_at, minter and content, and that receipt's bytes.
+func (c *checker) vouchedFor(b, n *side) *Failure {
+	r, m := b.rc, n.vouched
+	var diff []string
+	for _, d := range []struct {
+		key  string
+		a, b string
+	}{
+		{"name", r.Name, m.Name}, {"service", r.Service, m.Service}, {"minted_for", r.MintedFor, m.MintedFor},
+		{"rotation", r.Rotation, m.Rotation}, {"minted_by", r.MintedBy, m.MintedBy},
+		{"minted_at", r.MintedAt.UTC().Format(receipt.TimeLayout), m.MintedAt.UTC().Format(receipt.TimeLayout)},
+		{"content_sha256", r.ContentSHA256, m.ContentSHA256},
+		{"receipt_sha256", sha256Hex(b.receipt), m.ReceiptSHA256},
+	} {
+		if d.a != d.b {
+			diff = append(diff, fmt.Sprintf("%s is %s, the receipt's at %s %s", d.key, d.b, c.baseRef, d.a))
+		}
+	}
+	if len(diff) == 0 {
+		return nil
+	}
+	return fail(CheckRotation, n.secretPath(), "has a minted-file seal that does not stand for the receipt it replaces: %s.\n"+
+		"A minted-file seal keeps the receipt's secret exactly as it was: run mintmark seal --minted on the\n"+
+		"file as it is at %s, with its receipt.", strings.Join(diff, "; "), c.baseRef)
 }
 
 // deletionFor finds the deletion approval for the forbidden secret b, deleted in this change: at
@@ -438,7 +524,7 @@ func sameContent(p string, a sealedSide, q string, b sealedSide) bool {
 func sealedFiles(t *tree) map[string]sealedSide {
 	out := map[string]sealedSide{}
 	for _, p := range t.paths {
-		if !strings.HasSuffix(p, sealSuffix) || t.get(p) == nil {
+		if !strings.HasSuffix(p, sealSuffix) || t.get(p) == nil || seal.IsMinted(t.get(p).data) { // minted: see minted()
 			continue
 		}
 		secret := strings.TrimSuffix(p, sealSuffix)
@@ -536,4 +622,9 @@ func sortChanges(cs []Change) []Change {
 		cs = []Change{}
 	}
 	return cs
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }

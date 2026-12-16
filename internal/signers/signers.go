@@ -27,7 +27,7 @@ const DefaultPrincipal = "operator"
 
 // Namespaces are the operator signature namespaces every written entry permits, so the
 // entry can never vouch for a receipt (mintmark/v1).
-var Namespaces = []string{"mintmark-policy/v1", "mintmark-sops/v1", "mintmark-seal/v1", "mintmark-accept/v1", "mintmark-delete/v1"}
+var Namespaces = []string{"mintmark-policy/v1", "mintmark-sops/v1", "mintmark-seal/v1", "mintmark-accept/v1", "mintmark-delete/v1", "mintmark-seal-minted/v1"}
 
 var principalRule = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
 

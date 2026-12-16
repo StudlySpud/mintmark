@@ -10,7 +10,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/testkit"
 )
 
-const nsList = `namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1"`
+const nsList = `namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1,mintmark-seal-minted/v1"`
 
 func readFile(t *testing.T, p string) string {
 	t.Helper()
@@ -64,7 +64,7 @@ func TestAdd_WritesEntryAndKeepsOtherLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := ss[len(ss)-1]
-	if last.Principals[0] != "operator" || len(last.Namespaces) != 5 || last.PublicKey.Type() != testkit.SKEd25519 || last.Comment != "my-yubikey" {
+	if last.Principals[0] != "operator" || len(last.Namespaces) != 6 || last.PublicKey.Type() != testkit.SKEd25519 || last.Comment != "my-yubikey" {
 		t.Errorf("entry %+v", last)
 	}
 }

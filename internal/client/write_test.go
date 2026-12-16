@@ -194,3 +194,30 @@ func TestWriteMinted_L5_FirstRenameFails(t *testing.T) {
 		t.Errorf("a failed first rename left %v", got)
 	}
 }
+
+// TestWriteMinted_US7_ReplaceVouched: replacing a file the operator vouched for removes its
+// minted-file seal, so the new receipt stands alone (check 1); a hand-written file's seal is never
+// touched.
+func TestWriteMinted_US7_ReplaceVouched(t *testing.T) {
+	f := newMintFixture(t)
+	if _, err := WriteMinted(f.co.Root, f.resp.Files, false); err != nil {
+		t.Fatal(err)
+	}
+	vouched := filepath.Join(f.co.Root, filepath.FromSlash(f.resp.Files[0].Path)) + ".seal"
+	other := filepath.Join(f.co.Root, filepath.FromSlash(f.resp.Files[1].Path)) + ".seal"
+	if err := os.WriteFile(vouched, []byte("mintmark-seal-minted/v1\ncontent_sha256: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("mintmark-seal/v1\ncontent_sha256: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteMinted(f.co.Root, f.resp.Files, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(vouched); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the minted-file seal is still there: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("a hand-written file's seal was removed: %v", err)
+	}
+}
