@@ -60,7 +60,7 @@ func Accept(io *IO, o AcceptOptions) int {
 	}
 	base := o.Base
 	if base == "" {
-		base = "main"
+		base = "refs/heads/main"
 	}
 	commit, err := gitread.Open(repo, base)
 	if err != nil {
@@ -444,7 +444,7 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	rel = filepath.ToSlash(rel)
 	base := o.Base
 	if base == "" {
-		base = "main"
+		base = "refs/heads/main"
 	}
 	commit, err := gitread.Open(repo, base)
 	if err != nil {

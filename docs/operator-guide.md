@@ -963,9 +963,10 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      your local time zone, or a time with a zone such as `2026-12-14T09:00:00+13:00`. It cannot
      be in the future. If you are unsure, give an earlier date: that refuses more, never less.
 
-     The command reads everything it trusts from `main` (`--base <ref>` to name another, such as
-     `refs/remotes/origin/main`; if a tag is also named `main` it refuses, and you name the branch
-     in full), never from the branch you have checked out, which someone else may have
+     The command reads everything it trusts from your local branch `main` (by default
+     `refs/heads/main`, its full name, which no tag can stand in for; `--base <ref>` names another,
+     such as `refs/remotes/origin/main`, and a short name that also names a tag is refused), never
+     from the branch you have checked out, which someone else may have
      prepared. It checks that the receipt is signed by a minter key in `main`'s
      `.mintmark/allowed_signers`, then finds when this exact receipt **reached `main`**: the first
      commit on `main`'s own line of history (its first parents) that brought it in, usually the
@@ -1112,7 +1113,7 @@ repository's history looks exactly like a rollback (F46).
    mintmark accept --reason "re-encrypting the store" hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops
    ```
 
-   It compares the file with the base branch (`--base`, default `main`), shows the secret, both
+   It compares the file with the base branch (`--base`, default `refs/heads/main`, the local branch `main` by its full name, which no tag can stand in for), shows the secret, both
    content hashes and times, and writes `<file>.accept`, signed by you. It refuses when there is
    nothing to approve.
 3. Commit the `.accept` file with the change.

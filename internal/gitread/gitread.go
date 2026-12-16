@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -75,40 +76,74 @@ func Open(dir, ref string) (*Commit, error) {
 	return &Commit{dir: dir, ref: ref, id: strings.TrimSpace(string(out))}, nil
 }
 
-// unambiguous refuses a ref whose name, before any ~, ^, @ or : suffix, matches more than one of
-// the refs Git's short-name lookup tries (gitrevisions(7)): refs/<name>, refs/tags/<name>,
-// refs/heads/<name>, refs/remotes/<name> and refs/remotes/<name>/HEAD.
+// unambiguous refuses a short ref name unless Git itself resolves it to exactly one ref, with no
+// "ambiguous" warning (phase 8 re-review 3, P1): Git's own lookup, not a copy of its rules,
+// so a case-only twin on a case-insensitive filesystem (a tag MAIN beside the branch main on
+// macOS or Windows) or a file $GIT_DIR/<name> is caught too. The name is the part before any
+// ~, ^, : or @{ suffix (P3). A full name under refs/ and a full object ID are taken as they are.
 func unambiguous(dir, ref string) error {
 	name := ref
-	if i := strings.IndexAny(name, "~^@:"); i >= 0 {
+	if i := strings.IndexAny(name, "~^:"); i >= 0 {
 		name = name[:i]
 	}
-	if name == "" || strings.HasPrefix(name, "refs/") {
+	if i := strings.Index(name, "@{"); i >= 0 {
+		name = name[:i]
+	}
+	if name == "" || strings.HasPrefix(name, "refs/") || objectID.MatchString(name) {
 		return nil
 	}
-	out, err := run(dir, nil, "for-each-ref", "--format=%(refname)")
+	cmd := gitCmd(dir, nil, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--symbolic-full-name", name) // name never starts with "-": Open refuses that; --end-of-options is echoed back here
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return err
+		if e := gitMissing(err); e != err {
+			return e
+		}
+		return nil // not a ref at all: Open's own lookup says so
 	}
-	have := map[string]bool{}
-	for _, r := range strings.Split(string(out), "\n") {
-		have[r] = true
-	}
-	var matches []string
-	for _, c := range []string{"refs/" + name, "refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"} {
-		if have[c] {
-			matches = append(matches, c)
+	full := strings.Fields(string(out))
+	if !strings.Contains(stderr.String(), "ambiguous") {
+		switch {
+		case len(full) == 1 && (strings.HasPrefix(full[0], "refs/") || full[0] == "HEAD"):
+			return nil // one ref, by Git's own lookup
+		case len(full) == 0 && abbrevID.MatchString(name):
+			return nil // an abbreviated commit ID, not a ref
 		}
 	}
-	if len(matches) > 1 {
-		return &Error{
-			Msg: fmt.Sprintf("--base %s is ambiguous: it names %s. Name the base in full, such as refs/heads/%s or\n"+
-				"refs/remotes/origin/%s", ref, strings.Join(matches, " and "), name, name),
-			Hint: "a tag that shares a branch's name may have been pushed to change what is trusted: check who made it (git show-ref)",
+	// Name what is there, to suggest the full name to use.
+	var matches, suggest []string
+	if list, err := run(dir, nil, "for-each-ref", "--format=%(refname)"); err == nil {
+		for _, r := range strings.Split(string(list), "\n") {
+			for _, c := range []string{"refs/" + name, "refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"} {
+				if strings.EqualFold(r, c) {
+					matches = append(matches, r)
+					if !strings.HasPrefix(r, "refs/tags/") {
+						suggest = append(suggest, r)
+					}
+				}
+			}
 		}
 	}
-	return nil
+	what := "more than one ref, or something other than a ref"
+	if len(matches) > 0 {
+		what = strings.Join(matches, " and ")
+	}
+	such := "refs/heads/" + name + " or refs/remotes/origin/" + name
+	if len(suggest) > 0 {
+		such = strings.Join(suggest, " or ")
+	}
+	return &Error{
+		Msg:  fmt.Sprintf("--base %s is ambiguous: it names %s. Name the base in full, such as\n%s", ref, what, such),
+		Hint: "a tag or ref that shares a branch's name may have been pushed to change what is trusted: check where it came from",
+	}
 }
+
+// objectID is a full commit ID, SHA-1 or SHA-256; abbrevID an abbreviated one.
+var (
+	objectID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	abbrevID = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
+)
 
 // ID is the commit's full object ID.
 func (c *Commit) ID() string { return c.id }

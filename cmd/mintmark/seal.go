@@ -26,7 +26,7 @@ file with neither a receipt nor a seal. Runbook: docs/operator-guide.md, "First 
 key may have been copied: it keeps the receipt's host, name and rotation. --since is when the key
 may have been copied (YYYY-MM-DD, the start of that day in local time, or a time with a zone such
 as 2026-12-14T09:00:00+13:00; not in the future). The receipt must verify against a minter key
-committed at the base (--base, default main), and must have reached the base, on its first-parent
+committed at the base (--base, default refs/heads/main), and must have reached the base, on its first-parent
 history, before that time. It shows that commit and the content hash, and writes only with
 --confirm-sha256 equal to it, or
 after you answer yes on a terminal. Runbook: docs/operator-guide.md, "Replacing the
@@ -46,7 +46,7 @@ func runSeal(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&minted, "minted", "replace a minted file's receipt with a minted-file seal")
 	fs.Var(&confirmHash, "confirm-sha256", "with --minted: the content hash you checked")
 	fs.Var(&since, "since", "with --minted: when the minter's key may have been copied")
-	fs.Var(&base, "base", "with --minted: the ref whose minter keys and history count; default main")
+	fs.Var(&base, "base", "with --minted: the ref whose minter keys and history count; default refs/heads/main")
 	files, code, ok := parseFlags(fs, args, sealUsage, stdout, stderr)
 	if !ok {
 		return code

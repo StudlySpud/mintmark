@@ -115,7 +115,7 @@ mintmark accept [--repo <dir>] [--base <ref>] [--key <file>] [--operator-signers
                 [--reason <text>] [--yes | --dry-run] <file>
 ```
 
-Compares `<file>` with the base (`--base`, default `main`): for a minted file, by its receipt's
+Compares `<file>` with the base (`--base`, default `refs/heads/main`, the local branch `main` by its full name, which no tag can stand in for): for a minted file, by its receipt's
 `minted_for` and `name`; for a sealed file, by path. Refuses when no approval is needed (unchanged,
 or neither a forbidden change nor a rollback). Shows the identity, both content hashes and both
 receipt or seal times, asks for the reason on the terminal unless `--reason` is given, confirms,

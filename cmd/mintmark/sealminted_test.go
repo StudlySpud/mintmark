@@ -143,7 +143,7 @@ func TestSeal_US7_Refusals(t *testing.T) {
 		testkit.Mint(t, r.Repo, acceptSecret, stranger, testkit.Fields{Rotation: "forbidden"})
 		hash := testkit.ContentHash(r.ReadFile(acceptSecret))
 		res := r.sealMinted(t, "--confirm-sha256", hash)
-		if res.code != 1 || !strings.Contains(res.stderr, "not signed by a minter key in .mintmark/allowed_signers as committed at main") ||
+		if res.code != 1 || !strings.Contains(res.stderr, "not signed by a minter key in .mintmark/allowed_signers as committed at refs/heads/main") ||
 			r.exists(acceptSecret+".seal") || !r.exists(acceptSecret+".mint") {
 			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
@@ -312,7 +312,7 @@ func TestSeal_Review8_J1_Since(t *testing.T) {
 	if res.code != 1 || r.exists(acceptSecret+".seal") || !r.exists(acceptSecret+".mint") {
 		t.Fatalf("receipt committed at --since: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
-	for _, want := range []string{"first reached main in commit " + first[:12], "(committed as Mintmark Test, unverified)",
+	for _, want := range []string{"first reached refs/heads/main in commit " + first[:12], "(committed as Mintmark Test, unverified)",
 		"on\nor after 2026-12-10T00:00:00Z", "1. Find a version from before", "approval for the rollback", "mintmark ledger show",
 		"3. Last resort: rotate", "Replacing the minter's signing key"} {
 		if !strings.Contains(res.stderr, want) {
@@ -324,7 +324,7 @@ func TestSeal_Review8_J1_Since(t *testing.T) {
 	r2 := newSealRepo(t)
 	r2.Commit("trust")
 	h2 := r2.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
-	if res := r2.sealMinted(t, "--confirm-sha256", h2); res.code != 1 || !strings.Contains(res.stderr, "is not in the history of main") ||
+	if res := r2.sealMinted(t, "--confirm-sha256", h2); res.code != 1 || !strings.Contains(res.stderr, "is not in the history of refs/heads/main") ||
 		r2.exists(acceptSecret+".seal") {
 		t.Errorf("uncommitted receipt: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
@@ -342,12 +342,12 @@ func TestSeal_Review8_J1_Since(t *testing.T) {
 	r3.WriteFile(acceptSecret+".mint", receipt)
 	r3.Commit("back")
 	if res := r3.sealMintedSince(t, "2026-12-05T00:00:00Z", "--confirm-sha256", h3); res.code != 0 ||
-		!strings.Contains(res.stdout, "first reached main in "+firstAdd[:12]) {
+		!strings.Contains(res.stdout, "first reached refs/heads/main in "+firstAdd[:12]) {
 		t.Errorf("not the first commit: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 
 	ok := r.sealMinted(t, "--confirm-sha256", hash)
-	if ok.code != 0 || !strings.Contains(ok.stdout, "receipt first reached main in "+first[:12]+" on 2026-12-10T00:00:00Z (committed as Mintmark Test, unverified)") {
+	if ok.code != 0 || !strings.Contains(ok.stdout, "receipt first reached refs/heads/main in "+first[:12]+" on 2026-12-10T00:00:00Z (committed as Mintmark Test, unverified)") {
 		t.Errorf("receipt committed before --since: exit %d\n%s%s", ok.code, ok.stdout, ok.stderr)
 	}
 }
@@ -369,12 +369,12 @@ func TestSeal_Rereview8_R1_Base(t *testing.T) {
 		merge := r.Git("rev-parse", "HEAD")
 		res := r.sealMintedSince(t, "2026-12-11T00:00:00Z", "--confirm-sha256", hash)
 		if res.code != 1 || r.exists(acceptSecret+".seal") ||
-			!strings.Contains(res.stderr, "first reached main in commit "+merge[:12]+" on 2026-12-12T00:00:00Z") {
+			!strings.Contains(res.stderr, "first reached refs/heads/main in commit "+merge[:12]+" on 2026-12-12T00:00:00Z") {
 			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 		// The same merge, dated before --since, passes: the merge's date is what counts.
 		ok := r.sealMintedSince(t, "2026-12-13T00:00:00Z", "--dry-run")
-		if ok.code != 0 || !strings.Contains(ok.stdout, "first reached main in "+merge[:12]) {
+		if ok.code != 0 || !strings.Contains(ok.stdout, "first reached refs/heads/main in "+merge[:12]) {
 			t.Errorf("before --since: exit %d\n%s%s", ok.code, ok.stdout, ok.stderr)
 		}
 	})
@@ -390,7 +390,7 @@ func TestSeal_Rereview8_R1_Base(t *testing.T) {
 		r.Commit("the change's own key and receipt")
 		res := r.sealMinted(t, "--confirm-sha256", hash)
 		if res.code != 1 || r.exists(acceptSecret+".seal") ||
-			!strings.Contains(res.stderr, "not signed by a minter key in .mintmark/allowed_signers as committed at main") {
+			!strings.Contains(res.stderr, "not signed by a minter key in .mintmark/allowed_signers as committed at refs/heads/main") {
 			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 		// Naming the change as the base is the operator's own choice, and then it counts.
@@ -405,7 +405,7 @@ func TestSeal_Rereview8_R1_Base(t *testing.T) {
 		hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
 		r.Commit("receipt on the branch")
 		res := r.sealMinted(t, "--confirm-sha256", hash)
-		if res.code != 1 || r.exists(acceptSecret+".seal") || !strings.Contains(res.stderr, "is not in the history of main") {
+		if res.code != 1 || r.exists(acceptSecret+".seal") || !strings.Contains(res.stderr, "is not in the history of refs/heads/main") {
 			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 	})
@@ -464,7 +464,10 @@ func TestSeal_Rereview8_R2_LocalDate(t *testing.T) {
 
 // TestBase_Rereview8b_N1_TagNamedMain: a tag named main beside the branch main would make Git
 // pick the tag as the base, so whoever can push a tag would choose the keys that are trusted.
-// seal --minted, accept and verify --base refuse the ambiguous name; the full name still works.
+// The default base is the full name refs/heads/main, which no tag can shadow; a short --base main
+// is refused as ambiguous by seal --minted, accept and verify --base, by Git's own lookup (re-review
+// 3, P1), which also catches a file .git/main; the refusal suggests names that exist (P2); and a
+// name with @ in it is checked whole (P3).
 func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
 	r := newSealRepo(t)
 	r.Commit("trust")
@@ -477,20 +480,20 @@ func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
 	r.Commit("the change's own key and receipt")
 	r.Git("tag", "main")
 
-	res := r.sealMinted(t, "--confirm-sha256", hash)
+	// The default base is the branch, whatever tags exist: main's keys never signed this.
+	def := r.sealMinted(t, "--confirm-sha256", hash)
+	if def.code != 1 || r.exists(acceptSecret+".seal") ||
+		!strings.Contains(def.stderr, "as committed at refs/heads/main") {
+		t.Errorf("seal --minted, default base: exit %d\n%s%s", def.code, def.stdout, def.stderr)
+	}
+	res := r.sealMinted(t, "--base", "main", "--confirm-sha256", hash)
 	if res.code != 2 || r.exists(acceptSecret+".seal") ||
-		!strings.Contains(res.stderr, "--base main is ambiguous: it names refs/tags/main and refs/heads/main") ||
-		!strings.Contains(res.stderr, "refs/heads/main") {
-		t.Errorf("seal --minted: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		!strings.Contains(res.stderr, "--base main is ambiguous: it names refs/heads/main and refs/tags/main") ||
+		!strings.Contains(res.stderr, "Name the base in full, such as\nrefs/heads/main") {
+		t.Errorf("seal --minted --base main: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
-	full := r.sealMinted(t, "--base", "refs/heads/main", "--confirm-sha256", hash)
-	if full.code != 1 || r.exists(acceptSecret+".seal") ||
-		!strings.Contains(full.stderr, "as committed at refs/heads/main") {
-		t.Errorf("seal --minted --base refs/heads/main: exit %d\n%s%s", full.code, full.stdout, full.stderr)
-	}
-
-	if res := r.accept(t, "--reason", "x", "--yes", acceptSecret); res.code != 2 || !strings.Contains(res.stderr, "--base main is ambiguous") {
-		t.Errorf("accept: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	if res := r.accept(t, "--base", "main", "--reason", "x", "--yes", acceptSecret); res.code != 2 || !strings.Contains(res.stderr, "--base main is ambiguous") {
+		t.Errorf("accept --base main: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 2 || !strings.Contains(string(v.Stderr), "--base main is ambiguous") {
 		t.Errorf("verify --base main: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
@@ -501,5 +504,29 @@ func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
 	// A suffix does not hide the ambiguity.
 	if v := testkit.Verify(t, r.Dir, "--base", "main~0"); v.Code != 2 || !strings.Contains(string(v.Stderr), "ambiguous") {
 		t.Errorf("verify --base main~0: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+	r.Git("tag", "-d", "main")
+
+	// Git's first lookup rule, a file .git/main, beats the branch: caught because Git judges.
+	r.WriteFile(".git/main", []byte(r.Git("rev-parse", "change")+"\n"))
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 2 || !strings.Contains(string(v.Stderr), "--base main is ambiguous") {
+		t.Errorf("verify --base main with .git/main: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+	os.Remove(r.Path(".git/main"))
+
+	// P2: a base with a slash: the suggestion is the remote-tracking ref that exists.
+	r.Git("update-ref", "refs/remotes/origin/main", "main")
+	r.Git("tag", "origin/main")
+	if v := testkit.Verify(t, r.Dir, "--base", "origin/main"); v.Code != 2 ||
+		!strings.Contains(string(v.Stderr), "Name the base in full, such as\nrefs/remotes/origin/main") ||
+		strings.Contains(string(v.Stderr), "refs/remotes/origin/origin/main") {
+		t.Errorf("verify --base origin/main: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+
+	// P3: a name with @ in it is checked whole.
+	r.Git("branch", "rel@2", "main")
+	r.Git("tag", "rel@2", "change")
+	if v := testkit.Verify(t, r.Dir, "--base", "rel@2"); v.Code != 2 || !strings.Contains(string(v.Stderr), "--base rel@2 is ambiguous") {
+		t.Errorf("verify --base rel@2: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
 	}
 }

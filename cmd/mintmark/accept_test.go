@@ -43,7 +43,7 @@ func TestAccept_US4_1_ForbiddenChange(t *testing.T) {
 	if res.code != 0 {
 		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
 	}
-	for _, want := range []string{"MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden at main",
+	for _, want := range []string{"MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden at refs/heads/main",
 		from, to, "2026-12-03T04:05:06Z", "2026-12-08T01:02:03Z", "wrote " + acceptSecret + ".accept"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("output does not show %q:\n%s", want, res.stdout)
@@ -126,7 +126,7 @@ func TestAccept_RefusesWhenNotNeeded(t *testing.T) {
 	other := "hosts/app-host-01/secrets/myapp/MYAPP_NEW.env.sops"
 	testkit.Encrypt(t, r.Repo, other, "MYAPP_NEW", testkit.Canary("new"))
 	testkit.Mint(t, r.Repo, other, r.mintKey, testkit.Fields{})
-	if res := r.accept(t, "--reason", "test", "--yes", other); res.code != 1 || !strings.Contains(res.stderr, "not at main") {
+	if res := r.accept(t, "--reason", "test", "--yes", other); res.code != 1 || !strings.Contains(res.stderr, "not at refs/heads/main") {
 		t.Errorf("new secret: exit %d:\n%s", res.code, res.stderr)
 	}
 }

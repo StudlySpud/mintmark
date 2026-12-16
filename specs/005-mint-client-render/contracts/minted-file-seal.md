@@ -32,7 +32,7 @@ mintmark seal --minted --since <date> [--confirm-sha256 <hash>] [--base <ref>] [
 ```
 
 Requires `<file>.mint` to exist and parse, and its signature to verify against the minter keys in
-`.mintmark/allowed_signers` as committed at the base (`--base`, default `main`, as `accept`),
+`.mintmark/allowed_signers` as committed at the base (`--base`, default `refs/heads/main`, the local branch `main` by its full name, which no tag can stand in for, as `accept`),
 `valid-before` ignored (phase 8 review M2, re-review R1): the copied key is still the one that
 signed the genuine receipts, and reading the base lets the operator remove its line in the working
 tree first; never the checked-out change, which may add its own key (invariant 7). A receipt no
@@ -50,7 +50,9 @@ not in its history at all, since the copied key could have made it. This relies 
 changes only through merges and never being rewritten, which branch rules give; a shallow clone
 makes receipts look newer and so fails safe. A base given by a short name that more than one ref
 answers to (a tag `main` beside the branch `main`) is refused as ambiguous, exit 2, here as in
-`accept` and `verify --base` (re-review 2, N1/N2); a full name such as `refs/heads/main` is not. The refusal lists the ways forward:
+`accept` and `verify --base` (re-review 2, N1/N2); a full name such as `refs/heads/main` is not. Git itself judges (`rev-parse --symbolic-full-name`
+with `core.warnAmbiguousRefs`), so a case-only twin on a case-insensitive filesystem or a file
+`$GIT_DIR/main` is caught too; the default base is `refs/heads/main` (re-review 3, P1-P3). The refusal lists the ways forward:
 restore a version from before `--since` with a rollback approval, merge, then vouch; check a host's
 ledger for the live content hash; as a last resort rotate for real. Shows the file's content
 hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says

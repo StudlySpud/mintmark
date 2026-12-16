@@ -100,7 +100,7 @@ func firstCommitted(commit *gitread.Commit, rel string, rdata []byte, since time
 // issue #28). It is for a minter signing key that may have been copied: the receipt's signature
 // then proves nothing, so the operator vouches for the file instead, after comparing its content
 // hash with a record made before the copy. The receipt's signature proves little on its own: that is the
-// point; but it must verify against a minter key committed at the base (--base, default main),
+// point; but it must verify against a minter key committed at the base (--base, default refs/heads/main),
 // valid-before ignored, so a forged receipt is never vouched for (phase 8 review M2, re-review
 // R1). Decrypts nothing.
 func SealMinted(io *IO, o SealMintedOptions) int {
@@ -139,7 +139,7 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 	}
 	base := o.Base
 	if base == "" {
-		base = "main"
+		base = "refs/heads/main"
 	}
 	commit, err := gitread.Open(repo, base)
 	if err != nil {
