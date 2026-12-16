@@ -248,10 +248,6 @@ func (c *checker) checkRotation() *Failure {
 				bs = was[oid]
 			}
 		}
-		if len(bs) == 0 {
-			add(KindAdded, n, "") // row 2
-			continue
-		}
 		if n.vouched != nil {
 			if b := receiptAt(bs, n.receiptPath); b != nil {
 				// The operator vouches for the file in place of its receipt: it must stand for
@@ -267,6 +263,20 @@ func (c *checker) checkRotation() *Failure {
 				}
 				continue
 			}
+			if !vouchedAtBase(bs, n) {
+				// Anything else would pass a value the minter never generated as minted: a new
+				// file, new content, or a move and a vouch in one change (phase 8 review M1).
+				if first == nil {
+					first = fail(CheckRotation, n.secretPath(), "has a minted-file seal that replaces no receipt: at %s there is neither a receipt at\n"+
+						"this path for %s of %s nor this same minted-file seal. A minted-file seal only replaces an\n"+
+						"existing receipt, in place: mint the secret, or seal a hand-written file with mintmark seal.", c.baseRef, id[1], id[0])
+				}
+				continue
+			}
+		}
+		if len(bs) == 0 {
+			add(KindAdded, n, "") // row 2
+			continue
 		}
 		forbidden := false
 		var same *side
@@ -356,6 +366,17 @@ func receiptAt(bs []*side, receiptPath string) *side {
 		}
 	}
 	return nil
+}
+
+// vouchedAtBase reports whether the base holds n's minted-file seal already, the same record
+// (moved, re-keyed or re-signed since): then n is judged as any minted secret.
+func vouchedAtBase(bs []*side, n *side) bool {
+	for _, b := range bs {
+		if b.vouched != nil && seal.SameRecord(b.vouched, n.vouched) {
+			return true
+		}
+	}
+	return false
 }
 
 // vouchedFor checks that the minted-file seal n stands for the base receipt b it replaces: the

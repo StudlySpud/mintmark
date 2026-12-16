@@ -172,3 +172,59 @@ func TestVerify_US7_SignedBy(t *testing.T) {
 		}
 	}
 }
+
+// TestVerify_Review8_M1_ReplacesNoReceipt: a minted-file seal passes only in place of the
+// receipt it stands for, or unchanged from the base; otherwise a value the minter never made
+// would be reported as minted: a new file, new content, or a move and a vouch in one change.
+func TestVerify_Review8_M1_ReplacesNoReceipt(t *testing.T) {
+	const want = "replaces no receipt"
+	t.Run("a new file", func(t *testing.T) {
+		f := newSealFixture(t)
+		f.vouchedBase()
+		p := f.mint("MYAPP_NEW_KEY", testkit.Fields{})
+		f.vouch(p, nil)
+		expectFail(t, f.verify("--base", "main"), CheckRotation, p, want)
+	})
+	t.Run("new content", func(t *testing.T) {
+		f := newSealFixture(t)
+		f.mint("MYAPP_DATA_KEY", testkit.Fields{})
+		p := host1 + "MYAPP_JWT_SECRET.env.sops"
+		testkit.Encrypt(t, f.r, p, "MYAPP_JWT_SECRET", testkit.Canary("old"))
+		f.receipt(p, testkit.Fields{})
+		f.vouch(p, nil)
+		f.commitBase()
+		f.remove(p + ".seal")
+		testkit.Encrypt(t, f.r, p, "MYAPP_JWT_SECRET", testkit.Canary("new"))
+		f.receipt(p, testkit.Fields{MintedAt: "2026-12-20T00:00:00Z"})
+		f.vouch(p, nil)
+		expectFail(t, f.verify("--base", "main"), CheckRotation, p, want)
+	})
+	t.Run("moved and vouched", func(t *testing.T) {
+		f := newSealFixture(t)
+		p := f.vouchedBase()
+		q := strings.Replace(p, "/myapp/", "/other/", 1)
+		f.r.WriteFile(q, f.r.ReadFile(p))
+		f.r.WriteFile(q+".mint", f.r.ReadFile(p+".mint"))
+		f.remove(p)
+		f.remove(p + ".mint")
+		f.vouch(q, nil)
+		expectFail(t, f.verify("--base", "main"), CheckRotation, q, want)
+	})
+	t.Run("an unchanged seal moved", func(t *testing.T) {
+		f := newSealFixture(t)
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		p := f.mint("MYAPP_DATA_KEY", testkit.Fields{Rotation: "forbidden"})
+		f.vouch(p, nil)
+		f.commitBase()
+		q := strings.Replace(p, "/myapp/", "/other/", 1)
+		f.r.WriteFile(q, f.r.ReadFile(p))
+		f.r.WriteFile(q+".seal", f.r.ReadFile(p+".seal"))
+		f.remove(p)
+		f.remove(p + ".seal")
+		res := f.verify("--base", "main")
+		expectOKBase(t, res)
+		if !strings.Contains(string(res.Stdout), "moved") {
+			t.Errorf("not reported as moved:\n%s", res.Stdout)
+		}
+	})
+}

@@ -31,7 +31,11 @@ mintmark seal --minted [--confirm-sha256 <hash>] [--repo] [--key] [--operator-si
               [--yes | --dry-run] <file>
 ```
 
-Requires `<file>.mint` to exist and parse (its signature is not checked). Shows the file's content
+Requires `<file>.mint` to exist and parse, and its signature to verify against the minter keys in
+`.mintmark/allowed_signers` as committed at `HEAD`, `valid-before` ignored (phase 8 review M2): the
+copied key is still the one that signed the genuine receipts, and checking `HEAD` lets the operator
+remove its line in the working tree first; a receipt no minter key signed is a forgery and is
+refused (exit 1), nothing written. The output names the minter and the key's fingerprint. Shows the file's content
 hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says
 "compare this hash with a record from before the key may have been copied: the receipt in Git
 history (`git log -p -- <file>.mint`) or a host's ledger (`mintmark ledger show`)". Writes only
@@ -52,6 +56,10 @@ the command again finishes. The secrets index is not touched (it lists files, no
   `name`, `service`, `minted_for`, `rotation`, `minted_at` and content, signed by a base operator
   key, is reported "vouched for by the operator (receipt replaced)": not a rotation or deletion.
   A minted-file seal whose identity or rotation differs from the receipt it replaces fails.
+- With `--base`, a minted-file seal passes only (a) in place of the base receipt at the same path
+  that it stands for, or (b) where the base holds the same minted-file seal (same record: moved,
+  re-keyed or re-signed since). Any other minted-file seal (a new file, new content, a move and a
+  vouch in one change) fails check 7: "replaces no receipt" (phase 8 review M1).
 - Later changes to it are judged exactly as for a minted secret with that rotation (F46, F83).
 - On a host: a `minted` ledger entry, same identity, `signed_at` = `minted_at`.
 
@@ -67,5 +75,7 @@ its file unchanged and survives a re-key (F65). The rest, as built:
   alone; a hand-written file's seal is never touched.
 - Summary line: `VOUCHED FOR BY THE OPERATOR (receipt replaced, by <sealed_by>)`, listed first;
   JSON `kind: "vouched"` with `approval: {"reason":"","accepted_by":<sealed_by>,"accepted_at":<sealed_at>}`.
+  A consumer tells a vouch from an approval by `kind`, never by `approval` being non-null: both
+  carry one (phase 8 review I1).
 - `verify --signed-by` lists it as a `seal` (and deletion approvals as `approval`).
 - Operator `allowed_signers` entries list `mintmark-seal-minted/v1` in their namespaces.

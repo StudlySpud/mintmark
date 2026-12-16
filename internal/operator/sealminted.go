@@ -8,10 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
+	"github.com/StudlySpud/mintmark/internal/sshsig"
+	"github.com/StudlySpud/mintmark/internal/verify"
 )
 
 // SealMintedOptions are mintmark seal --minted's.
@@ -24,12 +27,49 @@ type SealMintedOptions struct {
 	File          string
 }
 
+// committedMinter checks rc's signature against the minter keys in .mintmark/allowed_signers as
+// committed at HEAD, ignoring valid-before (phase 8 review M2): the copied key is still the key
+// that signed the genuine receipts, and checking HEAD lets the operator remove its line in the
+// working tree first. A receipt no minter key ever signed is a forgery, not the minter's, and is
+// never vouched for.
+func committedMinter(repo string, rc *receipt.Receipt) (*sshsig.Signer, error) {
+	commit, err := gitread.Open(repo, "HEAD")
+	if err != nil {
+		return nil, CannotRun("%v", err)
+	}
+	data, ok, err := commit.Read(verify.DefaultAllowedSigners, sshsig.MaxAllowedSignersSize)
+	switch {
+	case err != nil:
+		return nil, CannotRun("reading %s at HEAD: %v", verify.DefaultAllowedSigners, err)
+	case !ok:
+		return nil, Failed("%s is not committed at HEAD, so no minter key can show this receipt is the\nminter's. Nothing was written.", verify.DefaultAllowedSigners)
+	}
+	ss, err := sshsig.ParseAllowedSigners(data)
+	if err != nil {
+		return nil, Failed("%s at HEAD: %v. Nothing was written.", verify.DefaultAllowedSigners, err)
+	}
+	for i := range ss {
+		ss[i].ValidBefore = time.Time{}
+	}
+	sig, err := sshsig.ParseSignature(rc.Signature)
+	if err == nil {
+		var s *sshsig.Signer
+		if s, err = sshsig.Verify(rc.Manifest, sig, receipt.Version, rc.MintedBy, rc.MintedAt, ss); err == nil {
+			return s, nil
+		}
+	}
+	return nil, Failed("its receipt is not signed by a minter key in %s as committed at HEAD (%v).\n"+
+		"A minted-file seal vouches only for a receipt a minter really signed, with the key that may have\n"+
+		"been copied: this one no minter key made, so it is not the minter's. Nothing was written.", verify.DefaultAllowedSigners, err)
+}
+
 // SealMinted replaces a minted file's receipt with the operator's minted-file seal, keeping the
 // receipt's host, name, service, rotation and time (contracts/minted-file-seal.md, research R11,
 // issue #28). It is for a minter signing key that may have been copied: the receipt's signature
 // then proves nothing, so the operator vouches for the file instead, after comparing its content
-// hash with a record made before the copy. The receipt's signature is not checked: that is the
-// point. Decrypts nothing.
+// hash with a record made before the copy. The receipt's signature proves little on its own: that is the
+// point; but it must verify against a minter key committed at HEAD, valid-before ignored, so a
+// forged receipt is never vouched for (phase 8 review M2). Decrypts nothing.
 func SealMinted(io *IO, o SealMintedOptions) int {
 	repo, err := Repo(o.Repo)
 	if err != nil {
@@ -64,6 +104,10 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 	if err != nil {
 		return report(io, Failed("%s.mint is not a valid receipt: %v. Nothing was written.", rel, err))
 	}
+	signer, err := committedMinter(repo, rc)
+	if err != nil {
+		return report(io, err)
+	}
 	data, err := readBounded(file)
 	if err != nil {
 		return report(io, CannotRun("%s: %v", rel, err))
@@ -76,6 +120,8 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 
 	fmt.Fprintf(io.Stdout, "minted-file seal for %s minted for %s (service %s, rotation: %s, minted by %s at %s)\n",
 		rc.Name, rc.MintedFor, rc.Service, rc.Rotation, rc.MintedBy, rc.MintedAt.UTC().Format(receipt.TimeLayout))
+	fmt.Fprintf(io.Stdout, "  receipt signed by %s, key %s: the key that may have been copied\n",
+		rc.MintedBy, sshsig.Fingerprint(signer.PublicKey))
 	fmt.Fprintf(io.Stdout, "  the file's content hash:       %s\n", hash)
 	fmt.Fprintf(io.Stdout, "  its receipt's content_sha256:  %s\n", rc.ContentSHA256)
 	if hash != rc.ContentSHA256 {

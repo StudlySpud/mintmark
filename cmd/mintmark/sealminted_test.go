@@ -111,6 +111,7 @@ func TestSeal_US7_Refusals(t *testing.T) {
 	t.Run("content differs from the receipt", func(t *testing.T) {
 		r := newSealRepo(t)
 		r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+		r.Commit("base")
 		testkit.Encrypt(t, r.Repo, acceptSecret, "MYAPP_DATA_KEY", testkit.Canary("swapped"))
 		hash := testkit.ContentHash(r.ReadFile(acceptSecret))
 		if res := r.sealMinted(t, "--confirm-sha256", hash); res.code != 1 || !strings.Contains(res.stderr, "does not match its receipt") ||
@@ -126,9 +127,48 @@ func TestSeal_US7_Refusals(t *testing.T) {
 			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 	})
+	t.Run("a receipt no committed minter key signed", func(t *testing.T) {
+		// Phase 8 review M2: a forged receipt is never vouched for, whatever its hash says.
+		r := newSealRepo(t)
+		r.Commit("base")
+		stranger, _ := testkit.NewSigningKey(t)
+		testkit.Encrypt(t, r.Repo, acceptSecret, "MYAPP_DATA_KEY", testkit.Canary("forged"))
+		testkit.Mint(t, r.Repo, acceptSecret, stranger, testkit.Fields{Rotation: "forbidden"})
+		hash := testkit.ContentHash(r.ReadFile(acceptSecret))
+		res := r.sealMinted(t, "--confirm-sha256", hash)
+		if res.code != 1 || !strings.Contains(res.stderr, "not signed by a minter key in .mintmark/allowed_signers as committed at HEAD") ||
+			r.exists(acceptSecret+".seal") || !r.exists(acceptSecret+".mint") {
+			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+	})
+	t.Run("the minter key removed in the working tree only", func(t *testing.T) {
+		// The operator may remove the copied key's line first; HEAD still names it.
+		r := newSealRepo(t)
+		hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+		r.Commit("base")
+		r.WriteFile(".mintmark/allowed_signers", nil)
+		res := r.sealMinted(t, "--confirm-sha256", hash)
+		if !strings.Contains(res.stdout, "wrote "+acceptSecret+".seal") || !r.exists(acceptSecret+".seal") {
+			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		if !strings.Contains(res.stdout, "receipt signed by mint-01, key SHA256:") {
+			t.Errorf("the signing key is not named:\n%s", res.stdout)
+		}
+	})
+	t.Run("the minter key given a valid-before at HEAD", func(t *testing.T) {
+		// An earlier way to retire a copied key: the receipts it signed before still count here.
+		r := newSealRepo(t)
+		hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+		r.WriteAllowedSigners(strings.Replace(testkit.AllowedSigner("mint-01", r.mintPubK), `namespaces=`, `valid-before="20261201Z",namespaces=`, 1))
+		r.Commit("base")
+		if res := r.sealMinted(t, "--confirm-sha256", hash); !r.exists(acceptSecret+".seal") {
+			t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+	})
 	t.Run("terminal", func(t *testing.T) {
 		r := newSealRepo(t)
 		r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+		r.Commit("base")
 		args := []string{"seal", "--minted", "--key", r.opKey.Private, acceptSecret}
 		no := testkit.RunPTY(t, r.Dir, nil, "n\n", testkit.Binary(t), args...)
 		if no.ExitCode != 1 || !r.exists(acceptSecret+".mint") || r.exists(acceptSecret+".seal") {
