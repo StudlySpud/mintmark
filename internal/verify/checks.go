@@ -35,6 +35,9 @@ Add these lines to .gitattributes so Git never converts secret files and receipt
   *.mint -text
   *.seal -text
   *.accept -text
+  *.delete -text
+  *.sops.yaml -text
+  *.sops.json -text
   mintmark.index -text
 then check the files out again.`
 

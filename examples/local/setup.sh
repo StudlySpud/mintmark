@@ -139,7 +139,7 @@ hosts:
 POLICY
 printf '.env\n' >"$repo/.gitignore"
 printf '%s\n' '*.env.sops -text' '.env.sops -text' '*.sops.yaml -text' '*.sops.json -text' \
-	'*.mint -text' '*.seal -text' '*.accept -text' 'mintmark.index -text' >"$repo/.gitattributes"
+	'*.mint -text' '*.seal -text' '*.accept -text' '*.delete -text' 'mintmark.index -text' >"$repo/.gitattributes"
 echo "mint-01 namespaces=\"mintmark/v1\" $(cat "$keys/minter-signing.pub")" >"$repo/.mintmark/allowed_signers"
 
 echo "== operator key trusted by the minter, each host and the repository"

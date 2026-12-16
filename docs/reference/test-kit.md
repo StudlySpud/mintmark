@@ -1,13 +1,13 @@
 # Local test kit (`examples/local/`)
 
-What the kit's script makes (product spec section 14), as of milestone 5: keys, a signed
+What the kit's script makes (product spec section 14), as of milestone 6: keys, a signed
 repository, and a minter to mint into it, as a local process (optionally with native TLS) or in
 its hardened container.
 
 ## Command
 
 ```text
-examples/local/setup.sh [--fresh] [--tls] <dir>
+examples/local/setup.sh [--fresh] [--tls] [--loop] <dir>
 ```
 
 - `<dir>` must not be inside an existing Git checkout. The script writes nothing outside it.
@@ -113,6 +113,43 @@ its local minter before deleting it, so a new kit's container never starts with 
 keys, tokens and serial record.
 - Fake values are obviously fake (`fake-smtp-password-app-host-01`).
 
+## The loop: `loop.sh` and `setup.sh --loop`
+
+`setup.sh --loop` makes the kit, then runs `<dir>/loop.sh`, which can also be run again by itself.
+It plays an agent and deploy host `app-host-01`, whose side lives in `<dir>/hosts/app-host-01/`:
+its pinned `allowed_signers` and `operator_signers` (in place of `/etc/mintmark/`), its
+`ledger.json` (in place of `/var/lib/mintmark/`) and `deploy/myapp/.env`. Its age key is the kit's
+`keys/app-host-01.age`. Each step prints one `== ` line; any failure stops the loop, naming the
+step.
+
+1. **minter**: starts the local minter (`minter.sh start`) unless it is running, and stops it at
+   the end if it started it.
+2. **trust add**: pins the minter's key on the host with `mintmark trust add --fingerprint`, the
+   fingerprint read from `mintmark signing-key show`. Already pinned is nothing to do.
+3. **mint**: `mintmark mint` with the kit's token mints `MYAPP_JWT_SECRET` (`rotation: allowed`)
+   and `MYAPP_DATA_KEY` (`rotation: forbidden`) for service `myapp`, and commits them. If they exist,
+   it says "already minted: nothing to do".
+4. **verify**: `mintmark verify` on the repository.
+5. **render**: `mintmark render --service myapp` into `deploy/myapp/.env` (mode 0600), with
+   `--init-ledger` the first time, and checks both names are there.
+6. **compose up**: `docker compose -f loop-compose.yaml up` on a demo service (busybox, pinned by
+   digest, no network, read-only root) started with that `.env`, which prints `<NAME> present` for
+   each name and never a value, and exits 1 naming the first one missing. The loop ends with
+   "Done: minted, verified, rendered and deployed." Without Docker it prints "compose up skipped:
+   docker not found" after render and exits 0.
+
+A Go test runs the loop up to render (`TestKit_US8_Loop`); CI's `image` job runs it whole, with
+`compose up`, and again to show a second run mints nothing new.
+
+### `internal/testkit`
+
+- `MintClient(t, dir, env, args...)` runs `mintmark mint` through `RunEnv`, with the leak scan.
+- `NewHostKeys(t)` makes a throwaway deploy host: its age key, recipient, pinned files and ledger;
+  `Pin` writes the pinned files; `Render` runs `mintmark render` with them and scans the output,
+  the ledger and every file except the `.env` for values.
+- Fixtures for deletion approvals and minted-file seals (`SealMinted`).
+- `Repo.Date` fixes the author and committer date of a test repository's commits.
+
 ## Done when
 
 `mintmark verify` passes in `<dir>/repo`, and `mintmark policy check --data-dir <dir>/minter/data`
@@ -123,4 +160,5 @@ operator guide's "Moving a service", "Approving a forbidden rotation" and "Repla
 minter's signing key" against minted files (the last one reads its `valid-before` example from
 the guide). CI's image job runs `container.sh up`, mints through the container and verifies the
 files, waits for the container to turn healthy, then reads inside it its core limit, `memory.swap.max`, `memory.max`, user, and the
-mounts of `/` (read-only) and `/tmp` (tmpfs, 16m, `noexec,nosuid,nodev`).
+mounts of `/` (read-only) and `/tmp` (tmpfs, 16m, `noexec,nosuid,nodev`). Then it runs
+`setup.sh --loop`, through `compose up`.

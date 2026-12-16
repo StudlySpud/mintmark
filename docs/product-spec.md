@@ -2073,6 +2073,7 @@ repository. The README must list these obligations, and v1 ships an example of e
    *.mint -text
    *.seal -text
    *.accept -text
+   *.delete -text
    mintmark.index -text
    ```
 

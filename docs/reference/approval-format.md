@@ -2,7 +2,7 @@
 
 The exact grammar of an `.accept` (F83): the operator's signed approval of **one** transition of
 one secret, from one content hash to another. Frozen once issued (F61). `mintmark accept`
-writes exactly this; `verify` (and `render`, milestone 6) accept exactly this.
+writes exactly this; `verify` and `render` accept exactly this.
 
 ## Where it lives
 
@@ -60,7 +60,7 @@ security keys.
   `minted_for` and `name` equal to the base receipt's, `from_sha256` equal to the base's content
   hash and `to_sha256` equal to the change's (F46, F83). Each mismatch is named.
 - Otherwise an approval is **inert**: it is not an error, and it lets nothing through in CI. A
-  rollback or sealed-file approval matters only to the host ledger (F73, milestone 6).
+  rollback or sealed-file approval matters only to the host ledger (F73, [ledger-format.md](ledger-format.md)).
 
 ## Re-signing
 
