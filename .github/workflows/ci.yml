@@ -310,7 +310,7 @@ jobs:
           done
           rm -f "$RUNNER_TEMP/minted.json"
           git add -A && git -c user.name=ci -c user.email=ci@example.com commit -q -m "Mint in the container"
-          mintmark verify --base main --repository local/infra
+          mintmark verify --base refs/heads/main --repository local/infra
 
       - name: The running container has no core dumps, no swap and a read-only root
         run: |

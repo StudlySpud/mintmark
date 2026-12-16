@@ -400,7 +400,8 @@ that, CI checks everything against the keys the base branch holds.
    `<file>.seal` beside each, signed by you. It decrypts nothing. Commit the seals: CI now checks
    them against the operator key on the base branch, and passes.
 
-5. **Make `mintmark verify --base <target branch> --repository "$GITHUB_REPOSITORY"` a required check**, with a `CODEOWNERS` rule
+5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
+   (the base named in full: a short name that also names a tag is refused as ambiguous), with a `CODEOWNERS` rule
    naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
@@ -797,7 +798,7 @@ if your everyday age identity is lost (F68).
 4. Commit the result alone.
 
 **How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
-<file>` decrypts a file, and `mintmark verify --base main --repository <owner>/<name>` lists every file as
+<file>` decrypts a file, and `mintmark verify --base refs/heads/main --repository <owner>/<name>` lists every file as
 `re-keyed`.
 
 ## Issuing a token
@@ -963,7 +964,8 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      be in the future. If you are unsure, give an earlier date: that refuses more, never less.
 
      The command reads everything it trusts from `main` (`--base <ref>` to name another, such as
-     `origin/main`), never from the branch you have checked out, which someone else may have
+     `refs/remotes/origin/main`; if a tag is also named `main` it refuses, and you name the branch
+     in full), never from the branch you have checked out, which someone else may have
      prepared. It checks that the receipt is signed by a minter key in `main`'s
      `.mintmark/allowed_signers`, then finds when this exact receipt **reached `main`**: the first
      commit on `main`'s own line of history (its first parents) that brought it in, usually the
@@ -971,8 +973,11 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      claim an old date cannot fool it. It refuses a receipt that reached `main` on or after
      `--since`, since the copied key could have made it. This relies on `main` taking changes only
      through merged pull requests, with no force-pushes, which the repository's branch rules
-     enforce. Run it in a full clone: a shallow one makes receipts look newer than they are, so it
-     refuses them.
+     enforce. Anything that bypasses those rules (a bypass list, such as one for Renovate, or an
+     administrator pushing directly) can put a branch's own commits, with whatever dates they claim,
+     on `main`'s line of history, and then those dates are what the command sees. Keep bypasses to
+     bots that cannot mint, and compare the hash with your record whatever the date says. Run it
+     in a full clone: a shallow one makes receipts look newer than they are, so it refuses them.
 
      It shows that commit, its date and the committer name it records (shown as unverified, since
      anyone can type any name), the minter key and the file's content hash. Compare the hash with

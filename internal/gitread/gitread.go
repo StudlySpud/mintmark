@@ -48,10 +48,16 @@ type Commit struct {
 	id  string
 }
 
-// Open resolves ref to a commit in the repository at dir.
+// Open resolves ref to a commit in the repository at dir. A short name that more than one ref
+// answers to, such as a tag named main beside the branch main, is refused: Git would quietly
+// pick the tag, and whoever can push a tag would choose the base whose keys are trusted (phase 8
+// re-review 2, N1/N2). A full name (refs/heads/main, refs/remotes/origin/main) is never ambiguous.
 func Open(dir, ref string) (*Commit, error) {
 	if ref == "" || strings.HasPrefix(ref, "-") {
 		return nil, &Error{Msg: fmt.Sprintf("--base %q is not a valid ref", ref)}
+	}
+	if err := unambiguous(dir, ref); err != nil {
+		return nil, err
 	}
 	out, err := run(dir, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 	if err != nil {
@@ -67,6 +73,41 @@ func Open(dir, ref string) (*Commit, error) {
 		return nil, e
 	}
 	return &Commit{dir: dir, ref: ref, id: strings.TrimSpace(string(out))}, nil
+}
+
+// unambiguous refuses a ref whose name, before any ~, ^, @ or : suffix, matches more than one of
+// the refs Git's short-name lookup tries (gitrevisions(7)): refs/<name>, refs/tags/<name>,
+// refs/heads/<name>, refs/remotes/<name> and refs/remotes/<name>/HEAD.
+func unambiguous(dir, ref string) error {
+	name := ref
+	if i := strings.IndexAny(name, "~^@:"); i >= 0 {
+		name = name[:i]
+	}
+	if name == "" || strings.HasPrefix(name, "refs/") {
+		return nil
+	}
+	out, err := run(dir, nil, "for-each-ref", "--format=%(refname)")
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, r := range strings.Split(string(out), "\n") {
+		have[r] = true
+	}
+	var matches []string
+	for _, c := range []string{"refs/" + name, "refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"} {
+		if have[c] {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) > 1 {
+		return &Error{
+			Msg: fmt.Sprintf("--base %s is ambiguous: it names %s. Name the base in full, such as refs/heads/%s or\n"+
+				"refs/remotes/origin/%s", ref, strings.Join(matches, " and "), name, name),
+			Hint: "a tag that shares a branch's name may have been pushed to change what is trusted: check who made it (git show-ref)",
+		}
+	}
+	return nil
 }
 
 // ID is the commit's full object ID.

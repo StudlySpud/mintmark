@@ -48,7 +48,9 @@ prints that commit's hash, committer date and committer name, labelled unverifie
 and refuses (exit 1, nothing written) a receipt that reached the base on or after `--since`, or is
 not in its history at all, since the copied key could have made it. This relies on the base taking
 changes only through merges and never being rewritten, which branch rules give; a shallow clone
-makes receipts look newer and so fails safe. The refusal lists the ways forward:
+makes receipts look newer and so fails safe. A base given by a short name that more than one ref
+answers to (a tag `main` beside the branch `main`) is refused as ambiguous, exit 2, here as in
+`accept` and `verify --base` (re-review 2, N1/N2); a full name such as `refs/heads/main` is not. The refusal lists the ways forward:
 restore a version from before `--since` with a rollback approval, merge, then vouch; check a host's
 ledger for the live content hash; as a last resort rotate for real. Shows the file's content
 hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says

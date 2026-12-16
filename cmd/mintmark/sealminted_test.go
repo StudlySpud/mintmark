@@ -461,3 +461,45 @@ func TestSeal_Rereview8_R2_LocalDate(t *testing.T) {
 		t.Errorf("exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
 	}
 }
+
+// TestBase_Rereview8b_N1_TagNamedMain: a tag named main beside the branch main would make Git
+// pick the tag as the base, so whoever can push a tag would choose the keys that are trusted.
+// seal --minted, accept and verify --base refuse the ambiguous name; the full name still works.
+func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
+	r := newSealRepo(t)
+	r.Commit("trust")
+	r.Branch("change")
+	stranger, strangerPub := testkit.NewSigningKey(t)
+	r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", r.mintPubK), testkit.AllowedSigner("mint-02", strangerPub))
+	testkit.Encrypt(t, r.Repo, acceptSecret, "MYAPP_DATA_KEY", testkit.Canary("forged"))
+	testkit.Mint(t, r.Repo, acceptSecret, stranger, testkit.Fields{Rotation: "forbidden", MintedBy: "mint-02"})
+	hash := testkit.ContentHash(r.ReadFile(acceptSecret))
+	r.Commit("the change's own key and receipt")
+	r.Git("tag", "main")
+
+	res := r.sealMinted(t, "--confirm-sha256", hash)
+	if res.code != 2 || r.exists(acceptSecret+".seal") ||
+		!strings.Contains(res.stderr, "--base main is ambiguous: it names refs/tags/main and refs/heads/main") ||
+		!strings.Contains(res.stderr, "refs/heads/main") {
+		t.Errorf("seal --minted: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	full := r.sealMinted(t, "--base", "refs/heads/main", "--confirm-sha256", hash)
+	if full.code != 1 || r.exists(acceptSecret+".seal") ||
+		!strings.Contains(full.stderr, "as committed at refs/heads/main") {
+		t.Errorf("seal --minted --base refs/heads/main: exit %d\n%s%s", full.code, full.stdout, full.stderr)
+	}
+
+	if res := r.accept(t, "--reason", "x", "--yes", acceptSecret); res.code != 2 || !strings.Contains(res.stderr, "--base main is ambiguous") {
+		t.Errorf("accept: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 2 || !strings.Contains(string(v.Stderr), "--base main is ambiguous") {
+		t.Errorf("verify --base main: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "refs/heads/main"); v.Code != 1 || strings.Contains(string(v.Stderr), "ambiguous") {
+		t.Errorf("verify --base refs/heads/main: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+	// A suffix does not hide the ambiguity.
+	if v := testkit.Verify(t, r.Dir, "--base", "main~0"); v.Code != 2 || !strings.Contains(string(v.Stderr), "ambiguous") {
+		t.Errorf("verify --base main~0: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+}

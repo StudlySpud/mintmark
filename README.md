@@ -127,8 +127,12 @@ cannot be given a new value. It needs the base branch's history:
 - uses: actions/checkout@<commit> # pin by commit
   with:
     fetch-depth: 0 # verify --base reads the base branch
-- run: mintmark verify --base "origin/${{ github.base_ref }}" --repository "$GITHUB_REPOSITORY"
+- run: mintmark verify --base "refs/remotes/origin/${{ github.base_ref }}" --repository "$GITHUB_REPOSITORY"
 ```
+
+Name the base in full, as above. A short name such as `main` that also names a tag is refused as
+ambiguous, since Git would otherwise pick the tag, and anyone who can push a tag could then choose
+which keys CI trusts.
 
 It prints which secrets the change adds, rotates, re-keys, moves or deletes, and exits 0
 (verified), 1 (a check failed, with the reason) or 2 (could not run, such as a shallow clone).
