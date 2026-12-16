@@ -10,6 +10,6 @@ mintmark verify --staged [--base <ref>] [other verify flags]
 - `--base HEAD` in a repository with no commits: treated as no base, and said so on stderr.
 - Unmerged index entries: exit 2, "the index has unresolved merge conflicts".
 - `--staged` with explicit file paths, or with `--signed-by`: exit 2 (usage).
-- Exit codes and output as `verify` ([docs/reference/verify.md](../../../docs/reference/verify.md)).
+- Exit codes and output as `verify` ([docs/reference/verify.md](../../../../reference/verify.md)).
 
 Pre-commit hook (in `examples/integration/`): `mintmark verify --staged --base HEAD`.

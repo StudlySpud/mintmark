@@ -294,7 +294,8 @@ func TestWorkflows_CISkipsOnlyFilesNoTestReads(t *testing.T) {
 	// The matcher must agree with the filter on the files it is meant to tell apart.
 	for p, want := range map[string]string{
 		"internal/serve/serve.go": "code", "docs/operator-guide.md": "testdocs", "README.md": "testdocs",
-		"specs/003-serve-mint-tokens/quickstart.md": "testdocs", "specs/004-serve-hardening-ops/spec.md": "",
+		"docs/history/specs/003-serve-mint-tokens/quickstart.md": "", "docs/history/product-spec-v1.md": "",
+		"specs/007-next/spec.md": "",
 		"CHANGELOG.md": "", ".github/workflows/ci.yml": "code", "examples/local/setup.sh": "code",
 		"skills/mintmark/SKILL.md": "testdocs", "examples/integration/README.md": "testdocs",
 	} {

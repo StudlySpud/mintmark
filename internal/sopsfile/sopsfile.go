@@ -1,5 +1,5 @@
 // Package sopsfile recognises SOPS-encrypted files, strictly parses dotenv ones and computes
-// their content hash (F12, F65), as fixed by specs/001-receipt-verify-ci/contracts/secret-file.md.
+// their content hash (F12, F65), as fixed by docs/reference/secret-file.md.
 //
 // Nothing here decrypts. Error messages name keys, line numbers and the rule broken, never a
 // value (N2).

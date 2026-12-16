@@ -12,7 +12,7 @@ written. No private key is ever stored, read or accepted in any of them.
 | Repository (CI) | `.mintmark/operator_signers` | the operator, by hand or with `trust add-operator --out` | `verify` (default; from the base with `--base`) |
 
 All three are the `allowed_signers` subset of milestone 2
-([docs/reference/allowed-signers.md](../../../docs/reference/allowed-signers.md)), parsed by the
+([docs/reference/allowed-signers.md](../../../../reference/allowed-signers.md)), parsed by the
 same code. Each file is a **trust file**: in the repository it changes only in a change of its
 own, merged by the operator (F59); a change to it is never covered by the signed-file exception.
 

@@ -2393,7 +2393,7 @@ None at present.
 - **Implementation language: Go.** SOPS and age are Go libraries, so the minter can encrypt
   in-process, and Go builds the single static binary that N23 and a minimal image need.
 - **Encryption: SOPS in-process, as a library.** Milestone 1
-  ([decision record](decisions/0001-encrypt-with-sops-in-process.md)) encrypted a dotenv file in
+  ([decision record](../decisions/0001-encrypt-with-sops-in-process.md)) encrypted a dotenv file in
   Go to two age recipients with SOPS's own packages, following what `sops encrypt` does, and the
   `sops` command line decrypted it with each key: byte-identical, LF only, every value
   encrypted. The same code compiles unchanged against SOPS 3.9 to 3.13. Consequences:
@@ -2504,7 +2504,7 @@ with minting rather than after it.
 1. **Spike (done).** Encrypt a dotenv file with SOPS from Go, to age recipients, and confirm the
    output decrypts with the `sops` command line and has LF line endings. A throwaway program,
    not product code. Outcome:
-   [decision record 0001](decisions/0001-encrypt-with-sops-in-process.md).
+   [decision record 0001](../decisions/0001-encrypt-with-sops-in-process.md).
 2. **Receipt format, `mintmark verify` and the project's CI.** The receipt format (4.2,
    including `rotation`, F45) and the verifier (4.3), with CI mode (`--base`, F59) and
    rotation protection (F46 to F48), keyed by variable name. Works offline against hand-made test

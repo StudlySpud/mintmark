@@ -12,7 +12,7 @@ A **sealed file** is a SOPS file (milestone 2's detection) with a `<file>.seal` 
 
 ## Layout
 
-As a receipt ([docs/reference/receipt-format.md](../../../docs/reference/receipt-format.md)):
+As a receipt ([docs/reference/receipt-format.md](../../../../reference/receipt-format.md)):
 manifest, one empty line, armored signature over the manifest bytes, nothing after it. UTF-8,
 LF only, at most 64 KiB.
 
@@ -22,7 +22,7 @@ Line 1 is exactly `mintmark-seal/v1`. Then, in this order, `<key>: <value>`:
 
 | # | Key | Required | Value |
 |---|---|---|---|
-| 1 | `content_sha256` | yes | 64 lowercase hex characters: for a dotenv file, its content hash as for a receipt (F65, [secret-file.md](../../../docs/reference/secret-file.md)); for any other format, the SHA-256 of the whole file |
+| 1 | `content_sha256` | yes | 64 lowercase hex characters: for a dotenv file, its content hash as for a receipt (F65, [secret-file.md](../../../../reference/secret-file.md)); for any other format, the SHA-256 of the whole file |
 | 2 | `names` | dotenv only | the file's variable names, sorted by byte value, separated by `,` with no spaces, no duplicates, 1 to 1,024 names, each `^[A-Za-z_][A-Za-z0-9_]{0,127}$` and not starting `sops_` (research R7) |
 | 3 | `sealed_by` | yes | the operator's name, `^[a-z0-9][a-z0-9.-]{0,62}$`: a principal of the signing key's entry in the operator signers (F85) |
 | 4 | `sealed_at` | yes | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time |

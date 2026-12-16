@@ -1,5 +1,5 @@
 // Package verify implements mintmark verify: every check of
-// specs/001-receipt-verify-ci/contracts/verify-cli.md, in order, stopping at the first failure.
+// docs/reference/verify.md, in order, stopping at the first failure.
 // It never decrypts, never reads a private key and never makes a network connection (F15).
 package verify
 

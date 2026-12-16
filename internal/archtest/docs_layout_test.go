@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The documentation's link rules (specs/006-release-ready/contracts/docs-layout.md): depth is
+// The documentation's link rules (docs/history/specs/006-release-ready/contracts/docs-layout.md): depth is
 // findable from the "If this happens" index, every runbook a message names exists, nothing
 // outside docs/history/ cites the frozen product spec or its requirement numbers, every relative
 // link resolves, and every install guide ends by saying where to go next (FR-018 to FR-020,

@@ -9,8 +9,9 @@ is maintained. For Mintmark as it is now, read [how-it-works.md](../how-it-works
 - [product-spec-v1.md](product-spec-v1.md): the product spec, the design as it was specified,
   with numbered requirements (F1 to F86, N1 to N26). It was the source of truth while Mintmark was
   being built, and was frozen when milestone 7 finished.
-- `specs/`: one feature spec per milestone, each with its plan, research, data model, contracts,
-  task list and quickstart. (They move here from the repository root at the end of milestone 7.)
+- [specs/](specs/): one feature spec per milestone, each with its plan, research, data model,
+  contracts, task list and quickstart, moved here from the repository root when milestone 7
+  finished.
 - The [decision records](../decisions/) stay where they are, since they still explain choices
   that hold.
 

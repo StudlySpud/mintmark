@@ -1,6 +1,6 @@
 // Package approval parses and emits mintmark-accept/v1 approvals: the operator's signed approval
 // of one transition of one secret, from one content hash to another (F83), exactly as
-// specs/002-operator-signed-policy/contracts/approval-format.md fixes them. Parse checks the
+// docs/reference/approval-format.md fixes them. Parse checks the
 // grammar only; the signature is checked by package sshsig against the operator signers.
 package approval
 

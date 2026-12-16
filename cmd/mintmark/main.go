@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-// Exit statuses shared by every subcommand (specs/001-receipt-verify-ci/contracts/verify-cli.md).
+// Exit statuses shared by every subcommand (docs/reference/verify.md).
 const (
 	exitOK        = 0
 	exitFailed    = 1

@@ -79,13 +79,13 @@ jobs:
               - "!**/*.md"
               - "!LICENSE"
             testdocs:
+              - "!docs/history/**"
               - "docs/**"
               - "README.md"
               - "SECURITY.md"
               - "CONTRIBUTING.md"
               - "skills/**"
               - "examples/**/*.md"
-              - "specs/**/quickstart.md"
             releasetools:
               - "scripts/install-tools.sh"
 

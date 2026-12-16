@@ -1,5 +1,5 @@
 // Package serve is mintmark serve, the minter (product spec sections 4 to 6; contracts
-// mintmark-config.md and mint-api.md of specs/003-serve-mint-tokens). It holds no decryption key
+// mintmark-config.md and mint-api.md of docs/history/specs/003-serve-mint-tokens). It holds no decryption key
 // and decrypts nothing (invariant 1); it signs through ssh-keygen and never opens its signing
 // key (invariant 2).
 package serve

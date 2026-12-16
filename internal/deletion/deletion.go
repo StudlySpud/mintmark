@@ -1,7 +1,7 @@
 // Package deletion parses and emits mintmark-delete/v1 deletion approvals: the operator's signed
 // approval to delete one rotation: forbidden secret, which also retires its name on every host
 // that deployed it (F47, F73, F83; issues #27, #12), as
-// specs/005-mint-client-render/contracts/deletion-approval.md fixes them. Parse checks the
+// docs/reference/deletion-approval-format.md fixes them. Parse checks the
 // grammar only; the signature is checked by package sshsig against the operator signers.
 package deletion
 

@@ -1,7 +1,7 @@
 // Package signers reads and writes operator signer files: the minter's data directory, a deploy
 // host's /etc/mintmark/operator_signers and the repository's .mintmark/operator_signers, all in
 // the allowed_signers subset package sshsig parses
-// (specs/002-operator-signed-policy/contracts/operator-signers.md). Only public keys are ever
+// (docs/reference/operator-signers.md). Only public keys are ever
 // accepted: input that looks like a private key is refused without being echoed.
 package signers
 

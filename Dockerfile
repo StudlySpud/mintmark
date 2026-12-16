@@ -1,4 +1,4 @@
-# The minter's image (product spec N8, section 7.4; research R9 of specs/003-serve-mint-tokens).
+# The minter's image (product spec N8, section 7.4; research R9 of docs/history/specs/003-serve-mint-tokens).
 #
 # Two stages, each base pinned by tag and digest (Renovate keeps them current, N10):
 #   build  the static mintmark binary, with the Go that go.mod's toolchain names;

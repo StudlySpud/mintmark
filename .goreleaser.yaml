@@ -1,4 +1,4 @@
-# GoReleaser configuration for Mintmark releases (milestone 7, specs/006-release-ready).
+# GoReleaser configuration for Mintmark releases (milestone 7, docs/history/specs/006-release-ready).
 # Run by .github/workflows/release.yml on a version tag; locally, check it with
 #   goreleaser check && goreleaser release --snapshot --clean
 # GoReleaser, Syft and cosign are pinned in scripts/install-tools.sh (--release-tools).

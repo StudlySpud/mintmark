@@ -1,6 +1,6 @@
 // Package tokens is the minter's API tokens (product spec 4.4): their form, the store that keeps
 // only their hashes, and the constant-time check (contract token-commands.md, research R3 of
-// specs/003-serve-mint-tokens). A token is a secret: nothing here logs, returns in an error, or
+// docs/history/specs/003-serve-mint-tokens). A token is a secret: nothing here logs, returns in an error, or
 // stores one; only its id and its SHA-256 are kept (F21).
 package tokens
 
