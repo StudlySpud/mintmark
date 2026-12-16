@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -141,8 +142,12 @@ func TestVerify_Staged_UnresolvedConflicts(t *testing.T) {
 	f.r.Commit("main")
 	merge := exec.Command("git", "merge", "--quiet", "other")
 	merge.Dir = f.r.Dir
-	if out, err := merge.CombinedOutput(); err == nil {
-		t.Fatalf("the merge did not conflict:\n%s", out)
+	// An identity, as testkit gives its own git runs: without one (as in CI) git refuses to merge
+	// at all, leaving no conflict in the index.
+	merge.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Mintmark Test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Mintmark Test", "GIT_COMMITTER_EMAIL=test@example.com")
+	if out, err := merge.CombinedOutput(); err == nil || !strings.Contains(string(out), "CONFLICT") {
+		t.Fatalf("the merge did not conflict (%v):\n%s", err, out)
 	}
 	expectCannotRun(t, f.verify("--staged"), "the index has unresolved merge conflicts")
 }
