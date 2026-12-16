@@ -434,3 +434,56 @@ func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
 	}
 	return Introduced{Commit: f[0], Committed: t.UTC(), Committer: f[2]}, true, nil
 }
+
+// Drift is how a local branch stands against its last-fetched remote copy.
+type Drift struct {
+	Local, Remote   string // full ref names
+	Ahead, Behind   int    // commits only the local branch has, and only the remote copy has
+	RemoteCommitted time.Time
+}
+
+// RemoteDrift compares the commit, when it was opened by a local branch (refs/heads/<b>, or a
+// short name Git resolves to one), with that branch's upstream, or refs/remotes/origin/<b> when it
+// has none, as last fetched. It reads only the local repository, never the network. ok is false
+// when the base is not a local branch, there is no remote copy, or the two are the same commit.
+func (c *Commit) RemoteDrift() (d Drift, ok bool, err error) {
+	out, err := run(c.dir, nil, "rev-parse", "--symbolic-full-name", c.ref)
+	if err != nil {
+		return d, false, nil // an expression, not a ref: nothing to compare
+	}
+	local := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(local, "refs/heads/") {
+		return d, false, nil
+	}
+	out, err = run(c.dir, nil, "for-each-ref", "--format=%(upstream)", local)
+	if err != nil {
+		return d, false, err
+	}
+	remote := strings.TrimSpace(string(out))
+	if remote == "" {
+		remote = "refs/remotes/origin/" + strings.TrimPrefix(local, "refs/heads/")
+	}
+	out, err = run(c.dir, nil, "rev-parse", "--verify", "--quiet", remote+"^{commit}")
+	if err != nil {
+		return d, false, nil // never fetched, or no remote: nothing to compare
+	}
+	rid := strings.TrimSpace(string(out))
+	if rid == c.id {
+		return d, false, nil
+	}
+	out, err = run(c.dir, nil, "rev-list", "--left-right", "--count", c.id+"..."+rid)
+	if err != nil {
+		return d, false, err
+	}
+	f := strings.Fields(string(out))
+	if len(f) != 2 {
+		return d, false, fmt.Errorf("git rev-list --count: %q", out)
+	}
+	d = Drift{Local: local, Remote: remote}
+	fmt.Sscan(f[0], &d.Ahead)
+	fmt.Sscan(f[1], &d.Behind)
+	if out, err := run(c.dir, nil, "log", "-1", "--format=%cI", rid); err == nil {
+		d.RemoteCommitted, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(out)))
+	}
+	return d, true, nil
+}

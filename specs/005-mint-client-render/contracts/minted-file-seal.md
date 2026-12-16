@@ -52,7 +52,10 @@ makes receipts look newer and so fails safe. A base given by a short name that m
 answers to (a tag `main` beside the branch `main`) is refused as ambiguous, exit 2, here as in
 `accept` and `verify --base` (re-review 2, N1/N2); a full name such as `refs/heads/main` is not. Git itself judges (`rev-parse --symbolic-full-name`
 with `core.warnAmbiguousRefs`), so a case-only twin on a case-insensitive filesystem or a file
-`$GIT_DIR/main` is caught too; the default base is `refs/heads/main` (re-review 3, P1-P3). The refusal lists the ways forward:
+`$GIT_DIR/main` is caught too; the default base is `refs/heads/main` (re-review 3, P1-P3). When a local branch base is not the
+same commit as its upstream (or `refs/remotes/origin/<branch>`) as last fetched, `seal --minted`
+and `accept` print a warning to stderr, naming both refs and the commits only on each side, and
+go on: offline, never blocking (re-review J1, the operator's choice). The refusal lists the ways forward:
 restore a version from before `--since` with a rollback approval, merge, then vouch; check a host's
 ledger for the live content hash; as a last resort rotate for real. Shows the file's content
 hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says

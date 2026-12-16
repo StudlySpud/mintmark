@@ -137,13 +137,9 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 	if err != nil {
 		return report(io, Failed("%s.mint is not a valid receipt: %v. Nothing was written.", rel, err))
 	}
-	base := o.Base
-	if base == "" {
-		base = "refs/heads/main"
-	}
-	commit, err := gitread.Open(repo, base)
+	commit, err := openBase(io, repo, o.Base)
 	if err != nil {
-		return report(io, CannotRun("%v", err))
+		return report(io, err)
 	}
 	signer, err := committedMinter(commit, rc)
 	if err != nil {

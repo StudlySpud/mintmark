@@ -980,6 +980,17 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      bots that cannot mint, and compare the hash with your record whatever the date says. Run it
      in a full clone: a shallow one makes receipts look newer than they are, so it refuses them.
 
+     **If it warns that the base is not the same commit as `refs/remotes/origin/main`**, your
+     local `main` differs from GitHub's as last fetched. It still goes on; it never needs the
+     network. Check before you confirm (answer `n`, or leave out `--confirm-sha256`), or, if the
+     seal is already written, before you commit it (`git restore` the receipt and delete the seal
+     to undo):
+     1. Run `git fetch`, then `git status` on `main`.
+     2. If `main` is only behind, run `git pull --ff-only` and run the command again.
+     3. If `main` has commits of its own (`git log origin/main..main`), find where they came from.
+        If you did not mean them, run the command with `--base refs/remotes/origin/main`, which
+        reads GitHub's `main` as last fetched.
+
      It shows that commit, its date and the committer name it records (shown as unverified, since
      anyone can type any name), the minter key and the file's content hash. Compare the hash with
      a record from before the copy (the receipt in `git log -p -- <file>.mint`, or a host's
@@ -1113,9 +1124,12 @@ repository's history looks exactly like a rollback (F46).
    mintmark accept --reason "re-encrypting the store" hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops
    ```
 
-   It compares the file with the base branch (`--base`, default `refs/heads/main`, the local branch `main` by its full name, which no tag can stand in for), shows the secret, both
-   content hashes and times, and writes `<file>.accept`, signed by you. It refuses when there is
-   nothing to approve.
+   It compares the file with the base branch (`--base`, default `refs/heads/main`: your local
+   `main`, by its full name, which no tag can stand in for), shows the secret, both content hashes
+   and times, and writes `<file>.accept`, signed by you. It refuses when there is nothing to
+   approve. If it warns that the base is not the same commit as `refs/remotes/origin/main`, run
+   `git fetch` and `git status` and bring `main` up to date, or pass `--base
+   refs/remotes/origin/main`, as in "Replacing the minter's signing key".
 3. Commit the `.accept` file with the change.
 
 **How CI reacts:** the change is listed first, as `ROTATED (rotation: forbidden, approved:

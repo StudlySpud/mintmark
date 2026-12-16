@@ -58,13 +58,9 @@ func Accept(io *IO, o AcceptOptions) int {
 	if !isSOPSFile(repo, rel) {
 		return report(io, CannotRun("%s is not a SOPS-encrypted file, so there is nothing to approve. Nothing was written.", rel))
 	}
-	base := o.Base
-	if base == "" {
-		base = "refs/heads/main"
-	}
-	commit, err := gitread.Open(repo, base)
+	commit, err := openBase(io, repo, o.Base)
 	if err != nil {
-		return report(io, CannotRun("%v", err))
+		return report(io, err)
 	}
 
 	fields, from, to, why, err := transition(repo, rel, commit)
@@ -442,13 +438,9 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 		return report(io, CannotRun("%s is outside the repository. Nothing was written.", o.File))
 	}
 	rel = filepath.ToSlash(rel)
-	base := o.Base
-	if base == "" {
-		base = "refs/heads/main"
-	}
-	commit, err := gitread.Open(repo, base)
+	commit, err := openBase(io, repo, o.Base)
 	if err != nil {
-		return report(io, CannotRun("%v", err))
+		return report(io, err)
 	}
 	data, ok, err1 := commit.Read(rel, sopsfile.MaxFileSize)
 	rdata, ok2, err2 := commit.Read(rel+".mint", receipt.MaxSize)
@@ -461,19 +453,19 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	}
 	switch {
 	case err1 != nil || err2 != nil:
-		return report(io, CannotRun("reading %s at %s: %v", rel, base, firstErr(err1, err2)))
+		return report(io, CannotRun("reading %s at %s: %v", rel, commit.Ref(), firstErr(err1, err2)))
 	case !ok:
-		return report(io, CannotRun("%s does not exist here or at %s: there is nothing to approve. Nothing was written.", rel, base))
+		return report(io, CannotRun("%s does not exist here or at %s: there is nothing to approve. Nothing was written.", rel, commit.Ref()))
 	case !ok2:
-		return report(io, Failed("%s has no receipt at %s: only a minted rotation: forbidden secret needs a deletion\napproval. Nothing was written.", rel, base))
+		return report(io, Failed("%s has no receipt at %s: only a minted rotation: forbidden secret needs a deletion\napproval. Nothing was written.", rel, commit.Ref()))
 	}
 	rc, err := parseRecord(rdata)
 	if err != nil {
-		return report(io, CannotRun("%s's receipt at %s: %v", rel, base, err))
+		return report(io, CannotRun("%s's receipt at %s: %v", rel, commit.Ref(), err))
 	}
 	file, err := sopsfile.Parse(rel, data)
 	if err != nil {
-		return report(io, CannotRun("%s at %s: %v", rel, base, err))
+		return report(io, CannotRun("%s at %s: %v", rel, commit.Ref(), err))
 	}
 	if rc.Rotation != receipt.RotationForbidden {
 		return report(io, Failed("%s (%s for %s) is rotation: %s: deleting it needs no approval. Nothing was written.", rel, rc.Name, rc.MintedFor, rc.Rotation))
@@ -483,7 +475,7 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 		return report(io, err)
 	}
 	fmt.Fprintf(io.Stdout, "deletion approval for %s minted for %s (service %s, rotation: forbidden)\n", rc.Name, rc.MintedFor, rc.Service)
-	fmt.Fprintf(io.Stdout, "  deleted  content_sha256 %s  minted %s  (%s, %s)\n", file.ContentHash, rc.MintedAt.UTC().Format(receipt.TimeLayout), rel, base)
+	fmt.Fprintf(io.Stdout, "  deleted  content_sha256 %s  minted %s  (%s, %s)\n", file.ContentHash, rc.MintedAt.UTC().Format(receipt.TimeLayout), rel, commit.Ref())
 	fmt.Fprintf(io.Stdout, "  the data %s protects becomes unreadable once it is deleted; on every host that deployed it\n  the name is retired and may be minted afresh\n", rc.Name)
 
 	reason := o.Reason
@@ -523,4 +515,26 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s\n", out)
 	return ClosingVerify(io, repo, true)
+}
+
+// openBase opens the base an operator command reads its trust and history from (--base, default
+// refs/heads/main) and, without touching the network, warns when that local branch is not the
+// same commit as its last-fetched remote copy (phase 8 re-review J1, the operator's choice): a
+// local main that a stray merge or pull moved, or one that is just behind. It never blocks.
+func openBase(io *IO, repo, base string) (*gitread.Commit, error) {
+	if base == "" {
+		base = "refs/heads/main"
+	}
+	commit, err := gitread.Open(repo, base)
+	if err != nil {
+		return nil, CannotRun("%v", err)
+	}
+	if d, ok, err := commit.RemoteDrift(); err == nil && ok {
+		fmt.Fprintf(io.Stderr, "warning: the base %s is not the same commit as %s, as last fetched (%d commit(s)\n"+
+			"only here, %d only there). This command trusts %s as it is here. Unless you meant that,\n"+
+			"run git fetch, then git status: if your main only lacks newer commits, git pull --ff-only; if it has\n"+
+			"commits of its own, find where they came from before going on, or pass --base %s.\n",
+			d.Local, d.Remote, d.Ahead, d.Behind, d.Local, d.Remote)
+	}
+	return commit, nil
 }

@@ -530,3 +530,49 @@ func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
 		t.Errorf("verify --base rel@2: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
 	}
 }
+
+// TestBase_Rereview8_J1_RemoteDrift: when the local base branch is not the same commit as its
+// last-fetched remote copy, seal --minted and accept warn, offline, and go on (the operator's
+// choice: warn, never block); with the two the same, or no remote copy, nothing is said.
+func TestBase_Rereview8_J1_RemoteDrift(t *testing.T) {
+	r := newSealRepo(t)
+	hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	if res := r.sealMinted(t, "--dry-run"); res.code != 0 || strings.Contains(res.stderr, "warning") {
+		t.Errorf("no remote copy: exit %d\n%s", res.code, res.stderr)
+	}
+	r.Git("update-ref", "refs/remotes/origin/main", "main")
+	if res := r.sealMinted(t, "--dry-run"); res.code != 0 || strings.Contains(res.stderr, "warning") {
+		t.Errorf("same commit: exit %d\n%s", res.code, res.stderr)
+	}
+
+	// Someone's branch merged into the local main by hand: one commit only here.
+	r.WriteFile("notes.txt", []byte("local\n"))
+	r.Commit("local only")
+	res := r.sealMinted(t, "--confirm-sha256", hash)
+	if res.code != 0 || !r.exists(acceptSecret+".seal") {
+		t.Fatalf("the warning blocked: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	for _, want := range []string{"warning: the base refs/heads/main is not the same commit as refs/remotes/origin/main",
+		"(1 commit(s)\nonly here, 0 only there)", "run git fetch, then git status", "--base refs/remotes/origin/main"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Errorf("warning lacks %q:\n%s", want, res.stderr)
+		}
+	}
+
+	// accept warns the same way, and still writes its approval.
+	r2 := newSealRepo(t)
+	r2.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r2.Commit("base")
+	r2.Git("update-ref", "refs/remotes/origin/main", "main")
+	r2.WriteFile("notes.txt", []byte("newer\n"))
+	r2.Commit("newer on the remote")
+	r2.Git("update-ref", "refs/remotes/origin/main", "HEAD")
+	r2.Git("reset", "-q", "--hard", "HEAD~1")
+	r2.Branch("change")
+	r2.mintData(t, "forbidden", "2026-12-04T04:05:06Z")
+	ac := r2.accept(t, "--reason", "test", "--yes", acceptSecret)
+	if ac.code != 0 || !strings.Contains(ac.stderr, "(0 commit(s)\nonly here, 1 only there)") {
+		t.Errorf("accept: exit %d\n%s%s", ac.code, ac.stdout, ac.stderr)
+	}
+}
