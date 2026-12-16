@@ -71,11 +71,13 @@ first, with the reasoning.
 
 ## Building and testing
 
-Milestones 2 to 5 are built: the receipt format and `mintmark verify`; the operator's side
+Milestones 2 to 6 are built: the receipt format and `mintmark verify`; the operator's side
 (signed policy and `.sops.yaml`, seals, approvals and the operator commands); the minter,
-`mintmark serve`, with API tokens and the `Dockerfile` its image is built from; and its
+`mintmark serve`, with API tokens and the `Dockerfile` its image is built from; its
 hardening and operations (native TLS, limits, reload, health, the audit record, discovery,
-`healthcheck` and `minter-status`). Milestone 1, a
+`healthcheck` and `minter-status`); and the agent's and hosts' side (`mintmark mint`,
+`trust add`, `render` with the host ledger and `ledger accept`/`show`, the secrets index,
+deletion approvals and the minted-file seal). Milestone 1, a
 throwaway spike, is recorded in
 [docs/decisions/0001-encrypt-with-sops-in-process.md](docs/decisions/0001-encrypt-with-sops-in-process.md).
 
@@ -83,18 +85,22 @@ throwaway spike, is recorded in
 - `go build ./...`, `go vet ./...` and `go test ./...` must pass before any change is proposed.
   `go test -short ./...` skips the slow scale and performance tests; CI runs everything, plus
   `govulncheck`, and its `image` job builds the image and runs the test kit's minter in its
-  hardened container (Docker is not needed locally).
+  hardened container, then the kit's whole loop (`setup.sh --loop`: mint, verify, render and
+  `docker compose up`). Docker is not needed locally; without it the loop skips compose.
   A test that runs the built binary from another package (most of `internal/operator` and
   `internal/verify`) is not re-run by Go's test cache when only `cmd/mintmark` changed: use
   `-count=1` when proving a test bites.
 - `internal/testkit` makes throwaway keys, repositories and minted files for tests. Run the
   binary only through `testkit.Verify`, `testkit.Run`/`RunEnv`, `testkit.RunPTY` or, for the
   minter, `testkit.StartServe` (whose `Minter.Do`/`Send` check every response's headers): they check
-  every run for leaked values (and `Verify` also offline and in JSON mode). `internal/rotation` holds the replacement rule verify and accept share. `internal/archtest` tests the repository itself: no private-key APIs in product
+  every run for leaked values (and `Verify` also offline and in JSON mode). `internal/rotation` holds the replacement rule verify and accept share;
+  `internal/gitread` reads Git history and refs for `--base` (it runs `git`, and refuses a
+  base ref Git finds ambiguous); `internal/render`, `internal/ledger` (the host ledger and its
+  lock), `internal/index` (the secrets index) and `internal/deletion` (deletion approvals) hold
+  milestone 6's host side, and `render` runs `sops` and `git` on the host. `internal/archtest` tests the repository itself: no private-key APIs in product
   code (the minter's TLS key is loaded only in `internal/tlskey`), `net`, `net/http` and
   `golang.org/x/net` only in `internal/serve`, except `net/http` also in `internal/client`, which
-  holds every outbound call (the status commands, and from milestone 6 the mint client and
-  `trust add`) and which the minter never depends on, even indirectly,
+  holds every outbound call (the status commands, the mint client and `trust add`) and which the minter never depends on, even indirectly,
   no `math/rand`, pinned actions and tools. Time-based minter code reads `internal/clock`, so
   in-process tests drive limits, summaries and warnings with a fake clock.
 - Tests need `sops` 3.13.3, `age-keygen` 1.4.0 (for the local test kit's test), `ssh-keygen`,
