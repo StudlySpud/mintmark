@@ -131,12 +131,12 @@ quickstart section 6.
 
 **Goal**: the repository is tidy, the release is proven. **Independent test**: quickstart section 8.
 
-- [ ] T039 [US9] Rewrite AGENTS.md short (build and test, invariants, rules for changes); CLAUDE.md only imports it (FR-030). It names docs/how-it-works.md and docs/reference/ as the source of truth, never the frozen product spec (Phase 2 review Info)
-- [ ] T040 [US9] Amend .specify/memory/constitution.md principle VI (source of truth: how-it-works and reference), version raised, reason stated (FR-031)
-- [ ] T041 [US9] Move specs/ to docs/history/specs/ (this spec included); CI filters (`docs/history/**` skipped), archtest paths and links in the same commit (FR-032, research R15)
-- [ ] T042 [US9] gitleaks over the full history with the pinned binary; record path, commit, rule and verdict per match (never the matched text) in docs/history/specs/006-release-ready/secret-scan.md; stop if any real secret (FR-033)
-- [ ] T043 [US9] Final pass of every document against the built binary: commands, flags, outputs, paths (FR-034)
-- [ ] T044 Finish (FR-037 checked throughout; CI failure detection was proven in milestone 4, so no failing draft pull request unless the operator asks): `/speckit-converge` and its tasks; `/code-review` and `/security-review` on the branch with a regression test per confirmed finding; walk quickstart.md; CHANGELOG `Unreleased` ready to become 0.1.0
+- [x] T039 [US9] Rewrite AGENTS.md short (build and test, invariants, rules for changes); CLAUDE.md only imports it (FR-030). It names docs/how-it-works.md and docs/reference/ as the source of truth, never the frozen product spec (Phase 2 review Info)
+- [x] T040 [US9] Amend .specify/memory/constitution.md principle VI (source of truth: how-it-works and reference), version raised, reason stated (FR-031)
+- [x] T041 [US9] Move specs/ to docs/history/specs/ (this spec included); CI filters (`docs/history/**` skipped), archtest paths and links in the same commit (FR-032, research R15)
+- [x] T042 [US9] gitleaks over the full history with the pinned binary; record path, commit, rule and verdict per match (never the matched text) in docs/history/specs/006-release-ready/secret-scan.md; stop if any real secret (FR-033)
+- [x] T043 [US9] Final pass of every document against the built binary: commands, flags, outputs, paths (FR-034)
+- [x] T044 Finish (FR-037 checked throughout; CI failure detection was proven in milestone 4, so no failing draft pull request unless the operator asks): `/speckit-converge` and its tasks; `/code-review` and `/security-review` on the branch with a regression test per confirmed finding; walk quickstart.md; CHANGELOG `Unreleased` ready to become 0.1.0
 - [ ] T045 Milestone pull request into `main` once CI passes (the operator merges); file the *At 1.0* checklist issue from the proposal's section 9 plus badges (FR-036)
 - [ ] T045a **Operator step, after the merge and before the tag**: turn on immutable releases, and add a tag ruleset so only the repository admin can create, move or delete `v*` tags. The build thread checks GitHub's current docs, gives click-by-click steps with the expected result (also kept in docs/releasing.md); and asks the operator to run the Image scan workflow once by hand on main, which must end green (docs/releasing.md, *Before the first release*). It asks the operator and waits for confirmation before T046
 - [ ] T046 [US9] After merge and **the operator's go-ahead**: CHANGELOG section `0.1.0`, tag `v0.1.0` on main, watch release.yml, confirm the pre-release and image (US1 scenarios), apply the partial-failure rule if needed (FR-035)
