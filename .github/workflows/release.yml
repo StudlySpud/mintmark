@@ -1,6 +1,7 @@
 # Cuts a release when a version tag is pushed (docs/releasing.md; milestone 7, research R7).
 #
-#   gate     the tag is vMAJOR.MINOR.PATCH on main, the version has CHANGELOG notes, and its
+#   gate     the tag is vMAJOR.MINOR.PATCH on main, CI already passed on that commit (CI does
+#            not run again for the tag), the version has CHANGELOG notes, and its
 #            image tag does not exist yet (a version is never reused once anything was published).
 #   release  GoReleaser builds the binaries, packages and SBOMs, signs checksums.txt keylessly,
 #            pushes and signs the image, and creates the GitHub release as a DRAFT. The image's
@@ -34,6 +35,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      checks: read # CI's results on the tagged commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +52,15 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main ||
             { echo "::error::$TAG is not on main: nothing is released"; exit 1; }
           scripts/release-notes.sh "$TAG" >/dev/null
+
+      - name: CI passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          # Fails closed: missing, running, failed or unreadable checks stop the release.
+          scripts/ci-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" ||
+            { echo "::error::CI has not passed on $GITHUB_SHA: wait for main's CI to pass, then push the tag again (docs/releasing.md)"; exit 1; }
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

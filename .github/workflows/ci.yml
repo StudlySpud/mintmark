@@ -12,8 +12,8 @@
 #   - The changes job looks at what a branch or pull request changes. When it is only documents
 #     that no test reads (specs, CHANGELOG.md, ...) the four jobs are skipped; when it is only
 #     documents some test reads (docs/, README.md, SECURITY.md, skills/, examples' .md, a quickstart.md) only test runs. A skipped job
-#     reports success, so main's required checks are still met. main, tags, the weekly run and
-#     a manual run always run everything, and so does every job if changes itself fails.
+#     reports success, so main's required checks are still met. main, the weekly run and a
+#     manual run always run everything, and so does every job if changes itself fails.
 #   - Each job keeps its own Go build cache, and the image build keeps its layers in the
 #     Actions cache. Test results are never taken from the cache (-count=1).
 name: CI
@@ -22,8 +22,8 @@ on:
   push:
     branches-ignore:
       - "renovate/**" # Renovate always opens a pull request, which runs CI for the same commit
-    tags:
-      - "**"
+    # No tags: a version tag is on a main commit CI already passed, and the release gate checks
+    # that it did (scripts/ci-passed.sh).
   pull_request:
   schedule:
     - cron: "23 5 * * 1" # Mondays 05:23 UTC, on the default branch
@@ -50,9 +50,9 @@ jobs:
       tests: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.code == 'true' || steps.filter.outputs.testdocs == 'true' }}
       releasetools: ${{ steps.all.outputs.run == 'true' || steps.filter.outputs.releasetools == 'true' }}
     steps:
-      - name: Run everything on main, tags, the weekly run and a manual run
+      - name: Run everything on main, the weekly run and a manual run
         id: all
-        run: echo "run=${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}" >> "$GITHUB_OUTPUT"
+        run: echo "run=${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.all.outputs.run != 'true'
@@ -133,7 +133,7 @@ jobs:
 
       # The release tools are installed only by the release and the weekly image scan, so a
       # version or checksum change to them is tried here, when the install script changes (and
-      # on main, tags and the weekly run), not first at release time.
+      # on main and the weekly run), not first at release time.
       - name: The pinned release tools install
         if: ${{ needs.changes.result != 'success' || needs.changes.outputs.releasetools == 'true' }}
         run: scripts/install-tools.sh --release-tools --prefix "$RUNNER_TEMP/release-tools"

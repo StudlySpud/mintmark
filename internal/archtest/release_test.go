@@ -151,6 +151,9 @@ func TestRelease_Workflow_M7(t *testing.T) {
 			}
 		}
 	}
+	if gate.Permissions["checks"] != "read" {
+		t.Errorf("gate permissions %v: want checks: read, to see CI's results on the tag", gate.Permissions)
+	}
 	if rel.Permissions["id-token"] != "write" || rel.Permissions["contents"] != "write" || rel.Permissions["packages"] != "write" {
 		t.Errorf("release job permissions %v", rel.Permissions)
 	}
@@ -162,7 +165,8 @@ func TestRelease_Workflow_M7(t *testing.T) {
 		r = append(r, s.Run)
 	}
 	gs, rs := strings.Join(g, "\n"), strings.Join(r, "\n")
-	for _, want := range []string{`^v[0-9]+\.[0-9]+\.[0-9]+$`, "merge-base --is-ancestor", "scripts/release-notes.sh", "already exists"} {
+	for _, want := range []string{`^v[0-9]+\.[0-9]+\.[0-9]+$`, "merge-base --is-ancestor", "scripts/release-notes.sh", "already exists",
+		`scripts/ci-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"`} {
 		if !strings.Contains(gs, want) {
 			t.Errorf("gate does not check %q", want)
 		}
@@ -230,7 +234,8 @@ func TestRelease_ImageScan_FR009(t *testing.T) {
 		all.WriteString(st.Run + "\n" + st.Uses + "\n")
 	}
 	for _, want := range []string{"scripts/install-tools.sh --release-tools", "select(.draft == false)",
-		"trivy image --ignore-unfixed --severity HIGH,CRITICAL", "ghcr.io/studlyspud/mintmark:$TAG",
+		"trivy image --pkg-types os --ignore-unfixed --severity HIGH,CRITICAL", // Debian only: Go is govulncheck's (Phase 1 review J1)
+		"ghcr.io/studlyspud/mintmark:$TAG",
 		"scripts/security-issue.sh trivy", "exit 1",
 		// Before the first release: the gate's registry check is tried (Phase 1 re-review N1).
 		"scripts/image-tag-state.sh ghcr.io/studlyspud/mintmark:v0.0.0"} {

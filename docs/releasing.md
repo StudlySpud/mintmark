@@ -44,7 +44,7 @@ first tag is not spent on it.
    scripts/release-notes.sh vX.Y.Z
    ```
 
-   Merge the pull request once CI passes.
+   Merge the pull request, and wait until CI has passed on the merge commit on `main`.
 3. **Tag the merged commit on `main` and push the tag.** Use the merge commit itself, after
    fetching:
 
@@ -55,8 +55,10 @@ first tag is not spent on it.
    ```
 
 4. **Watch the release workflow** in the repository's Actions tab. It:
-   1. refuses a tag that is not `vX.Y.Z`, is not on `main`, has no `CHANGELOG.md` section, or
-      whose image tag already exists, before building anything;
+   1. refuses a tag that is not `vX.Y.Z`, is not on `main`, is on a commit where CI has not
+      passed, has no `CHANGELOG.md` section, or whose image tag already exists, before building
+      anything. CI does not run again for the tag: the commit already passed it on `main`. If
+      the tag was pushed before main's CI finished, wait for it, then re-run the release;
    2. builds everything, signs it, pushes the image and uploads a **draft** release;
    3. checks the draft as a user would: downloads every file, checks the signature and every
       checksum, that all four archives and the four packages are there, the binary's
@@ -153,8 +155,8 @@ Releases happen when the maintainer chooses, with two exceptions that mean **rel
   govulncheck run opens an issue titled *govulncheck: reachable vulnerability* when it can, and
   CI's `vulncheck` job fails. Reachable: merge the fix and release the next patch version. Not
   reachable: merge it with the next ordinary release.
-- **A fixable High or Critical vulnerability in the published image.** The weekly image scan
-  opens an issue titled *Image scan: fixable High/Critical in vX.Y.Z*. The image's Debian packages
+- **A fixable High or Critical vulnerability in the published image's Debian packages.** The
+  weekly image scan (Debian packages only; the Go code is govulncheck's job) opens an issue titled *Image scan: fixable High/Critical in vX.Y.Z*. The image's Debian packages
   are installed at their current version when the image is built, so releasing the next patch
   version is the fix, even with no code change. The issue closes itself after a clean scan.
 
@@ -170,5 +172,6 @@ the maintainer, in the repository's settings on GitHub:
   version number cannot be reused even if the release is deleted. Drafts are not affected, which
   is why the workflow uploads a draft first and publishes it last.
 - **A tag ruleset for `v*`** (Settings, Rules, Rulesets, *New tag ruleset*): targets tags
-  matching `v*`, and turns on *Restrict updates*, *Restrict deletions* and *Block force pushes*,
-  so a version tag, once pushed, always names the same commit.
+  matching `v*`, with *Repository admin* on the bypass list, and turns on *Restrict creations*,
+  *Restrict updates*, *Restrict deletions* and *Block force pushes*, so only the maintainer
+  pushes a version tag and, once pushed, it always names the same commit.
