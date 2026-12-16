@@ -96,7 +96,8 @@ host.
   model.
 - [Operator guide](docs/operator-guide.md): runbooks, opening with *If this happens*.
 - [Reference](docs/reference/README.md): every command, file format and the API.
-- [Releasing](docs/releasing.md): how releases are made and how to check one.
+- [Releasing](docs/releasing.md): how releases are made and how to check one;
+  [Upgrading SOPS](docs/upgrading-sops.md), for the maintainer.
 - [History](docs/history/README.md): how Mintmark was designed and built.
 
 ## Versions
