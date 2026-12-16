@@ -156,8 +156,9 @@ and writes `<file>.accept` ([approval-format.md](approval-format.md)).
 Given a minted `rotation: forbidden` file that the working tree deletes (present at the base, gone
 here), it writes the deletion approval instead,
 `.mintmark/deleted/<minted_for>/<NAME>.delete`
-([deletion-approval-format.md](deletion-approval-format.md)). The base must name exactly one branch
-or remote-tracking branch; a short name that is also a tag is refused. When the local base branch
+([deletion-approval-format.md](deletion-approval-format.md)), and takes the file out of its folder's
+`mintmark.index`. A short base name must name exactly one branch
+or remote-tracking branch; a tag is named in full. When the local base branch
 is not the same commit as its upstream (or `refs/remotes/origin/<branch>`) as last fetched, a
 warning names both and the command goes on.
 

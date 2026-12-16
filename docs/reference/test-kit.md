@@ -136,7 +136,8 @@ step.
    digest, no network, read-only root) started with that `.env`, which prints `<NAME> present` for
    each name and never a value, and exits 1 naming the first one missing. The loop ends with
    "Done: minted, verified, rendered and deployed." Without Docker it prints "compose up skipped:
-   docker not found" after render and exits 0.
+   docker not found" (or "docker is installed but not running ...") after render and exits 0.
+   Compose's own progress goes to `loop-compose.log`, printed only if the service fails.
 
 A Go test runs the loop up to render (`TestKit_US8_Loop`); CI's `image` job runs it whole, with
 `compose up`, and again to show a second run mints nothing new.

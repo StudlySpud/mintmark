@@ -83,12 +83,18 @@ done
 echo "wrote $deploy/.env (mode $(stat -c %a "$deploy/.env" 2>/dev/null || stat -f %Lp "$deploy/.env"))"
 
 step "compose up"
-if ! command -v docker >/dev/null || ! docker info >/dev/null 2>&1; then
+if ! command -v docker >/dev/null; then
 	echo "compose up skipped: docker not found"
 	exit 0
 fi
+if ! docker info >/dev/null 2>&1; then
+	echo "compose up skipped: docker is installed but not running (or not usable by this user)"
+	exit 0
+fi
+# Compose's own progress goes to a file, shown only if the service fails.
+log=$kit/loop-compose.log
 ENV_FILE=$deploy/.env docker compose -f "$kit/loop-compose.yaml" -p "mintmark-kit-loop" up \
-	--abort-on-container-exit --exit-code-from demo --quiet-pull --no-color 2>/dev/null |
-	sed -n 's/^[^|]*| //p' || fail "compose up: the demo service failed (see above)"
+	--abort-on-container-exit --exit-code-from demo --quiet-pull --no-color 2>"$log" |
+	sed -n 's/^[^|]*| //p' || { cat "$log" >&2; fail "compose up: the demo service failed (see above)"; }
 docker compose -f "$kit/loop-compose.yaml" -p "mintmark-kit-loop" down --volumes >/dev/null 2>&1 || true
 echo "Done: minted, verified, rendered and deployed."

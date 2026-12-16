@@ -514,6 +514,11 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 		return report(io, Failed("writing %s: %v", out, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s\n", out)
+	// The deleted file's folder index still lists it: take it out, as every command that changes
+	// a folder keeps its index (F81; phase 9 review M1), so the runbook ends with verify passing.
+	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {
+		return report(io, Failed("%s was written, but the secrets index was not updated: %v; run mintmark index", out, err))
+	}
 	return ClosingVerify(io, repo, true)
 }
 

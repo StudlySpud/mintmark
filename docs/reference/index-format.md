@@ -1,8 +1,8 @@
 # The secrets index, `mintmark.index` (F81, check 11)
 
 One file per folder of secrets listing each secret file under it with its content hash, so a
-deploy tool that watches files sees a rotation. `mintmark index`, `mint`, `move`, `rekey` and
-`seal` keep it; `verify`'s check 11 checks it.
+deploy tool that watches files sees a rotation. `mintmark index`, `mint`, `move`, `rekey`,
+`seal` and `accept` (for a deletion) keep it; `verify`'s check 11 checks it.
 
 ```text
 myapp/MYAPP_DATA_KEY.env.sops 9f2c4b1a7e6d5c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1de41a
@@ -37,5 +37,6 @@ a backslash, a control or non-ASCII character) fails, naming the file and saying
 index, one is made in the same place relative to the files as the source's), `edit`, `seal`
 (a newly sealed file joins its index), `rekey` (a dotenv file's hash leaves out its recipients,
 so its line does not change; a re-keyed file of another format has a new whole-file hash, so its
-line does), `seal --minted` (no change: same content). Each prints `updated <index>` for an index
+line does), `seal --minted` (no change: same content), `accept` for a deleted forbidden secret
+(the deleted file leaves its index). Each prints `updated <index>` for an index
 it changed.

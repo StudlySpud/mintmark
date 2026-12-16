@@ -408,7 +408,7 @@ that, CI checks everything against the keys the base branch holds.
    them against the operator key on the base branch, and passes.
 
 5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
-   (the base named in full: a short name that also names a tag is refused as ambiguous), with a `CODEOWNERS` rule
+   (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
    naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
@@ -512,9 +512,27 @@ policy: [Updating the minter after a re-key](#updating-the-minter-after-a-re-key
 
 ### On the host itself
 
-Once the change above is merged, set the host up to deploy. You need `mintmark` and `sops` on the
-host at the pinned versions (`scripts/install-tools.sh` in the Mintmark repository installs
-`sops`), `git`, and the host's age key where `sops` finds it (`SOPS_AGE_KEY_FILE`).
+Once the change above is merged, set the host up to deploy. You need on the host:
+
+- **`mintmark`.** Until release binaries are published, build it from the source on any machine
+  with Go and copy it over (`GOARCH=arm64` for an ARM host):
+
+  ```bash
+  git clone https://github.com/StudlySpud/mintmark && cd mintmark
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o mintmark ./cmd/mintmark
+  scp mintmark scripts/install-tools.sh app-host-03:
+  ```
+
+  Then, on the host: `sudo install -m 0755 ~/mintmark /usr/local/bin/mintmark`.
+- **`sops` at the pinned version:** `sudo ~/install-tools.sh --sops-only` installs it into
+  `/usr/local/bin`, checked against its pinned checksum (it needs `curl`). For Komodo, give
+  `--prefix /opt/mintmark/bin` and install `mintmark` there too ([With Komodo](#deploying-with-render)).
+- **`git`**, from the system's packages.
+- **The host's age key** where `sops` finds it: `SOPS_AGE_KEY_FILE` set to its path in the
+  environment `render` runs in.
+- **The deploy user:** the user that runs `render` and Docker Compose on every deploy (the same
+  one, since the `.env` is readable only by it). For Komodo it is the user Periphery runs as,
+  root unless you changed it.
 
 1. **Pin the minter's key**, checking its fingerprint against `mintmark signing-key show` run on
    the minter's own host (by hand, never from the repository):
@@ -537,10 +555,13 @@ host at the pinned versions (`scripts/install-tools.sh` in the Mintmark reposito
 3. **Start the ledger** with the first render, run once by hand with `--init-ledger`:
 
    ```bash
-   cd /srv/infra   # the host's checkout of the repository
-   sudo mkdir -p -m 0700 /var/lib/mintmark
+   sudo install -d -m 0700 -o deploy -g deploy /var/lib/mintmark   # deploy: the deploy user
+   cd /srv/infra   # the host's checkout of the repository, as the deploy user
    mintmark render --dir hosts/app-host-03 --service myapp --out /srv/myapp/.env --init-ledger
    ```
+
+   The ledger's folder belongs to the deploy user, mode `0700`: every deploy takes its lock and
+   writes the ledger there. With Komodo, do it as in [With Komodo](#deploying-with-render) instead.
 
    Never put `--init-ledger` in the deploy command: a ledger that goes missing later must stop the
    deploy, not start again silently.
@@ -572,16 +593,57 @@ configuration: see [A deploy was refused](#a-deploy-was-refused).
   secrets.
 - **Run `render` as the same user as Compose.** The `.env` belongs to whoever runs `render`, with
   mode `0600`, so Compose must run as that user to read it.
-- **Keep `--out` outside the checkout**, or ignored by Git with a `.env*` line in `.gitignore`
-  (the temporary file `render` writes beside it is ignored too). `render` refuses an `--out` that
-  Git would commit.
+- **Keep `--out` outside the checkout**, or ignored by Git: add its name, and `*.mintmark-tmp-*`
+  for the temporary file `render` writes beside it, to the repository's `.gitignore`. `render`
+  refuses an `--out` that Git would commit.
 
-**With Komodo:** make `mintmark` and `sops` available inside the Periphery container (bind-mount
-`/opt/mintmark/bin`, `/etc/mintmark` read-only, `/var/lib/mintmark` and the host's age key, and set
-`SOPS_AGE_KEY_FILE`), then set the stack's pre-deploy command to `mintmark render --dir . --out
-.env` run in the host's or the app's folder. Track `secrets/mintmark.index` and `.env.sops` in the
-stack's configuration files, so a newly minted or rotated secret redeploys the stack. A non-zero
-exit stops the deploy.
+**With Komodo:** `render` runs as each stack's pre-deploy command, inside the Periphery container,
+so everything it needs goes into that container. One stack per app, its compose file in the app's
+own folder below the host's folder (for example `hosts/app-host-01/myapp/compose.yaml`, run
+directory `hosts/app-host-01/myapp`).
+
+1. **On the host,** as root: put `mintmark` and `sops` in `/opt/mintmark/bin` (above, with
+   `--prefix /opt/mintmark/bin`), pin the keys into `/etc/mintmark` (steps 1 and 2 of
+   [On the host itself](#on-the-host-itself), running `/opt/mintmark/bin/mintmark`), and make
+   the ledger's folder with `sudo install -d -m 0700 /var/lib/mintmark` (Periphery runs as root;
+   use `-o` with its user if you changed that).
+2. **In the Periphery container's compose entry,** add:
+
+   ```yaml
+   volumes:
+     - /opt/mintmark/bin:/opt/mintmark/bin:ro        # mintmark and sops
+     - /etc/mintmark:/etc/mintmark:ro                # the pinned minter and operator keys
+     - /var/lib/mintmark:/var/lib/mintmark           # the ledger, which must persist
+     - /etc/age/host.key:/etc/age/host.key:ro        # the host's age key
+   environment:
+     PATH: /opt/mintmark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+     SOPS_AGE_KEY_FILE: /etc/age/host.key
+   ```
+
+   `PATH` matters: `render` runs `sops` and `git` by name. Periphery's image has `git` already
+   (check with `docker exec <periphery container> git --version`). Redeploy Periphery.
+3. **In the repository,** add to `.gitignore`: `mintmark.env` and `*.mintmark-tmp-*`.
+4. **In each stack's configuration:**
+   - pre-deploy command, run in the run directory:
+     `mintmark render --dir .. --service myapp --out mintmark.env` (`--dir` is the host's folder;
+     `--service` keeps other apps' secrets out; add `--include ../.env.sops` only if this app needs
+     the host's hand-written secrets);
+   - additional env file `mintmark.env`, with tracking turned off (Komodo passes it to Compose with
+     `--env-file`; it keeps its own `.env` for the stack's Environment, so do not write to `.env`);
+   - config files to track: `../secrets/mintmark.index` (and `../.env.sops` if included), so a
+     newly minted or rotated secret redeploys the stack.
+5. **Start the ledger:** deploy the stack once. Its pre-deploy step fails saying the host has no
+   ledger, which is expected (nothing is started). Komodo has now cloned the repository, so run
+   the first render once by hand in that folder (inside the container, by default
+   `/etc/komodo/stacks/<stack name>/<run directory>`):
+
+   ```bash
+   docker exec -w /etc/komodo/stacks/myapp/hosts/app-host-01/myapp <periphery container> \
+     mintmark render --dir .. --service myapp --out mintmark.env --init-ledger
+   ```
+
+   Then deploy again. A non-zero exit from render stops every later deploy, leaving the running
+   containers as they were: see [A deploy was refused](#a-deploy-was-refused).
 
 **With a plain shell script or cron job:** `git pull --ff-only`, then the two commands above, and
 stop on the first failure (`set -e`).
@@ -627,7 +689,7 @@ Re-minting a forbidden secret under a **new name** is a new secret, not a rotati
 refused, and the app's configuration change to the new name shows in review.
 
 **If it fails halfway:** `ledger accept` changes nothing until you answer yes, and nothing after
-that but one pending acceptance. Running it again shows what is pending.
+that but one pending acceptance. `mintmark ledger show` lists what is pending.
 
 ## Rebuilding a host
 
@@ -653,7 +715,7 @@ it leaked, rotate the secrets it could read (F67).
 
 **On the host:** a rebuilt host has no ledger. Pin the keys again and run the first render with
 `--init-ledger`, as in [On the host itself](#on-the-host-itself). If you restored
-`/var/lib/mintmark` from a backup, render without it: secrets rotated since the backup show as
+`/var/lib/mintmark` from a backup, render without `--init-ledger`: secrets rotated since the backup show as
 rotated, and a forbidden one that changed is refused as usual.
 
 **If it fails halfway:** run `mintmark rekey` again. For a sealed YAML, JSON or INI file
@@ -1297,8 +1359,10 @@ without your signed approval. Secrets marked `rotation: allowed` need nothing: d
    ```
 
    It sees the file is gone here but present on `main`, shows the secret and its content hash,
-   and writes `.mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete`, signed by you.
-3. Commit the deletion and the `.delete` file together, and merge.
+   writes `.mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete`, signed by you, takes the file out
+   of its folder's `mintmark.index` (`updated ...`), and ends with `verify` passing. Without
+   `--reason` on a terminal it asks for one, and it asks before writing (`--yes` skips that).
+3. Commit the deletion, the `.delete` file and the index together (`git add -A`), and merge.
 4. **Let every host that held the secret deploy the change.** Each one marks the secret retired
    in its ledger.
 5. **Only then**, if you want to reuse the name, mint it again in a later change. A host that sees
@@ -1312,8 +1376,8 @@ without your signed approval. Secrets marked `rotation: allowed` need nothing: d
 secret has deployed it. A new or rebuilt host never needs one. A host that missed it fails safe:
 it refuses a later reuse of the name, naming the approval and `mintmark ledger accept`.
 
-**If it fails halfway:** run `mintmark accept` again; with nothing changed it says there is
-nothing new to approve.
+**If it fails halfway:** run `mintmark accept` again. It writes a fresh approval in place of the
+old one; commit the latest.
 
 ## Reusing a name a secret moved away from
 

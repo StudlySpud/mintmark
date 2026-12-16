@@ -355,3 +355,30 @@ func TestAccept_Review7_L1_FolderGone(t *testing.T) {
 		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
 	}
 }
+
+// TestAccept_Review9_M1_DeletionKeepsIndex: the operator guide's deletion runbook, followed as
+// written in a repository with a secrets index: delete the file and its receipt, run accept,
+// and it ends with exit 0, the index no longer listing the file, and verify --base passing.
+func TestAccept_Review9_M1_DeletionKeepsIndex(t *testing.T) {
+	const ix = "hosts/app-host-01/secrets/mintmark.index"
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	wantCode(t, r.index(t, "hosts/app-host-01/secrets"), exitOK, "index")
+	r.Commit("base")
+	r.Branch("change")
+	for _, p := range []string{acceptSecret, acceptSecret + ".mint"} {
+		if err := os.Remove(r.Path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 || !strings.Contains(res.stdout, "updated "+ix) {
+		t.Fatalf("accept: exit %d, want 0 and %q:\n%s%s", res.code, "updated "+ix, res.stdout, res.stderr)
+	}
+	if _, listed := r.indexLines(t, ix)["myapp/MYAPP_DATA_KEY.env.sops"]; listed {
+		t.Error("the index still lists the deleted file")
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "refs/heads/main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+}

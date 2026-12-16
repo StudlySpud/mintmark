@@ -253,8 +253,9 @@ To mint by hand instead:
 MINTMARK_TOKEN=$(cat ~/mintmark-kit/minter/token) mintmark mint --server http://127.0.0.1:8787 \
   --repo ~/mintmark-kit/repo --host app-host-01 --service myapp \
   --secret MYAPP_JWT_SECRET:base64 --rotation allowed
-``` `container.sh up` runs the same minter in
-its hardened container. The [operator guide](docs/operator-guide.md) has a runbook for every
+```
+
+`container.sh up` runs the same minter in its hardened container. The [operator guide](docs/operator-guide.md) has a runbook for every
 operator task, and each can be followed against the kit.
 
 ## Running the minter
@@ -361,31 +362,26 @@ check its fingerprint, `mintmark trust add-operator` pins yours, and the first r
 [A deploy was refused](docs/operator-guide.md#a-deploy-was-refused) the two ways through a
 deliberate change (an approval in the repository, or `mintmark ledger accept` on the host).
 
-**With Komodo:**
+**With Komodo:** one stack per app, its compose file in the app's folder below the host's folder
+(run directory `hosts/app-host-01/myapp`). Each stack's pre-deploy command, run in the run
+directory, is
 
-1. Keep `mintmark` and `sops` at pinned versions on the host, and bind-mount them into the
-   Periphery container with the host's state:
+```bash
+mintmark render --dir .. --service myapp --out mintmark.env
+```
 
-   ```yaml
-   # added to the Periphery container's compose entry
-   volumes:
-     - /opt/mintmark/bin:/opt/mintmark/bin:ro        # mintmark and sops
-     - /etc/mintmark:/etc/mintmark:ro                # the pinned minter and operator keys
-     - /var/lib/mintmark:/var/lib/mintmark           # the ledger, which must persist
-     - /etc/age/host.key:/etc/age/host.key:ro        # the host's age key
-   environment:
-     SOPS_AGE_KEY_FILE: /etc/age/host.key
-   ```
-
-2. Set each stack's **pre-deploy command** to
-   `/opt/mintmark/bin/mintmark render --dir . --out .env`, run in the stack's folder (one folder
-   per app, so each `.env` holds only its app's secrets).
-3. Add `secrets/mintmark.index` and `.env.sops` to the stack's **tracked files**, so a newly
-   minted or rotated secret redeploys it.
+`--dir` is the host's folder and `--service` keeps other apps' secrets out. Add `mintmark.env` as
+an additional env file with tracking off (Komodo keeps its own `.env` for the stack's
+Environment), track `../secrets/mintmark.index` so a new or rotated secret redeploys the stack,
+and list `mintmark.env` and `*.mintmark-tmp-*` in `.gitignore`. `mintmark`, `sops` (on `PATH`),
+the pinned keys, the ledger and the host's age key are mounted into the Periphery container; the
+operator guide's [Deploying with render](docs/operator-guide.md#deploying-with-render) has the
+mounts and every step, including starting the ledger.
 
 **With any other tool** (a shell script, cron, Ansible): `git pull --ff-only`, `mintmark render`,
 then `docker compose up -d`, stopping at the first failure. Run `render` as the same user as
-Compose, and keep `--out` outside the checkout or ignored by Git (`.env*` in `.gitignore`).
+Compose, and keep `--out` outside the checkout or ignored by Git (its name and `*.mintmark-tmp-*` in
+`.gitignore`).
 
 ## Please read before relying on it
 

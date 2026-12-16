@@ -538,7 +538,7 @@ func TestKit_US8_Loop(t *testing.T) {
 			t.Errorf("the loop did not say %q:\n%s", want, loopOut)
 		}
 	}
-	if !strings.Contains(loopOut, "compose up skipped: docker not found") && !strings.Contains(loopOut, "Done: minted, verified, rendered and deployed.") {
+	if !strings.Contains(loopOut, "compose up skipped: docker") && !strings.Contains(loopOut, "Done: minted, verified, rendered and deployed.") {
 		t.Errorf("the loop neither deployed nor said why not:\n%s", loopOut)
 	}
 	host := filepath.Join(dir, "hosts", "app-host-01")

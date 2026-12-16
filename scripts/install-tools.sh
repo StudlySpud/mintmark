@@ -6,11 +6,15 @@
 # Claude cloud environment for this repository.
 #
 #   scripts/install-tools.sh [--prefix DIR] [--link-go]
+#   scripts/install-tools.sh --sops-only [--prefix DIR]
 #
 # DIR defaults to /usr/local/bin as root, otherwise ~/.local/bin; it must be on PATH.
 # --link-go also links `go` and `gofmt` from the Go toolchain go.mod pins into DIR, for machines
 # whose own Go is older (govulncheck must run with the Go it was built with). DIR must then come
 # before the older Go on PATH.
+# --sops-only installs only sops, at its pinned version and checksum: what a deploy host needs
+# beside mintmark for `mintmark render` (no Go there, so no govulncheck); for a Komodo Periphery
+# container, give the folder bind-mounted into it, e.g. --prefix /opt/mintmark/bin.
 # Linux on amd64 or arm64 only. Safe to run again: a tool already at its pinned version is kept.
 #
 # Every download is checked against a SHA-256 pinned here. When Renovate raises a version, CI
@@ -42,6 +46,7 @@ die() { echo "install-tools: $*" >&2; exit 1; }
 
 prefix=""
 link_go=false
+sops_only=false
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--prefix)
@@ -53,9 +58,14 @@ while [ $# -gt 0 ]; do
 		link_go=true
 		shift
 		;;
+	--sops-only)
+		sops_only=true
+		shift
+		;;
 	*) die "unknown argument: $1" ;;
 	esac
 done
+! { $sops_only && $link_go; } || die "--link-go is for a development machine, not with --sops-only"
 if [ -z "$prefix" ]; then
 	if [ "$(id -u)" -eq 0 ]; then prefix=/usr/local/bin; else prefix=$HOME/.local/bin; fi
 fi
@@ -93,6 +103,14 @@ else
 		"$work/sops" "$sops_sha256"
 	install -m 0755 "$work/sops" "$prefix/sops"
 	echo "installed sops $SOPS_VERSION"
+fi
+
+if $sops_only; then
+	case ":$PATH:" in
+	*":$prefix:"*) ;;
+	*) echo "note: $prefix is not on PATH; mintmark render runs sops by name, so add it to PATH" ;;
+	esac
+	exit 0
 fi
 
 # age and age-keygen
