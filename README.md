@@ -38,6 +38,11 @@ The constraints are not negotiable:
 4. **Git stays the source of truth.** A host can still be rebuilt from the repository and its
    private key.
 
+These hold for an agent whose only access is a minting token, such as a cloud agent. An agent that
+runs as you, where your operator key or age identity can be reached, has your powers, not an
+agent's: keep agents apart from those keys ([how](docs/install/workstation.md#keep-agents-away-from-your-keys)).
+Hardware key recommended.
+
 ## How it meets them
 
 - **It writes a new file rather than editing one.** Adding a value to an existing SOPS file needs
