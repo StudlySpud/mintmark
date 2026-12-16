@@ -6,7 +6,7 @@
 |---|---|
 | tag | `vMAJOR.MINOR.PATCH`, on `main`; created only by the operator |
 | state | `draft` (assets uploading, checks running) → `published` (pre-release below 1.0.0); a part-failed run stays `draft` |
-| archives | `mintmark_<version-without-v>_<os>_<arch>.tar.gz` (`.zip` on Windows) for os in linux, darwin, windows and arch in amd64, arm64 |
+| archives | `mintmark_<version-without-v>_<os>_<arch>.tar.gz` for os in linux, darwin (no Windows) and arch in amd64, arm64 |
 | packages | `.deb` and `.rpm` for linux amd64 and arm64 |
 | sboms | one SPDX JSON per archive |
 | checksums.txt | SHA-256 of every archive, package and SBOM |

@@ -30,7 +30,7 @@ commit: GoReleaser v2 (with nFPM and Syft), cosign v3, Trivy, gitleaks, `sigstor
 **Testing**: `go test ./...` (with `-short` for quick runs), `internal/archtest` for repository rules,
 a local `goreleaser release --snapshot --clean` for the release config, the test kit loop
 
-**Target Platform**: binaries for Linux, macOS, Windows on amd64 and arm64; image linux/amd64 and
+**Target Platform**: binaries for Linux and macOS on amd64 and arm64 (Windows under WSL); image linux/amd64 and
 linux/arm64; the Action on Linux and macOS runners
 
 **Project Type**: CLI and service (one binary), plus release engineering and documentation

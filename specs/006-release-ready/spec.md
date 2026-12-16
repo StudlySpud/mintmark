@@ -63,6 +63,9 @@ frozen, so the frozen record and the as-built documentation agree.
   checkout, should `mintmark mint` refuse or warn (#41)? → A: Refuse before contacting the minter,
   naming the existing file and the fix (a new name mapped in compose, per the operator guide).
   `--replace` is unaffected.
+- Q: The code does not build for Windows (it relies on Unix file locking and permission checks).
+  Ship v0.1.0 for Linux and macOS only? → A: Yes. Windows users run it under WSL; native Windows
+  support is a later issue. Product spec N26 is revised to match.
 - Q: When should a pending hand acceptance in the host ledger stop counting if it is never used
   (#40)? → A: The next render whose scope covers that secret and does not find the accepted
   content drops it. No time-based expiry.
@@ -93,7 +96,7 @@ the image tag and both signatures check out with the commands the install guides
 **Acceptance Scenarios**:
 
 1. **Given** a tag `v0.1.0` pushed to `main`, **When** the release workflow finishes, **Then** the
-   release holds an archive for each of Linux, macOS and Windows on amd64 and arm64, a checksums
+   release holds an archive for each of Linux and macOS on amd64 and arm64, a checksums
    file covering every artefact, a signature and certificate for that file, an SBOM, `.deb` and
    `.rpm` packages, and notes from the changelog's section for that version, and is marked
    pre-release.
@@ -354,7 +357,7 @@ recorded; `v0.1.0` exists and installs.
   version` and `mintmark --version`, with `--json` for the first; a build without release
   information MUST say so rather than invent a version (N26).
 - **FR-002**: Pushing a semantic-version tag on `main` MUST produce, with no further manual step,
-  a published release containing: archives for Linux, macOS and Windows on amd64 and arm64; a
+  a published release containing: archives for Linux and macOS on amd64 and arm64 (no Windows: clarified 2026-12-16); a
   SHA-256 checksums file; a keyless signature and certificate for that file; an SBOM; `.deb` and
   `.rpm` packages; and release notes taken from the changelog's section for that version
   (N10, N26, section 13).

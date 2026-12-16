@@ -2018,8 +2018,9 @@ services:
   could otherwise be written to disk; and that root on the minter's host can read its memory,
   so the host is locked down like any machine holding credentials.
 - **N26 (must). The binary installs as an ordinary command,** runnable from any directory:
-  - each release publishes prebuilt binaries for Linux, macOS and Windows (amd64 and arm64),
-    with SHA-256 checksums and signatures;
+  - each release publishes prebuilt binaries for Linux and macOS (amd64 and arm64), with SHA-256
+    checksums and signatures. Not Windows: the code relies on Unix file locking and permission
+    checks, so Windows users run it under WSL (decided in milestone 7);
   - `go install github.com/<owner>/mintmark/cmd/mintmark@<version>` works for anyone with Go;
   - CI verifies with a ready-made GitHub Action that downloads an exact release and checks its
     signature before running `verify --base`; any other CI system downloads and checks the
@@ -2820,7 +2821,8 @@ own changes are in `CHANGELOG.md`.
 - **Milestone 7 (2026-12-16), the last revision before this spec is frozen**: the minter's image
   is no longer offered as a CI tool, since `verify` needs Git and the image carries none; CI uses
   a GitHub Action that checks the release's signature, or the downloaded binary (N26).
-  `mintmark version` (N26). `verify --staged` judges Git's index, for pre-commit hooks (F14,
+  `mintmark version`, and binaries for Linux and macOS only, with Windows under WSL (N26).
+  `verify --staged` judges Git's index, for pre-commit hooks (F14,
   issue #11). A hand acceptance the next deploy does not use is dropped (F73, issue #40). The
   client refuses an identity the checkout already holds (F52, issue #41). Releases below 1.0.0
   are pre-releases while the repository is private; 1.0.0 goes public. From the freeze,
