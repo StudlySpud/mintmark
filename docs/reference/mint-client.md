@@ -37,6 +37,22 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
    the paths taken from the checkout's own `.mintmark/policy.yaml` template when it has one
    (unsigned is fine: this only saves a wasted mint). The minter's answer is checked again at
    step 6, so a checkout without a policy is still protected (exit 2, nothing written).
+   Then, `--replace` or not, refuse (exit 2, nothing sent, `error.code` `identity_exists`) a
+   secret whose identity is taken: a receipt anywhere in the checkout (the files Git would
+   commit) that was minted for this host under this name, other than the file this request writes.
+   That is a secret moved to another folder, such as a service moved to another host: minting the
+   name again would make a second secret with the same identity, which `verify` refuses. The
+   message names the file, and the fix is a new name mapped in compose
+   (docs/operator-guide.md, "Reusing a name a secret moved away from"):
+
+   ```text
+   mintmark mint: MYAPP_DATA_KEY already exists for app-host-01 in hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops (moved there)
+     hint: choose a new name and map it in compose: see docs/operator-guide.md, "Reusing a name a secret moved away from"
+     nothing was sent to the minter
+   ```
+
+   A receipt that does not parse is left to `verify`. Without a checkout policy only a plain
+   mint (no `--replace`, not a dry run) is refused here.
 3. `POST /v1/mint` (one request; no retry). Network failure, TLS failure, a redirect, or a
    response that is not the API's JSON: exit 4.
 4. A `4xx`/`5xx` with the API's error body: print its `error` and `detail` (filtered to
@@ -97,7 +113,8 @@ Errors (stderr): `mintmark mint: <what was wrong>` then `  hint: <what to do>`.
 `minted`, `dry_run`, `refused`, `invalid`, `bad_response`, `unreachable`, `written_incomplete`;
 on `bad_response` `error.code` names the failed check, on `written_incomplete` the step
 (`rename` or `index`);
-`error` is `null` or `{"code":"...","detail":"...","hint":"..."}`.
+`error` is `null` or `{"code":"...","detail":"...","hint":"..."}`; with `identity_exists` it also
+has `path` (the existing secret file) and `name`.
 
 `--list-hosts`: each host, its path template, then the loaded policy's and `.sops.yaml`'s SHA-256
 and signer. `--list-types`: each type with its size bounds and default. Both with `--json`.

@@ -62,6 +62,8 @@ its own message (`docs/operator-guide.md, "<runbook>"`).
 - `403 host_not_permitted`: the token does not cover that host, or the host's `.sops.yaml` rule
   does not fit: [Issuing a token](#issuing-a-token), [Adding a host](#adding-a-host).
 - `503 not_ready`: see *The minter* below.
+- "already exists for <host> in <file> (moved there)": the name belongs to a secret that moved:
+  [Reusing a name a secret moved away from](#reusing-a-name-a-secret-moved-away-from).
 - CI refuses what the minter just minted, after a re-key:
   [Updating the minter after a re-key](#updating-the-minter-after-a-re-key).
 
@@ -1180,8 +1182,9 @@ and you want a new secret for the host it left.
 signed by the minter: the host it was first made for, and its name. Moving it changes where it
 lives, not that signed record, so after `myapp` moves from app-host-01 to app-host-02 its
 `MYAPP_DATA_KEY` is still "made for app-host-01". A new `MYAPP_DATA_KEY` for app-host-01 would
-be a second secret with the same identity, and CI refuses it ("two receipts ... have the same
-minted_for and name") before any host sees it. Nobody can re-sign the old receipt to say
+be a second secret with the same identity: `mintmark mint` refuses it before asking the minter
+("MYAPP_DATA_KEY already exists for app-host-01 in ... (moved there)"), and CI refuses one made
+another way ("two receipts ... have the same minted_for and name") before any host sees it. Nobody can re-sign the old receipt to say
 otherwise, so this holds while the moved secret exists.
 
 The app does not have to change: Compose maps a secret to the name the app reads. Mint the new

@@ -128,7 +128,7 @@ Plain `mintmark verify` skips the rotation check, so always give `--base`.
 | Exit | Meaning | What to do |
 |---|---|---|
 | 1 | The minter refused | `400`: fix the field it names (see `--list-types`). `401`: the token is missing or invalid: tell the operator. `403 host_not_permitted`: this token may not mint for that host: check `--list-hosts`, then tell the operator. `429`: wait a minute. `503 not_ready`: tell the operator. |
-| 2 | Invalid input, nothing sent | Fix the flag it names. A file already exists: the secret is minted already; use it, or `--replace` only if you were asked to rotate it. |
+| 2 | Invalid input, nothing sent | Fix the flag it names. A file already exists: the secret is minted already; use it, or `--replace` only if you were asked to rotate it. "already exists ... (moved there)": the name belongs to a secret that moved; mint a new name with the service's prefix and map it in compose. |
 | 3 | The answer failed a check, nothing written | Do not retry in a loop. Tell the operator: the minter may be out of date, or something changed its answer. |
 | 4 | Could not reach the minter | Check `MINTMARK_URL` is set; tell the operator if it still fails. |
 | 5 | Files written, run not finished | Run `mintmark index`, then `mintmark verify`. Commit only if verify passes; otherwise tell the operator, with the files it listed. |

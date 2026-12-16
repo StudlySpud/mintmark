@@ -23,5 +23,8 @@ mintmark mint: MYAPP_DATA_KEY already exists for app-host-01 in hosts/app-host-0
   hint: choose a new name and map it in compose: see docs/operator-guide.md, "Reusing a name a secret moved away from"
 ```
 
-JSON: `{"result":"invalid","failure":{"check":"identity_exists","path":...,"name":...}}`. Receipts that
+JSON: `{"result":"invalid","failure":{"check":"identity_exists","path":...,"name":...}}`. (As built,
+in mint's own JSON shape: `{"result":"invalid","error":{"code":"identity_exists","detail":...,"hint":...,"path":...,"name":...}}`.
+The file the request itself writes stays the existing "already exists" check's: refused without
+`--replace`, "would replace" in a dry run. A dry run is refused like a mint.) Receipts that
 cannot be parsed are left to `verify` (not an error here).
