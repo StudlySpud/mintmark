@@ -126,8 +126,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). Please do not open a 
 
 ## Contributing
 
-Issues are welcome. Pull requests may or may not be accepted; it is a personal project. See
-[AGENTS.md](AGENTS.md) for how the project is built and the rules any change must keep.
+Issues are welcome; pull requests are considered case by case, after a talk in an issue. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
