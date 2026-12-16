@@ -48,6 +48,9 @@ fi
 suid() { docker run "${plat[@]}" --rm --user 0 --entrypoint /usr/bin/find "$1" / -xdev -perm /6000 -type f; }
 base=$(sed -n 's/^FROM \(debian:[^ ]*\).*/\1/p' Dockerfile)
 [ -n "$base" ] || { echo "no Debian base in the Dockerfile"; exit 1; }
+# Pulled by the Docker daemon, not BuildKit, so through Google's Docker Hub mirror here too:
+# Docker Hub limits anonymous pulls from shared CI runners. Pinned by digest, so the same image.
+base="mirror.gcr.io/library/$base"
 [ -n "$(suid "$base")" ] || { echo "control: find saw no setuid files in $base"; exit 1; }
 left=$(suid "$image")
 [ -z "$left" ] || { echo "setuid or setgid files remain:"; echo "$left"; exit 1; }
