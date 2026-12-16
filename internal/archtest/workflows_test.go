@@ -296,6 +296,7 @@ func TestWorkflows_CISkipsOnlyFilesNoTestReads(t *testing.T) {
 		"internal/serve/serve.go": "code", "docs/operator-guide.md": "testdocs", "README.md": "testdocs",
 		"specs/003-serve-mint-tokens/quickstart.md": "testdocs", "specs/004-serve-hardening-ops/spec.md": "",
 		"CHANGELOG.md": "", ".github/workflows/ci.yml": "code", "examples/local/setup.sh": "code",
+		"skills/mintmark/SKILL.md": "testdocs", "examples/integration/README.md": "testdocs",
 	} {
 		got := ""
 		if matches(filters["code"], p) {
