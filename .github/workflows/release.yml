@@ -106,6 +106,9 @@ jobs:
           go-version-file: go.mod
           cache: false # a release builds from nothing
 
+      - name: Docker Hub images through Google's mirror (Docker Hub rate-limits shared runners)
+        run: sudo scripts/docker-hub-mirror.sh
+
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           # The image the action would pull as "latest" and run privileged, pinned (Renovate raises
