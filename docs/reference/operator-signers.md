@@ -1,6 +1,6 @@
 # Operator signers: files, data directory and key types
 
-Where operator **public** keys are trusted (F40, F43, F58, F70) and how each place is read and
+Where operator **public** keys are trusted and how each place is read and
 written. No private key is ever stored, read or accepted in any of them.
 
 ## The three places, one format
@@ -14,7 +14,7 @@ written. No private key is ever stored, read or accepted in any of them.
 All three are the `allowed_signers` subset of milestone 2
 ([allowed-signers.md](allowed-signers.md)), parsed by the
 same code. Each file is a **trust file**: in the repository it changes only in a change of its
-own, merged by the operator (F59); a change to it is never covered by the signed-file exception.
+own, merged by the operator; a change to it is never covered by the signed-file exception.
 
 ## Entries Mintmark writes
 
@@ -23,18 +23,18 @@ operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintma
 ```
 
 - Principal: `operator` unless `--name <name>` (`^[a-z0-9][a-z0-9.-]{0,62}$`). It is the
-  operator's **name** (F85): seals and approvals carry it (`sealed_by`, `accepted_by`) and must
+  operator's **name**: seals and approvals carry it (`sealed_by`, `accepted_by`) and must
   match it, and the commands print it for the policy's and `.sops.yaml`'s signatures. Give each
   person their own name, and each of one person's keys the same name.
 - The `namespaces` option lists the operator namespaces (the deletion approval's `mintmark-delete/v1` and the minted-file seal's `mintmark-seal-minted/v1`), so the entry can never vouch for a
   receipt (`mintmark/v1`), in Mintmark or in a hand check.
-- `valid-after` / `valid-before` are added by hand by the operator, for retiring a key (F70).
+- `valid-after` / `valid-before` are added by hand by the operator, for retiring a key.
   Seals and approvals are judged at their signed time; the policy and `.sops.yaml` at the current
   time.
 
 ## Key types
 
-Exactly three, wherever an operator key is added or a signature by one is checked (F39):
+Exactly three, wherever an operator key is added or a signature by one is checked:
 
 | Type | Made with |
 |---|---|
@@ -63,7 +63,7 @@ see the other file, so this check sits in `verify`; the runbooks say to keep the
 - Atomic: written to a temporary file in the same directory, synced, renamed over the old one.
   Mode `0644` for a new file; an existing file keeps its mode.
 - Every existing line is kept byte for byte; an entry is appended or removed whole.
-- A file the parser rejects is never rewritten: the command fails naming the line (N3).
+- A file the parser rejects is never rewritten: the command fails naming the line.
 - Adding a key already present (same key, whatever the comment) changes nothing and says so.
 - Input refused without echoing it: anything containing `PRIVATE KEY` or starting `-----BEGIN`,
   more than one line, more than one key, an options field, or an unknown type.

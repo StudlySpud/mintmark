@@ -1,4 +1,4 @@
-# The host ledger, `ledger.json` (F73)
+# The host ledger, `ledger.json`
 
 What a deploy host remembers between deploys, so that a forbidden secret cannot change and no
 secret can roll back without someone noticing. Replaceable state: `render --init-ledger` starts a

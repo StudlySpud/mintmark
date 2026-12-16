@@ -1,4 +1,4 @@
-# The deploy step, `mintmark render` (F71, F73)
+# The deploy step, `mintmark render`
 
 What a deploy host runs before starting its services: the checks it repeats against the keys pinned
 on the host, the host ledger ([ledger-format.md](ledger-format.md)), the `.env` it writes, and
@@ -80,7 +80,7 @@ entry this run retired ("<NAME>  retired by its deletion approval: the name is f
 "files":[...],"retired":[...],"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`.
 Never a value.
 
-## `mintmark ledger accept` (F73 break glass)
+## `mintmark ledger accept` (break glass)
 
 ```text
 mintmark ledger accept --dir <folder> [--service <service> [--include <file> ...]]

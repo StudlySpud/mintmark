@@ -1,6 +1,6 @@
 # `allowed_signers`
 
-The file that lists the minter's public keys and the names they sign under (F33, F58, F84). Operators write it by hand, so every rule is stated here. It is a strict subset of
+The file that lists the minter's public keys and the names they sign under. Operators write it by hand, so every rule is stated here. It is a strict subset of
 OpenSSH's format (`ssh-keygen(1)`, ALLOWED SIGNERS): a file this verifier accepts, `ssh-keygen -Y
 verify` reads the same way, so the hand check in [receipt-format.md](receipt-format.md) gives the
 same answer.
@@ -29,7 +29,7 @@ endings.
 ### Principals
 
 Comma-separated minter names, for example `mint-01` or `mint-01,mint-old`. A receipt verifies
-only through an entry that lists its `minted_by` exactly (F84). Refused: an empty name, double
+only through an entry that lists its `minted_by` exactly. Refused: an empty name, double
 quotes, and the pattern characters `*`, `?` and `!` (a pattern would let one entry vouch for any
 name).
 
@@ -42,7 +42,7 @@ quotes):
 |---|---|
 | `namespaces="mintmark/v1"` | Signature namespaces the key may sign in; comma-separated, no patterns. If present, it must include `mintmark/v1` for receipts to verify. `signing-key show` prints it |
 | `valid-after="<time>"` | The key signs nothing minted before this time |
-| `valid-before="<time>"` | The key signs nothing minted after this time; used to retire a key (F34) |
+| `valid-before="<time>"` | The key signs nothing minted after this time; used to retire a key |
 
 `<time>` is `YYYYMMDD`, `YYYYMMDDHHMM` or `YYYYMMDDHHMMSS`, followed by `Z`: always UTC.
 OpenSSH reads a time without `Z` in the machine's local time zone, so it is refused here: the
@@ -65,7 +65,7 @@ base64 key must decode to a key of that type.
   `valid-before` does not stop them. Every receipt the key signed then fails, so mint each
   `rotation: allowed` file again. A `rotation: forbidden` file it minted is vouched for instead
   with the operator's minted-file seal, `mintmark seal --minted`, before the line's removal is
-  merged ([seal-format.md](seal-format.md), F34).
+  merged ([seal-format.md](seal-format.md)).
 
 ## Errors
 

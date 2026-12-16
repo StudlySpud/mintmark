@@ -1,4 +1,4 @@
-# The mint client, `mintmark mint` (F49 to F55, F63, F82)
+# The mint client, `mintmark mint`
 
 What an agent runs to mint secrets into a Git checkout without seeing them: flags, environment,
 what it checks before writing, exit codes, and text and JSON output. The minter's side of the same
@@ -17,7 +17,7 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
 
 - `--server`, else `MINTMARK_URL`; neither is a usage error naming both.
 - Token: `MINTMARK_TOKEN`, else `--token-file`; both set is a usage error; neither sends no
-  `Authorization` header (F50). A token file must hold one line, the token; anything else is a
+  `Authorization` header. A token file must hold one line, the token; anything else is a
   usage error that never prints the file's content.
 - `--ca-file`, else `MINTMARK_CA_FILE`: PEM certificates added to the system's.
 - Plain HTTP: research R3. `MINTMARK_ALLOW_HTTP` must be unset or exactly `1`.
@@ -25,13 +25,13 @@ mintmark mint [--server ...] [--json] --list-hosts | --list-types
   `GET /v1/types` lists them (`hex:32`, `base64:32`, `alphanumeric:32`, ...); SIZE omitted is 32
   (bytes for base64, base64url and hex; characters for alphanumeric), the client's own default,
   which `--list-types` shows; uuid takes no SIZE. `--rotation allowed|forbidden` sets every secret; `--rotation NAME=...` one; a
-  secret left without one, or set twice to different values, is a usage error naming it (F44).
+  secret left without one, or set twice to different values, is a usage error naming it.
 - `--repo`: the checkout the files are written into (default: current directory); must be the
-  top of a Git checkout. The client never runs a Git command that writes (F53).
+  top of a Git checkout. The client never runs a Git command that writes.
 
 ## Steps
 
-1. Parse and check locally (section 5.2 rules, duplicates, F64 prefix is the minter's to judge
+1. Parse and check locally (section 5.2 rules, duplicates, the service-name prefix rule is the minter's to judge
    and is not repeated). Any failure: exit 2, nothing sent.
 2. Unless `--replace`: refuse (exit 2, nothing sent) when a target path already holds a file,
    the paths taken from the checkout's own `.mintmark/policy.yaml` template when it has one
@@ -100,7 +100,7 @@ on `bad_response` `error.code` names the failed check, on `written_incomplete` t
 `error` is `null` or `{"code":"...","detail":"...","hint":"..."}`.
 
 `--list-hosts`: each host, its path template, then the loaded policy's and `.sops.yaml`'s SHA-256
-and signer (F82). `--list-types`: each type with its size bounds and default. Both with `--json`.
+and signer. `--list-types`: each type with its size bounds and default. Both with `--json`.
 
 ## Never
 

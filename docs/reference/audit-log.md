@@ -1,12 +1,12 @@
 # Logs, the audit file and the attempts file
 
-What the minter records (product spec section 7.3, N17 to N20): its log on stdout, the audit
+What the minter records: its log on stdout, the audit
 record `audit.jsonl` and the refused attempts `attempts.jsonl`, both in its data directory. The
 milestone 4 events are listed in [mintmark-config.md](mintmark-config.md), *Logs*.
 
 Every line on stdout and in either file is one JSON object: `ts` (RFC 3339, UTC, seconds),
-`level`, `event`, then the event's fields in the order listed (N17). No value, token, token hash,
-request body, header value or private key, at any level (N2).
+`level`, `event`, then the event's fields in the order listed. No value, token, token hash,
+request body, header value or private key, at any level.
 
 ## Where each event goes
 
@@ -23,7 +23,7 @@ request body, header value or private key, at any level (N2).
 
 ## Shapes
 
-`mint`: N18's fields, plus `scheme` when a trusted proxy sent `X-Forwarded-Proto`.
+`mint`: the fields of a `mint` log event, plus `scheme` when a trusted proxy sent `X-Forwarded-Proto`.
 
 `mint_rate_limited_summary` (level `warn`), once per token per minute when more than
 `per_token_per_minute` of its requests got `429` from the per-token or global limit; the first

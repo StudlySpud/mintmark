@@ -1,13 +1,13 @@
 # Health, readiness and `mintmark minter-status`
 
-The minter's two health endpoints (product spec section 7.2, N13 to N16), and the command that
-asks a running minter which trust files it has loaded (F82). They take no request slot and count
+The minter's two health endpoints, and the command that
+asks a running minter which trust files it has loaded. They take no request slot and count
 against no limit; the connection cap and timeouts still bound them. They are for the minter's own
 network: a deployment facing the internet forwards only `/v1/*`.
 
 ## `GET /healthz`
 
-`200`, `text/plain; charset=utf-8`, body `ok\n`, whenever the process serves (N13).
+`200`, `text/plain; charset=utf-8`, body `ok\n`, whenever the process serves.
 
 ## `GET /readyz`
 
@@ -34,12 +34,12 @@ Answered from memory, so a monitor may poll it as often as it likes. `200` when 
 }
 ```
 
-- `checks` values are `ok` or `failing`; the reasons are only in the log (N14). `operator_keys`:
+- `checks` values are `ok` or `failing`; the reasons are only in the log. `operator_keys`:
   `operator_signers` holds a key; `policy` and `recipients`: a validly signed policy and
   `.sops.yaml` are in force; `token_store`: the token store can be read. `config` and
   `signing_key` are fatal at startup and kept through a bad reload, so they are `ok` whenever the
   minter answers.
-- `policy` and `sops_config` are the **loaded** ones (F82); `null` when none is loaded, and
+- `policy` and `sops_config` are the **loaded** ones; `null` when none is loaded, and
   `sops_config` `null` when no host uses it. `tls` is `null` without TLS.
 - `warnings` is always present: a sorted list of fixed codes, empty when all is well.
   `audit_file_large`: `audit.jsonl` over 100,000,000 bytes. `audit_write_failing`: the minter's
@@ -88,7 +88,7 @@ mintmark minter-status --server <url> [--policy <file>] [--sops-config <file>]
 
 ## `mintmark rekey --server <url> [--allow-http] [--ca-file <file>]`
 
-After its summary, runs the same check and prints each file's line inside the closing F82
+After its summary, runs the same check and prints each file's line inside the closing
 reminder, which is left out once the minter has loaded both files. Unreachable: a warning line;
 the exit status of the re-key is unchanged. `--allow-http`, `MINTMARK_ALLOW_HTTP` and `--ca-file`
 as for `minter-status`; a bad `--ca-file` is a usage error before the re-key starts.

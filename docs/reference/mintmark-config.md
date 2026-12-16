@@ -1,7 +1,7 @@
 # `mintmark serve` and `mintmark.yaml`
 
 The minter's command, configuration file, startup checks, reload, data directory and log
-(product spec sections 4.6, 6.1 to 6.3, F30, N8, N18, N22), and `mintmark healthcheck`. Its HTTP
+and `mintmark healthcheck`. Its HTTP
 API and limits are in [mint-api.md](mint-api.md); the health endpoints and `minter-status` in
 [health-and-status.md](health-and-status.md); the log, audit and attempts files in
 [audit-log.md](audit-log.md); the token commands and store in [token-commands.md](token-commands.md).
@@ -16,10 +16,10 @@ mintmark serve [--config <file>] [--policy <file>] [--sops-config <file>] [--dat
 - `--policy`: default `/config/policy.yaml`; its signature is `<policy>.sig`. The reference
   compose entry (product spec 7.4) mounts the repository at `/repo` and passes
   `--policy /repo/.mintmark/policy.yaml`. (`MINTMARK_POLICY`
-  is a workstation variable, F38, and `serve` does not read it.)
+  is a workstation variable, and `serve` does not read it.)
 - `--data-dir`: default `/data`.
 - `--sops-config`: default the policy's `sops_config_file`; its signature is `<file>.sig`. The
-  override is safe because `.sops.yaml` is bound to the policy by its hash (F86): a different
+  override is safe because `.sops.yaml` is bound to the policy by its hash: a different
   file fails to load. It lets the same signed policy serve both the container (`/repo/.sops.yaml`)
   and a local process.
 
@@ -30,8 +30,8 @@ merge keys, tags, duplicate keys). Exactly these keys:
 
 | Key | Required | Type | Default | Rule | On reload |
 |---|---|---|---|---|---|
-| `name` | yes | string | | `^[a-z0-9][a-z0-9.-]{0,62}$` (F84) | needs a restart |
-| `repository` | yes | string | | the repository whose signed policy this minter serves, as in the policy's `repository` ([policy-format.md](policy-format.md)); a policy naming another is refused as not validly signed (F86) | needs a restart |
+| `name` | yes | string | | `^[a-z0-9][a-z0-9.-]{0,62}$` | needs a restart |
+| `repository` | yes | string | | the repository whose signed policy this minter serves, as in the policy's `repository` ([policy-format.md](policy-format.md)); a policy naming another is refused as not validly signed | needs a restart |
 | `listen` | no | string | `":8080"` | `host:port`, port 1 to 65535; host empty, an IP literal or `localhost` | needs a restart |
 | `signing_key_file` | no | string | (generated in data dir) | absolute path; `<path>.pub` must exist | needs a restart |
 | `trusted_proxies` | no | list of CIDR | `[]` | 0 to 64, valid CIDRs, no duplicates; each IPv4 prefix /8 or longer, each IPv6 prefix /16 or longer (an IPv4-mapped IPv6 prefix is judged as IPv4) | applied |
@@ -47,13 +47,13 @@ client set its own address and escape the per-address limit, so it is refused, a
 reload: `mintmark.yaml line N: trusted_proxies: <prefix> trusts nearly every address; list your
 proxies' own addresses (at most /8 for IPv4, /16 for IPv6)`. List only the hop that connects to
 the minter. There is no path-prefix key: a reverse proxy serving the minter under a prefix strips
-it (N22).
+it.
 
 ## Startup (6.3)
 
 Order, stopping at the first fatal:
 
-1. Make the process non-dumpable, core limit 0 (N8). Failure: fatal.
+1. Make the process non-dumpable, core limit 0. Failure: fatal.
 2. `/etc/sops/audit.yaml` exists: fatal.
 3. Config missing, unparsable, unknown or duplicate key, bad value: fatal, naming the key.
 4. Data directory missing or not writable (a probe file is created and removed), or writable by
@@ -69,13 +69,13 @@ Order, stopping at the first fatal:
    valid or has expired → fatal, naming the file and the cause. A key file that changes while it
    is loaded (a renewal landing) is looked at again up to three times. Success: log `tls_loaded`
    with `subject`, `sha256`, `not_after`. The key is loaded only by Go's TLS library, in one
-   package, and never logged (N22).
+   package, and never logged.
 6. Listen; with `tls`, HTTPS only (Go's defaults: TLS 1.2 and later, its cipher suites;
    HTTP/1.1). Failure: fatal.
 7. Load trust (not-ready causes, logged as `not_ready` with each reason; the process stays up):
    no operator key in `<data>/operator_signers`; policy or `.sops.yaml` missing, unparsable,
-   unsigned, wrongly signed, failing F62, or `.sops.yaml`'s hash not the policy's
-   `sops_config_sha256`; policy `serial` lower than the record, or equal with other bytes (F86).
+   unsigned, wrongly signed, failing `mintmark policy check`, or `.sops.yaml`'s hash not the policy's
+   `sops_config_sha256`; policy `serial` lower than the record, or equal with other bytes.
    Ready: log `ready` with policy path, serial and hash, `.sops.yaml` hash, signer names.
 8. Token store unreadable, unparsable, or writable by group or others: logged as `token_store_unreadable` with the reason, and
    every mint answers `503 not_ready` while it stays so; rechecked on each request, and logged
@@ -84,7 +84,7 @@ Order, stopping at the first fatal:
 Exit codes: 0 on `SIGTERM`/`SIGINT` after in-flight requests finish (10 s grace); 1 on a fatal
 startup problem; 2 on bad flags. `SIGHUP` reloads (below) and does not stop the minter.
 
-## Reload (F30)
+## Reload
 
 The minter checks its files every 30 seconds and at once on `SIGHUP`, by content (SHA-256), so
 a file replaced by rename or through a Docker single-file mount is seen too. Unchanged files are
@@ -106,7 +106,7 @@ neither parsed nor logged; a failure is logged once per distinct content.
    not-ready minter becomes ready. Failure → `policy_rejected`, and the last valid trust stays in
    force, unless a key that signed it is no longer trusted (removed from `operator_signers`, past
    its `valid-before`, or the file unreadable): then the minter drops it and is not ready until a
-   policy signed by a trusted key loads (F41).
+   policy signed by a trusted key loads.
 
 A request uses the configuration and trust in force when it started, never a mix. Mount
 directories, not single files, for anything that changes while the minter runs.
@@ -135,7 +135,7 @@ ready or unreachable, 2 on bad flags. Warnings do not change the exit status.
 | `signing_key`, `signing_key.pub` | 0600, 0644 | `serve`, through `ssh-keygen` | the minter's signing key, if generated |
 | `tokens.json`, `tokens.lock` | 0600 | `token create`, `rotate`, `revoke` | [token-commands.md](token-commands.md) |
 | `token-usage.json` | 0600 | `serve` | last-used time per token id |
-| `policy-state.json` | 0600 | `serve` | `{"serial":N,"policy_sha256":"…"}` (F86) |
+| `policy-state.json` | 0600 | `serve` | `{"serial":N,"policy_sha256":"…"}` |
 | `serve.lock` | 0600 | `serve` | empty; an exclusive lock held while a minter runs |
 | `audit.jsonl` | 0600 | `serve`, `token`, `operator-key` | the audit record, never rotated by Mintmark ([audit-log.md](audit-log.md)) |
 | `attempts.jsonl`, `.1` to `.5` | 0600 | `serve` | refused attempts before a valid token, rotated at 10 MiB |
@@ -156,13 +156,13 @@ to `audit.jsonl` or `attempts.jsonl`, and the shapes milestone 5 added (`attempt
 `reason`: a reload check failed unexpectedly, and the configuration and trust in force are kept;
 the next check runs as usual), `http_error` (Go's HTTP server reported a
 problem on a connection; its text, which may hold what the client sent, is not logged; at most
-one line per 10 seconds, the next carrying a `suppressed` count), `mint` (fields of N18:
+one line per 10 seconds, the next carrying a `suppressed` count), `mint` (fields:
 `request_id`, `outcome`, `token_id`, `token_name`, `host`, `service`, `secrets` with `name`,
 `rotation`, `content_sha256`, `dry_run`, `duration_ms`, `scheme` when a trusted proxy sent
 `X-Forwarded-Proto`, and `error` for a refusal), `shutdown`. A `401` is an `attempt`, not a
 `mint` line; its `reason` (such as `unknown token id` or `token revoked`) is for the log reader
 only and never in the response.
-No request body, header value or generated value at any level (N2).
+No request body, header value or generated value at any level.
 
 ## `mintmark signing-key show`
 

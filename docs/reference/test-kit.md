@@ -32,7 +32,7 @@ examples/local/setup.sh [--fresh] [--tls] [--loop] <dir>
 │   ├── app-host-01.age  app-host-02.age  lab-host.age   host age identities
 │   ├── operator.age  master.age                         operator and offline master age identities
 │   ├── operator  operator.pub                           operator SSH key (plain ed25519, no passphrase)
-│   └── minter-signing  minter-signing.pub               the local minter's signing key (F31)
+│   └── minter-signing  minter-signing.pub               the local minter's signing key
 ├── minter/                      mode 0700
 │   ├── mintmark.yaml            the local process: name mint-01, 127.0.0.1:8787, signing_key_file keys/minter-signing
 │   ├── mintmark.compose.yaml    the container: name mint-02, ":8080", key generated in its volume
@@ -103,7 +103,7 @@ container (`docker compose run`); it starts the container, which generates its o
 and it pins that key, from `signing-key show`, in `repo/.mintmark/allowed_signers` as `mint-02`,
 committing the change on `main`: if the kit repository is on another branch, `up` starts the
 container but refuses to pin, since a trust-file change in a branch of mints is what CI flags
-(F59). `up` also refuses if something else already answers on 127.0.0.1:8788. `down` keeps the
+. `up` also refuses if something else already answers on 127.0.0.1:8788. `down` keeps the
 volume; `reset` deletes it and the token.
 
 Each kit's `compose.yaml` has its own project name (`mintmark-kit-` and 8 random hex digits), so

@@ -3,8 +3,7 @@
 Runbooks for the operator: the person who holds the operator key, signs the policy and
 `.sops.yaml`, seals hand-written secret files and approves deliberate changes. Each runbook says
 when to use it, what you need, the exact commands, what each step changes, what to commit, how
-CI and the hosts react, how to tell it worked, and what to do if it stops halfway (product spec
-F80).
+CI and the hosts react, how to tell it worked, and what to do if it stops halfway.
 
 Every command here that changes files can be run with `--dry-run` first, and asks before it changes
 anything unless given `--yes`. Every command that changes the repository finishes by running
@@ -62,7 +61,7 @@ leaked, and each one is written to be followed start to finish without help.
 
 The operator key is an SSH key. Mintmark never reads it: it runs `ssh-keygen -Y sign`, which uses
 the key file or your `ssh-agent`. A security key is best, because every signature then needs a
-touch and the key cannot be copied (F39):
+touch and the key cannot be copied:
 
 ```bash
 ssh-keygen -t ed25519-sk -f ~/.ssh/mintmark-operator     # or: -t ecdsa-sk, or plain -t ed25519
@@ -90,7 +89,7 @@ as `operator` or `alice`, not an email address.
 
 ### Where the policy lives
 
-The policy says which hosts exist and who can decrypt their files (F38). There are two ways to
+The policy says which hosts exist and who can decrypt their files. There are two ways to
 keep it; pick one per repository.
 
 - **In the repository, at `.mintmark/policy.yaml` (recommended).** Nothing to set: every command
@@ -365,7 +364,7 @@ section 8.1, steps 2 to 4, and pinning your key on each host).
 push access to the repository and the ability to merge a change that fails CI.
 
 **Why the order matters:** nothing on the base branch can vouch for the first operator key, so
-the first change of trust files fails CI by design (F59) and you merge it deliberately. After
+the first change of trust files fails CI by design and you merge it deliberately. After
 that, CI checks everything against the keys the base branch holds.
 
 1. **Write the trust files**, in a change of their own:
@@ -456,7 +455,7 @@ that, CI checks everything against the keys the base branch holds.
 
    prints its name, public key, fingerprint and the `allowed_signers` line. Note the fingerprint.
    Add the line to `.mintmark/allowed_signers` and merge it before any minted file (it is a
-   trust file, so CI asks for your review, F59). Deploy hosts pin the same key with `mintmark
+   trust file, so CI asks for your review). Deploy hosts pin the same key with `mintmark
    trust add`, checking this fingerprint ([On the host itself](#on-the-host-itself)).
 
 9. **Issue a token** for each requester: [Issuing a token](#issuing-a-token).
@@ -525,7 +524,7 @@ operator key signed them, and runs `policy check` on the policy.
 
 **How the minter reacts:** it mints for the new host only after it loads the new `.sops.yaml` and
 policy: [Updating the minter after a re-key](#updating-the-minter-after-a-re-key) after the merge
-(F82, section 8 item 10). `rekey` reminds you, and with `--server` checks it for you.
+`rekey` reminds you, and with `--server` checks it for you.
 
 **If it fails halfway:** run `mintmark rekey` again; it signs only what is unsigned or changed.
 
@@ -760,7 +759,7 @@ that but one pending acceptance. `mintmark ledger show` lists what is pending.
 2. Run `mintmark rekey`. It shows per host the recipients added and removed, signs `.sops.yaml`
    (and the policy, if you changed it), runs `sops updatekeys` on exactly the files whose
    recipients differ, re-seals sealed files that are not dotenv, and runs `verify`. Receipts and
-   dotenv seals do not change: their hash leaves out the recipient lines (F65).
+   dotenv seals do not change: their hash leaves out the recipient lines.
 3. Commit everything it changed, alone.
 
 **How CI reacts:** the files are listed as `re-keyed`; it fails a file whose recipients still do
@@ -768,7 +767,7 @@ not match the new rules, with a hint to run `mintmark rekey`.
 
 **How the hosts react:** the rebuilt host can decrypt with its new key once the change is
 deployed. The removed key can still decrypt the copies in Git history: if it was removed because
-it leaked, rotate the secrets it could read (F67).
+it leaked, rotate the secrets it could read.
 
 **On the host:** a rebuilt host has no ledger. Set it up again as in
 [On the host itself](#on-the-host-itself) (or [With Komodo](#deploying-with-render)): pin the keys,
@@ -790,7 +789,7 @@ retired, an operator recipient changed), or when `mintmark rekey --server` or
 
 **Why:** the minter encrypts to the recipients of the `.sops.yaml` and policy it has loaded. Until
 it loads the new ones it keeps encrypting to the old recipients, and CI then refuses what it mints
-(F82).
+.
 
 **You need:** the minter's LAN or VPN address (its health endpoints are not on the public route);
 the merged repository checked out on your machine.
@@ -1053,7 +1052,7 @@ every host.
 
 ### When a policy's serial was set far too high
 
-Each signed policy must have a greater `serial` than the last, in CI and at every minter (F86).
+Each signed policy must have a greater `serial` than the last, in CI and at every minter.
 A policy signed with a huge `serial`, by a stolen key or by a typo before signing, would make
 every later policy need a greater one, up to the largest allowed, 9007199254740991. To start the
 count again:
@@ -1081,7 +1080,7 @@ is the minter telling you an older policy was deployed.
 **When:** adding an offline master age key as an operator recipient, or replacing one.
 
 The master key is an age recipient, not a signing key: it lets you decrypt and re-key any file
-if your everyday age identity is lost (F68).
+if your everyday age identity is lost.
 
 1. Make it offline: `age-keygen -o master.age` (post-quantum by default from age 1.4.0), and keep
    the identity file somewhere safe and offline. Only its public key goes in the repository.
@@ -1207,7 +1206,7 @@ is free again: issue a new token under it when you need one.
 ## Replacing the minter's signing key
 
 **When:** the minter's signing key is lost (its data directory was lost without a backup), you
-want a new one on schedule, or it may have been copied (F34). The key is replaceable, not
+want a new one on schedule, or it may have been copied. The key is replaceable, not
 precious: losing it costs a re-pin, never a secret. **A copied key is different**: follow the
 steps below, but at step 3 remove its line rather than date it, and re-mint (see step 3).
 
@@ -1432,7 +1431,7 @@ re-sealed. It lists every file and its `rotation: forbidden` secrets. It refuses
 nothing, a name the target host already has, a host missing from the policy or `.sops.yaml`, or a
 target path that already holds a different file.
 
-Commit the moved files together with the compose changes, in one commit (F69). **CI** lists
+Commit the moved files together with the compose changes, in one commit. **CI** lists
 them as `moved`. **If it fails halfway:** run the same command again; it copies, re-keys,
 re-seals and only then removes each source.
 
@@ -1443,9 +1442,9 @@ re-seals and only then removes each source.
 > a change here needs the test changed too.
 
 **When:** a secret marked `rotation: forbidden` must change on purpose, or any rotation must be
-rolled back, for example because the new value broke the service on its host (F83). CI refuses
+rolled back, for example because the new value broke the service on its host. CI refuses
 an older file put back without an approval, `rotation: allowed` or not: a value replayed from the
-repository's history looks exactly like a rollback (F46).
+repository's history looks exactly like a rollback.
 
 1. Make the change on a branch: re-mint the secret, or restore the older file and its receipt
    (`git checkout <commit> -- <file> <file>.mint`, from a commit before the rotation).

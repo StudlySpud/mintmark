@@ -1,6 +1,6 @@
 # The minter's HTTP API
 
-What `mintmark serve` answers, exactly (product spec sections 4.7 and 5.1 to 5.4, N5, N6, N9).
+What `mintmark serve` answers, exactly.
 The health endpoints, `/healthz` and `/readyz`, are in [health-and-status.md](health-and-status.md);
 the log and audit lines each request produces in [audit-log.md](audit-log.md).
 
@@ -9,12 +9,12 @@ the log and audit lines each request produces in [audit-log.md](audit-log.md).
 | Method and path | Auth | Request slot | Notes |
 |---|---|---|---|
 | `POST /v1/mint` | Bearer token | yes | below |
-| `GET /v1/hosts` | Bearer token | yes | F35 |
-| `GET /v1/types` | Bearer token | yes | F36 |
+| `GET /v1/hosts` | Bearer token | yes | the hosts this token may mint for |
+| `GET /v1/types` | Bearer token | yes | the value types and their lengths |
 | `GET /v1/signing-key` | none | yes | |
-| `GET /v1/openapi.json` | none | yes | F37 |
-| `GET /healthz` | none | no | N13, [health-and-status.md](health-and-status.md) |
-| `GET /readyz` | none | no | N14, [health-and-status.md](health-and-status.md) |
+| `GET /v1/openapi.json` | none | yes | this API, as OpenAPI 3.1 |
+| `GET /healthz` | none | no | liveness, [health-and-status.md](health-and-status.md) |
+| `GET /readyz` | none | no | readiness, [health-and-status.md](health-and-status.md) |
 | anything else | | | `404`, empty body; a routed path with another method: `405`, empty body, `Allow` set |
 
 A deployment facing the internet forwards only `/v1/*`: `/healthz` and `/readyz` show the loaded
@@ -101,7 +101,7 @@ request order above, at its steps 5 and 7):
    the rule (`"must match ^[A-Z][A-Z0-9_]{0,63}$"`, `"must start with MYAPP_"`, `"duplicate
    name"`). Never the submitted value.
 7. `host` not in the policy, or not in the token's hosts → `403 host_not_permitted`, detail
-   `"host not permitted for this token"` (one response for both, F27). The same `403` when a
+   `"host not permitted for this token"` (one response for both, so a token cannot probe which hosts exist). The same `403` when a
    file's path would get other recipients than the host's (`.sops.yaml` gives the path a set
    other than the host's sample path's, or none): the recipients the policy check approved for
    the host are the only ones a file of it is encrypted to, whatever the service and names. The
@@ -113,7 +113,7 @@ request order above, at its steps 5 and 7):
 `request_id` is a random UUID v4 made at step 1 and present in every response body after
 routing, errors included, and in the log line.
 
-Service prefix (F64): with `require_service_prefix`, a name must start with the service in upper
+Service prefix: with `require_service_prefix`, a name must start with the service in upper
 case with `-` turned into `_`, followed by `_` (`myapp` → `MYAPP_`, `my-app` → `MY_APP_`).
 
 ### `201 Created`
@@ -122,7 +122,7 @@ As 5.3. `signing_key_fingerprint` is `SHA256:` and the unpadded base64 of the pu
 SHA-256, as `ssh-keygen -l` prints it. `receipt_path` is `path` + `.mint`. `file` and `receipt`
 are the exact bytes to write, LF line endings, each ending with `\n`.
 
-### Dry run (F9)
+### Dry run
 
 `"dry_run": true` passes steps 1 to 7 and answers `200 OK`:
 
@@ -161,7 +161,7 @@ learns another host. A host a reload drops disappears at once.
 ```
 
 `path_template` is the policy's template with `{host}` filled in. `policy` and `sops_config` are
-the loaded files' SHA-256 and the names of the operator keys that signed them (F82);
+the loaded files' SHA-256 and the names of the operator keys that signed them;
 `sops_config` is `null` when no host takes its recipients from it. Every token holder sees the
 signer names, so name operator keys by role, not by email address.
 
@@ -175,7 +175,7 @@ signer names, so name operator keys by role, not by email address.
 ]}
 ```
 
-One entry per type of F3, in F3's order (`base64`, `base64url`, `hex`, `alphanumeric`, `uuid`).
+One entry per value type, in this order (`base64`, `base64url`, `hex`, `alphanumeric`, `uuid`).
 It is the same table `POST /v1/mint` validates against, so the two cannot disagree. `parameter`
 is `bytes`, `length` or `null`.
 

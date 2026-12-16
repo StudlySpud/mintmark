@@ -1,13 +1,13 @@
 # Approval format `mintmark-accept/v1`
 
-The exact grammar of an `.accept` (F83): the operator's signed approval of **one** transition of
-one secret, from one content hash to another. Frozen once issued (F61). `mintmark accept`
+The exact grammar of an `.accept`: the operator's signed approval of **one** transition of
+one secret, from one content hash to another. Frozen once issued. `mintmark accept`
 writes exactly this; `verify` and `render` accept exactly this.
 
 ## Where it lives
 
 Beside the secret file in the change: `<file>.accept`. It has no meaning without that file
-(F14 check 1).
+(verify's `pairing` check).
 
 ## Layout
 
@@ -38,8 +38,8 @@ followed by the common fields:
 |---|---|---|
 | a | `from_sha256` | 64 lowercase hex: the content hash approved **from** (the base's, for a forbidden change; the current one, for a rollback) |
 | b | `to_sha256` | 64 lowercase hex: the content hash approved **to**; differs from `from_sha256` |
-| c | `reason` | 1 to 200 characters by the receipt's `comment` rule (graphic Unicode and ASCII space, no format characters, no leading or trailing space); typed by the operator, never filled from a file (N2) |
-| d | `accepted_by` | the operator's name, `^[a-z0-9][a-z0-9.-]{0,62}$`: a principal of the signing key's entry in the operator signers (F85) |
+| c | `reason` | 1 to 200 characters by the receipt's `comment` rule (graphic Unicode and ASCII space, no format characters, no leading or trailing space); typed by the operator, never filled from a file |
+| d | `accepted_by` | the operator's name, `^[a-z0-9][a-z0-9.-]{0,62}$`: a principal of the signing key's entry in the operator signers |
 | e | `accepted_at` | `YYYY-MM-DDTHH:MM:SSZ`, UTC, a real date and time |
 
 Mixing the two identity forms, any other key, a missing or repeated key, keys out of order or a
@@ -50,7 +50,7 @@ or seal.
 
 Namespace **`mintmark-accept/v1`**, otherwise as for a seal ([seal-format.md](seal-format.md)):
 an operator key from the operator signers in use (in CI, **the base's**), whose entry's
-principals include `accepted_by` (F85), valid at `accepted_at`, user presence required for
+principals include `accepted_by`, valid at `accepted_at`, user presence required for
 security keys.
 
 ## What `verify` does with it
@@ -58,15 +58,15 @@ security keys.
 - Every `.accept` must have its file, parse, and carry a valid signature, wherever it is.
 - With `--base`, a forbidden secret given new content passes only when `<new file>.accept` has
   `minted_for` and `name` equal to the base receipt's, `from_sha256` equal to the base's content
-  hash and `to_sha256` equal to the change's (F46, F83). Each mismatch is named.
+  hash and `to_sha256` equal to the change's. Each mismatch is named.
 - Otherwise an approval is **inert**: it is not an error, and it lets nothing through in CI. A
-  rollback or sealed-file approval matters only to the host ledger (F73, [ledger-format.md](ledger-format.md)).
+  rollback or sealed-file approval matters only to the host ledger ([ledger-format.md](ledger-format.md)).
 
 ## Re-signing
 
 `mintmark sign` re-signs an approval (`--all-approvals`, or the `.accept` named) by replacing
 its signature. The manifest, `accepted_at` included, is unchanged, except `accepted_by`, which
-becomes the new key's name when that differs (F70, F83, F85). It refuses an approval whose
+becomes the new key's name when that differs. It refuses an approval whose
 current signature does not verify, and refuses to sign when the new key's entry would not accept
 the signature at `accepted_at` (its validity or namespaces), so a valid approval is never
 replaced by one `verify` rejects.
