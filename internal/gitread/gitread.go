@@ -303,11 +303,16 @@ func gitMissing(err error) error {
 type Introduced struct {
 	Commit    string
 	Committed time.Time // the committer's date, as Git records it
-	Author    string
+	// Committer is the committer name the commit records: anyone can set it, so it is shown as
+	// unverified.
+	Committer string
 }
 
-// FirstWith finds the earliest commit, in the history of this one, that added a file with
-// exactly data's bytes anywhere in the tree. ok is false when no commit did.
+// FirstWith finds the earliest commit, on this one's first-parent chain, that added a file with
+// exactly data's bytes anywhere in the tree, comparing each commit (a merge too) with its first
+// parent. On a branch that takes changes only through merges, that commit is the merge that
+// brought the content in, so its date is when the content reached the branch, whatever dates a
+// side branch's own commits claim (phase 8 re-review R1). ok is false when no commit did.
 func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
 	cmd := gitCmd(c.dir, nil, "hash-object", "--stdin")
 	cmd.Stdin = bytes.NewReader(data)
@@ -321,7 +326,8 @@ func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
 		return in, false, fmt.Errorf("git hash-object: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	blob := strings.TrimSpace(string(out))
-	out, err = run(c.dir, nil, "log", "--reverse", "--format=%H%x00%cI%x00%an", "--find-object="+blob, c.id)
+	out, err = run(c.dir, nil, "log", "--first-parent", "--diff-merges=first-parent", "--reverse",
+		"--format=%H%x00%cI%x00%cn", "--find-object="+blob, c.id)
 	if err != nil {
 		return in, false, err
 	}
@@ -334,5 +340,5 @@ func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
 	if err != nil {
 		return in, false, fmt.Errorf("git log: commit %s has date %q: %v", f[0], f[1], err)
 	}
-	return Introduced{Commit: f[0], Committed: t.UTC(), Author: f[2]}, true, nil
+	return Introduced{Commit: f[0], Committed: t.UTC(), Committer: f[2]}, true, nil
 }

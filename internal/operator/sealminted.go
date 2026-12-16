@@ -19,7 +19,7 @@ import (
 
 // SealMintedOptions are mintmark seal --minted's.
 type SealMintedOptions struct {
-	Repo, Key, OperatorSigners string
+	Repo, Base, Key, OperatorSigners string
 	// ConfirmSHA256 is the content hash the operator checked against a record from before the
 	// minter's key may have been copied; it is the confirmation. "" to be asked on a terminal.
 	ConfirmSHA256 string
@@ -31,25 +31,23 @@ type SealMintedOptions struct {
 }
 
 // committedMinter checks rc's signature against the minter keys in .mintmark/allowed_signers as
-// committed at HEAD, ignoring valid-before (phase 8 review M2): the copied key is still the key
-// that signed the genuine receipts, and checking HEAD lets the operator remove its line in the
-// working tree first. A receipt no minter key ever signed is a forgery, not the minter's, and is
-// never vouched for.
-func committedMinter(repo string, rc *receipt.Receipt) (*sshsig.Signer, error) {
-	commit, err := gitread.Open(repo, "HEAD")
-	if err != nil {
-		return nil, CannotRun("%v", err)
-	}
+// committed at the base, ignoring valid-before (phase 8 review M2): the copied key is still the
+// key that signed the genuine receipts, and reading the base lets the operator remove its line in
+// the working tree first. The base, never the checked-out change, because trust comes only from
+// keys the operator placed (invariant 7, phase 8 re-review R1). A receipt no minter key ever
+// signed is a forgery, not the minter's, and is never vouched for.
+func committedMinter(commit *gitread.Commit, rc *receipt.Receipt) (*sshsig.Signer, error) {
+	at := commit.Ref()
 	data, ok, err := commit.Read(verify.DefaultAllowedSigners, sshsig.MaxAllowedSignersSize)
 	switch {
 	case err != nil:
-		return nil, CannotRun("reading %s at HEAD: %v", verify.DefaultAllowedSigners, err)
+		return nil, CannotRun("reading %s at %s: %v", verify.DefaultAllowedSigners, at, err)
 	case !ok:
-		return nil, Failed("%s is not committed at HEAD, so no minter key can show this receipt is the\nminter's. Nothing was written.", verify.DefaultAllowedSigners)
+		return nil, Failed("%s is not committed at %s, so no minter key can show this receipt is the\nminter's. Nothing was written.", verify.DefaultAllowedSigners, at)
 	}
 	ss, err := sshsig.ParseAllowedSigners(data)
 	if err != nil {
-		return nil, Failed("%s at HEAD: %v. Nothing was written.", verify.DefaultAllowedSigners, err)
+		return nil, Failed("%s at %s: %v. Nothing was written.", verify.DefaultAllowedSigners, at, err)
 	}
 	for i := range ss {
 		ss[i].ValidBefore = time.Time{}
@@ -61,19 +59,16 @@ func committedMinter(repo string, rc *receipt.Receipt) (*sshsig.Signer, error) {
 			return s, nil
 		}
 	}
-	return nil, Failed("its receipt is not signed by a minter key in %s as committed at HEAD (%v).\n"+
+	return nil, Failed("its receipt is not signed by a minter key in %s as committed at %s (%v).\n"+
 		"A minted-file seal vouches only for a receipt a minter really signed, with the key that may have\n"+
-		"been copied: this one no minter key made, so it is not the minter's. Nothing was written.", verify.DefaultAllowedSigners, err)
+		"been copied: this one no minter key made, so it is not the minter's. Nothing was written.", verify.DefaultAllowedSigners, at, err)
 }
 
-// firstCommitted finds the commit, in HEAD's history, that first added this exact receipt, and
-// refuses one first committed on or after since, when the copied key could have made it (phase 8
-// review J1). The refusal names the ways forward.
-func firstCommitted(repo, rel string, rdata []byte, since time.Time) (gitread.Introduced, error) {
-	commit, err := gitread.Open(repo, "HEAD")
-	if err != nil {
-		return gitread.Introduced{}, CannotRun("%v", err)
-	}
+// firstCommitted finds the commit on the base's first-parent chain that first brought in this
+// exact receipt, and refuses one that reached the base on or after since, when the copied key
+// could have made it (phase 8 review J1, re-review R1). The refusal names the ways forward.
+func firstCommitted(commit *gitread.Commit, rel string, rdata []byte, since time.Time) (gitread.Introduced, error) {
+	at := commit.Ref()
 	in, ok, err := commit.FirstWith(rdata)
 	if err != nil {
 		return in, CannotRun("looking up %s.mint in Git history: %v", rel, err)
@@ -89,12 +84,13 @@ func firstCommitted(repo, rel string, rdata []byte, since time.Time) (gitread.In
 		"Runbook: docs/operator-guide.md, \"Replacing the minter's signing key\". Nothing was written.", s, rel)
 	switch {
 	case !ok:
-		return in, Failed("%s.mint is not in Git history at HEAD: nothing shows it existed before %s, when the\n"+
-			"minter's key may have been copied.\n%s", rel, s, ways)
+		return in, Failed("%s.mint, as it is here, is not in the history of %s: nothing shows it reached %s\n"+
+			"before %s, when the minter's key may have been copied.\n%s", rel, at, at, s, ways)
 	case !in.Committed.Before(since):
-		return in, Failed("%s.mint first appeared in commit %s on %s (by %s), on or after %s, when\n"+
-			"the minter's key may have been copied: the copied key could have made it, so it is not vouched for.\n%s",
-			rel, in.Commit[:min(12, len(in.Commit))], in.Committed.Format(receipt.TimeLayout), in.Author, s, ways)
+		return in, Failed("%s.mint first reached %s in commit %s on %s (committed as %s, unverified), on\n"+
+			"or after %s, when the minter's key may have been copied: the copied key could have made it, so it\n"+
+			"is not vouched for.\n%s",
+			rel, at, in.Commit[:min(12, len(in.Commit))], in.Committed.Format(receipt.TimeLayout), in.Committer, s, ways)
 	}
 	return in, nil
 }
@@ -104,8 +100,9 @@ func firstCommitted(repo, rel string, rdata []byte, since time.Time) (gitread.In
 // issue #28). It is for a minter signing key that may have been copied: the receipt's signature
 // then proves nothing, so the operator vouches for the file instead, after comparing its content
 // hash with a record made before the copy. The receipt's signature proves little on its own: that is the
-// point; but it must verify against a minter key committed at HEAD, valid-before ignored, so a
-// forged receipt is never vouched for (phase 8 review M2). Decrypts nothing.
+// point; but it must verify against a minter key committed at the base (--base, default main),
+// valid-before ignored, so a forged receipt is never vouched for (phase 8 review M2, re-review
+// R1). Decrypts nothing.
 func SealMinted(io *IO, o SealMintedOptions) int {
 	repo, err := Repo(o.Repo)
 	if err != nil {
@@ -140,11 +137,19 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 	if err != nil {
 		return report(io, Failed("%s.mint is not a valid receipt: %v. Nothing was written.", rel, err))
 	}
-	signer, err := committedMinter(repo, rc)
+	base := o.Base
+	if base == "" {
+		base = "main"
+	}
+	commit, err := gitread.Open(repo, base)
+	if err != nil {
+		return report(io, CannotRun("%v", err))
+	}
+	signer, err := committedMinter(commit, rc)
 	if err != nil {
 		return report(io, err)
 	}
-	in, err := firstCommitted(repo, rel, rdata, o.Since)
+	in, err := firstCommitted(commit, rel, rdata, o.Since)
 	if err != nil {
 		return report(io, err)
 	}
@@ -162,8 +167,9 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 		rc.Name, rc.MintedFor, rc.Service, rc.Rotation, rc.MintedBy, rc.MintedAt.UTC().Format(receipt.TimeLayout))
 	fmt.Fprintf(io.Stdout, "  receipt signed by %s, key %s: the key that may have been copied\n",
 		rc.MintedBy, sshsig.Fingerprint(signer.PublicKey))
-	fmt.Fprintf(io.Stdout, "  receipt first committed in %s on %s by %s, before %s\n", in.Commit[:min(12, len(in.Commit))],
-		in.Committed.Format(receipt.TimeLayout), in.Author, o.Since.UTC().Format(receipt.TimeLayout))
+	fmt.Fprintf(io.Stdout, "  receipt first reached %s in %s on %s (committed as %s, unverified), before %s\n",
+		commit.Ref(), in.Commit[:min(12, len(in.Commit))], in.Committed.Format(receipt.TimeLayout), in.Committer,
+		o.Since.UTC().Format(receipt.TimeLayout))
 	fmt.Fprintf(io.Stdout, "  the file's content hash:       %s\n", hash)
 	fmt.Fprintf(io.Stdout, "  its receipt's content_sha256:  %s\n", rc.ContentSHA256)
 	if hash != rc.ContentSHA256 {

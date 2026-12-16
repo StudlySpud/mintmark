@@ -64,7 +64,7 @@ minter (`examples/local/minter.sh start`). Expect `/readyz` ready.
 1. Remove the kit minter's key from `allowed_signers` (CI's and the host's): `verify` and `render`
    fail on `MYAPP_DATA_KEY`.
 2. `mintmark seal --minted --since <date of the removal> --confirm-sha256 <hash from git log -p>`
-   on it (before the removal is committed): `.mint` replaced by
+   on it (before the removal is committed; the receipt must already be on `main`): `.mint` replaced by
    `.seal`. `verify --base`: "vouched for by the operator". Render: passes; the ledger entry is
    unchanged and still forbidden.
 

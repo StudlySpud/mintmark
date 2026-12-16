@@ -958,20 +958,34 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      mintmark seal --minted --since 2026-12-14 hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
      ```
 
-     `--since` is when the key may have been copied (a date, or a UTC time ending in `Z`). The
-     command checks that the receipt is signed by a minter key committed at `HEAD`, finds the
-     commit that first added this exact receipt and refuses one first committed on or after
-     `--since`, since the copied key could have made it. It shows that commit, the minter key
-     and the file's content hash; compare the hash with a record from before the copy (the
-     receipt in `git log -p -- <file>.mint`, or a host's `mintmark ledger show`), then confirm
-     with `--confirm-sha256 <hash>` or answer `y`. It replaces `<file>.mint` with `<file>.seal`,
-     which keeps the receipt's host, name and rotation, so the secret stays forbidden. CI reports
-     it as "vouched for by the operator", and hosts deploy it unchanged.
+     `--since` is when the key may have been copied: a date, meaning the start of that day in
+     your local time zone, or a time with a zone such as `2026-12-14T09:00:00+13:00`. It cannot
+     be in the future. If you are unsure, give an earlier date: that refuses more, never less.
+
+     The command reads everything it trusts from `main` (`--base <ref>` to name another, such as
+     `origin/main`), never from the branch you have checked out, which someone else may have
+     prepared. It checks that the receipt is signed by a minter key in `main`'s
+     `.mintmark/allowed_signers`, then finds when this exact receipt **reached `main`**: the first
+     commit on `main`'s own line of history (its first parents) that brought it in, usually the
+     merge of a pull request. That date is set when the change merges, so a branch whose commits
+     claim an old date cannot fool it. It refuses a receipt that reached `main` on or after
+     `--since`, since the copied key could have made it. This relies on `main` taking changes only
+     through merged pull requests, with no force-pushes, which the repository's branch rules
+     enforce. Run it in a full clone: a shallow one makes receipts look newer than they are, so it
+     refuses them.
+
+     It shows that commit, its date and the committer name it records (shown as unverified, since
+     anyone can type any name), the minter key and the file's content hash. Compare the hash with
+     a record from before the copy (the receipt in `git log -p -- <file>.mint`, or a host's
+     `mintmark ledger show`), then confirm with `--confirm-sha256 <hash>` or answer `y`. It
+     replaces `<file>.mint` with `<file>.seal`, which keeps the receipt's host, name and rotation,
+     so the secret stays forbidden. CI reports it as "vouched for by the operator", and hosts
+     deploy it unchanged.
 
      **If it refuses because the receipt is too new**, in order:
      1. Find a version from before `--since` in Git (`git log -p -- <file>.mint`), restore that
         file and receipt with a `mintmark accept` approval for the rollback, and merge it. Then
-        vouch for it.
+        vouch for it: its receipt reached `main` before `--since`, so it passes.
      2. Check a host's ledger (`mintmark ledger show` on the host): the content hash it deployed
         tells you which version is live, and so which one to restore.
      3. Last resort: rotate the secret for real with `mintmark mint --replace` (a forbidden one

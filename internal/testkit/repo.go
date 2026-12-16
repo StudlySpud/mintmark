@@ -13,6 +13,10 @@ type Repo struct {
 	Dir string
 
 	policySerial uint64 // the last serial WritePolicy gave a policy
+
+	// Date, when set, is the author and committer date of every commit Git makes here, such as
+	// "2026-12-10T00:00:00Z": for tests that compare commit dates with a time.
+	Date string
 }
 
 // NewRepo makes an empty Git repository on branch main in a temporary directory.
@@ -112,5 +116,9 @@ func (r *Repo) Mv(from, to string) {
 // Git runs git in the repository and returns its trimmed standard output.
 func (r *Repo) Git(args ...string) string {
 	r.t.Helper()
-	return strings.TrimSpace(string(run(r.t, r.Dir, nil, nil, "git", args...)))
+	var env []string
+	if r.Date != "" {
+		env = []string{"GIT_AUTHOR_DATE=" + r.Date, "GIT_COMMITTER_DATE=" + r.Date}
+	}
+	return strings.TrimSpace(string(run(r.t, r.Dir, env, nil, "git", args...)))
 }

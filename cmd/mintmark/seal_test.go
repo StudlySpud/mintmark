@@ -22,9 +22,15 @@ type sealRepo struct {
 	mintPubK string
 }
 
+// sealCommitted is the date of every commit in a sealRepo.
+const sealCommitted = "2026-12-10T00:00:00Z"
+
 func newSealRepo(t *testing.T) *sealRepo {
 	t.Helper()
 	r := &sealRepo{opRepo: newOpRepo(t), opKey: testkit.NewOperatorKey(t)}
+	// Every commit is dated sealCommitted, so seal --minted can be given a --since after it that is
+	// not in the future.
+	r.Date = sealCommitted
 	r.mintKey, r.mintPubK = testkit.NewSigningKey(t)
 	r.WriteAllowedSigners(testkit.AllowedSigner("mint-01", r.mintPubK))
 	r.WriteOperatorSigners(strings.Replace(testkit.OperatorSigner(r.opKey.PublicKey), "operator ", "alice ", 1))

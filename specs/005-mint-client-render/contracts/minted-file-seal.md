@@ -27,22 +27,28 @@ Signature namespace `mintmark-seal-minted/v1`, by an operator key, as for seals.
 ## Made by
 
 ```text
-mintmark seal --minted --since <date> [--confirm-sha256 <hash>] [--repo] [--key]
+mintmark seal --minted --since <date> [--confirm-sha256 <hash>] [--base <ref>] [--repo] [--key]
               [--operator-signers] [--dry-run] <file>
 ```
 
 Requires `<file>.mint` to exist and parse, and its signature to verify against the minter keys in
-`.mintmark/allowed_signers` as committed at `HEAD`, `valid-before` ignored (phase 8 review M2): the
-copied key is still the one that signed the genuine receipts, and checking `HEAD` lets the operator
-remove its line in the working tree first; a receipt no minter key signed is a forgery and is
-refused (exit 1), nothing written. The output names the minter and the key's fingerprint.
+`.mintmark/allowed_signers` as committed at the base (`--base`, default `main`, as `accept`),
+`valid-before` ignored (phase 8 review M2, re-review R1): the copied key is still the one that
+signed the genuine receipts, and reading the base lets the operator remove its line in the working
+tree first; never the checked-out change, which may add its own key (invariant 7). A receipt no
+minter key at the base signed is refused (exit 1), nothing written. The output names the minter and the key's fingerprint.
 
-`--since` (required; a date `YYYY-MM-DD`, meaning its start in UTC, or a UTC time
-`YYYY-MM-DDTHH:MM:SSZ`) is when the key may have been copied (phase 8 review J1, the operator's
-choice B). The command finds the earliest commit in `HEAD`'s history that added a file with exactly
-the receipt's bytes (`git log --find-object`), prints its hash, committer date and author, and
-refuses (exit 1, nothing written) a receipt first committed on or after `--since`, or not in the
-history at all, since the copied key could have made it. The refusal lists the ways forward:
+`--since` (required; a date `YYYY-MM-DD`, meaning its start in the local time zone, or an RFC 3339
+time with a zone; a time after now is a usage error, exit 2) is when the key may have been copied
+(phase 8 review J1, the operator's choice B; re-review R2, L1). The command finds the earliest
+commit on the base's first-parent chain that brought in a file with exactly the receipt's bytes
+(`git log --first-parent --diff-merges=first-parent --find-object`), so the date is when the
+receipt reached the base (the merge), not what a side branch's commits claim (re-review R1). It
+prints that commit's hash, committer date and committer name, labelled unverified (re-review L2),
+and refuses (exit 1, nothing written) a receipt that reached the base on or after `--since`, or is
+not in its history at all, since the copied key could have made it. This relies on the base taking
+changes only through merges and never being rewritten, which branch rules give; a shallow clone
+makes receipts look newer and so fails safe. The refusal lists the ways forward:
 restore a version from before `--since` with a rollback approval, merge, then vouch; check a host's
 ledger for the live content hash; as a last resort rotate for real. Shows the file's content
 hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says
