@@ -183,3 +183,7 @@ Phase 4: T032, T034, T036 together
 - After phase 1: the release design and the repository settings to switch on.
 - After phase 2: read the README and getting-started.md as a newcomer would.
 - Before the tag: the milestone pull request.
+
+## Phase 6: Convergence
+
+- [x] T048 Trim README.md to about 130 lines (136 found): Security, Contributing and License as one short section per SC-005 (partial)

@@ -122,15 +122,8 @@ or secrets a person must type (an admin password). It never decrypts, never stor
 never writes to your repository: the requester commits what it is given, CI and each deploy host
 verify it, and the host decrypts as it always has.
 
-## Security
+## Security, contributing, license
 
-To report a vulnerability, see [SECURITY.md](SECURITY.md). Please do not open a public issue.
-
-## Contributing
-
-Issues are welcome; pull requests are considered case by case, after a talk in an issue. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[Apache-2.0](LICENSE).
+To report a vulnerability, see [SECURITY.md](SECURITY.md); please do not open a public issue.
+Issues are welcome; pull requests are considered case by case, after a talk in an issue
+([CONTRIBUTING.md](CONTRIBUTING.md)). Licensed [Apache-2.0](LICENSE).
