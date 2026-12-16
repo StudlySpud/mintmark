@@ -117,13 +117,13 @@ quickstart section 6.
 
 **Goal**: #11, #40, #41. **Independent test**: quickstart section 7.
 
-- [ ] T032 [P] [US8] Tests for contracts/verify-staged.md: edited-after-add, unmerged index, no commits with `--base HEAD`, combinations refused, every check in staged mode (internal/verify/, internal/gitread/, cmd/mintmark/)
-- [ ] T033 [US8] Implement index reading in internal/gitread/ and the staged tree in internal/verify/; `--staged` flag; docs/reference/verify.md (FR-026)
-- [ ] T034 [P] [US8] Tests for contracts/ledger-and-mint.md #40 (dropped when absent, dropped when other content, kept outside scope, used when matching, dry-run changes nothing) per data-model.md *Pending hand acceptance*
-- [ ] T035 [US8] Implement the drop in internal/render/ and internal/ledger/; summary and JSON; docs/reference/render.md and ledger-format.md (FR-028)
-- [ ] T036 [P] [US8] Tests for contracts/ledger-and-mint.md #41 (moved secret collides, `--replace` of that file passes, unparseable receipt ignored, nothing sent on refusal, 1,000 receipts under 1 s) per data-model.md *Secret identity*
-- [ ] T037 [US8] Implement the pre-check in the mint client; docs/reference/mint-client.md; the guide's runbook names the refusal (FR-029)
-- [ ] T038 [US8] Enable the pre-commit example from T028; CHANGELOG; phase 4 checkpoint
+- [x] T032 [P] [US8] Tests for contracts/verify-staged.md: edited-after-add, unmerged index, no commits with `--base HEAD`, combinations refused, every check in staged mode (internal/verify/, internal/gitread/, cmd/mintmark/)
+- [x] T033 [US8] Implement index reading in internal/gitread/ and the staged tree in internal/verify/; `--staged` flag; docs/reference/verify.md (FR-026)
+- [x] T034 [P] [US8] Tests for contracts/ledger-and-mint.md #40 (dropped when absent, dropped when other content, kept outside scope, used when matching, dry-run changes nothing) per data-model.md *Pending hand acceptance*
+- [x] T035 [US8] Implement the drop in internal/render/ and internal/ledger/; summary and JSON; docs/reference/render.md and ledger-format.md (FR-028)
+- [x] T036 [P] [US8] Tests for contracts/ledger-and-mint.md #41 (moved secret collides, `--replace` of that file passes, unparseable receipt ignored, nothing sent on refusal, 1,000 receipts under 1 s) per data-model.md *Secret identity*
+- [x] T037 [US8] Implement the pre-check in the mint client; docs/reference/mint-client.md; the guide's runbook names the refusal (FR-029)
+- [x] T038 [US8] Enable the pre-commit example from T028; CHANGELOG; phase 4 checkpoint
 
 ---
 

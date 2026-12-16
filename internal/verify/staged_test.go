@@ -117,7 +117,7 @@ func TestVerify_Staged_NoCommits(t *testing.T) {
 	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
 	f.r.Git("add", "-A")
 	for _, args := range [][]string{{"--staged", "--base", "HEAD"}, {"--staged", "--base", "HEAD", "--json"}} {
-		res := testkit.Run(t, f.r.Dir, append([]string{"verify"}, args...)...)
+		res := f.verify(args...)
 		if res.Code != 0 {
 			t.Fatalf("%v: exit %d\nstdout:\n%s\nstderr:\n%s", args, res.Code, res.Stdout, res.Stderr)
 		}
@@ -155,12 +155,9 @@ func TestVerify_Staged_Usage(t *testing.T) {
 		{"--staged", "--", host1},
 		{"--staged", "--signed-by", "SHA256:abc"},
 	} {
-		res := testkit.Run(t, f.r.Dir, append([]string{"verify"}, args...)...)
+		res := f.verify(args...)
 		if res.Code != 2 || !strings.Contains(string(res.Stderr), "usage:") {
 			t.Fatalf("%v: exit %d, want 2 with usage\nstderr:\n%s", args, res.Code, res.Stderr)
 		}
-	}
-	if v := Run(Options{Repo: f.r.Dir, Staged: true, Paths: []string{host1}}); v.ExitCode() != 2 {
-		t.Fatalf("Run with Staged and Paths: exit %d, want 2", v.ExitCode())
 	}
 }

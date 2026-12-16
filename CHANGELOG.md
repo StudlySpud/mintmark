@@ -95,3 +95,7 @@ Notable changes to Mintmark, the software. Format:
 - Refusals and errors that have a runbook name it (`docs/operator-guide.md, "<runbook>"`): `verify`'s trust-file, rotation and deletion failures, `render`'s ledger refusals and missing ledger, and `mint`'s refusals.
 - Messages and help no longer cite product-spec requirement numbers; `policy check` names its checks in words.
 - Release archives include `install-tools.sh`; its `--user-tools` installs only `sops` and `age`.
+- Release archives include the agent skill, `skills/mintmark/SKILL.md`.
+- `mintmark verify --staged`: checks the files staged for the next commit, read from Git's index, never the working tree; for a pre-commit hook (`examples/integration/pre-commit`). `--base HEAD` before the first commit checks with no base.
+- `mintmark render` drops an acceptance by hand (`ledger accept`) that it covers and does not use, because the repository holds other content or no such secret; it says so, and JSON gains `dropped_acceptances`.
+- `mintmark mint` refuses, before anything is sent, a name that a receipt in the checkout already has for that host, such as a secret moved to another folder (`identity_exists`).

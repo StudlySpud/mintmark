@@ -1,7 +1,6 @@
 package client
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -66,8 +65,8 @@ func readReceipt(p string) ([]byte, bool) {
 		return nil, false
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, receipt.MaxSize+1))
-	if err != nil || len(data) > receipt.MaxSize {
+	data, err := readBounded(f, receipt.MaxSize)
+	if err != nil {
 		return nil, false
 	}
 	return data, true
