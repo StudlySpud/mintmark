@@ -8,6 +8,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/seal"
 )
 
 // Holder is a secret file in the checkout whose receipt has a given identity: the host it was
@@ -32,18 +33,37 @@ func Holders(root, host string, names []string) ([]Holder, error) {
 	}
 	var out []Holder
 	for _, rel := range rels {
-		if !strings.HasSuffix(rel, ".mint") {
+		// A receipt, or a minted-file seal, which keeps its receipt's identity (verify counts
+		// both).
+		var fields receipt.Fields
+		switch {
+		case strings.HasSuffix(rel, ".mint"):
+			data, ok := readSmallFile(filepath.Join(root, filepath.FromSlash(rel)), receipt.MaxSize)
+			if !ok {
+				continue
+			}
+			rc, err := receipt.Parse(data)
+			if err != nil {
+				continue
+			}
+			fields = rc.Fields
+		case strings.HasSuffix(rel, ".seal"):
+			data, ok := readSmallFile(filepath.Join(root, filepath.FromSlash(rel)), seal.MaxSize)
+			if !ok || !seal.IsMinted(data) {
+				continue
+			}
+			m, err := seal.ParseMinted(data)
+			if err != nil {
+				continue
+			}
+			fields = m.Receipt()
+		default:
 			continue
 		}
-		data, ok := readReceipt(filepath.Join(root, filepath.FromSlash(rel)))
-		if !ok {
+		if fields.MintedFor != host || !want[fields.Name] {
 			continue
 		}
-		rc, err := receipt.Parse(data)
-		if err != nil || rc.MintedFor != host || !want[rc.Name] {
-			continue
-		}
-		out = append(out, Holder{Name: rc.Name, Path: strings.TrimSuffix(rel, ".mint")})
+		out = append(out, Holder{Name: fields.Name, Path: strings.TrimSuffix(strings.TrimSuffix(rel, ".mint"), ".seal")})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
@@ -54,10 +74,10 @@ func Holders(root, host string, names []string) ([]Holder, error) {
 	return out, nil
 }
 
-// readReceipt reads a regular file of at most receipt.MaxSize bytes; anything else is skipped.
-func readReceipt(p string) ([]byte, bool) {
+// readSmallFile reads a regular file of at most max bytes; anything else is skipped.
+func readSmallFile(p string, max int64) ([]byte, bool) {
 	fi, err := os.Lstat(p)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > receipt.MaxSize {
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > max {
 		return nil, false
 	}
 	f, err := os.Open(p)
@@ -65,7 +85,7 @@ func readReceipt(p string) ([]byte, bool) {
 		return nil, false
 	}
 	defer f.Close()
-	data, err := readBounded(f, receipt.MaxSize)
+	data, err := readBounded(f, max)
 	if err != nil {
 		return nil, false
 	}

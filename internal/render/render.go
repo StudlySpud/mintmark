@@ -454,13 +454,15 @@ func dropUnused(next, before *ledger.Ledger, scope []verify.HostSecret, o Option
 	present := map[string]bool{}
 	for _, s := range scope {
 		ls := LedgerSecret(s)
-		ids := []string{ls.Identity()}
+		present[ls.Identity()] = true
+		brings[ls.Identity()+"\x00"+s.ContentSHA256] = true
 		if ls.Kind == ledger.KindSealed {
-			ids = append(ids, s.Variables...) // the forbidden-name rule accepts a name a sealed file defines
-		}
-		for _, id := range ids {
-			present[id] = true
-			brings[id+"\x00"+s.ContentSHA256] = true
+			// The forbidden-name rule accepts a name a sealed file defines: such a file brings
+			// that acceptance's content, but does not put the name in scope, since the minted
+			// secret of that name may belong to another service (final review).
+			for _, n := range s.Variables {
+				brings[n+"\x00"+s.ContentSHA256] = true
+			}
 		}
 	}
 	covered := func(id string) bool {

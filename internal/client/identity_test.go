@@ -34,6 +34,16 @@ func TestHolders_Issue41(t *testing.T) {
 		}
 	}
 
+	// A minted-file seal keeps its receipt's identity (it replaces the receipt).
+	q := "hosts/app-host-03/secrets/myapp/MYAPP_SEALED_KEY.env.sops"
+	r.WriteFile(q, []byte("not encrypted\n"))
+	testkit.Mint(t, r, q, key, testkit.Fields{Name: "MYAPP_SEALED_KEY", MintedFor: "app-host-01", Service: "myapp"})
+	op := testkit.NewOperatorKey(t)
+	testkit.SealMinted(t, r, q, op.Signer(), testkit.MintedSealFields{})
+	if got, err := Holders(r.Dir, "app-host-01", []string{"MYAPP_SEALED_KEY"}); err != nil || len(got) != 1 || got[0].Path != q {
+		t.Fatalf("minted-file seal: %+v, %v", got, err)
+	}
+
 	// 1,000 receipts: copies of the real one under other names (Holders parses, it does not
 	// check signatures).
 	for i := range 1000 {
