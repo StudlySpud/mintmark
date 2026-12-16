@@ -11,12 +11,17 @@ The image is `ghcr.io/studlyspud/mintmark:vX.Y.Z`, for amd64 and arm64. There is
 tag: name the exact version, and change it on purpose.
 
 While the Mintmark repository is private, pulling needs a login with a GitHub token that can read
-packages (a classic personal access token with only `read:packages`):
+packages: a classic personal access token with only `read:packages`. That scope reads every
+package your account can see, not just Mintmark's, so give it an expiry date. Read it without
+echoing, so it stays out of your shell history:
 
 ```sh
-echo "<token>" | docker login ghcr.io -u <your GitHub user> --password-stdin
+read -rs T && printf %s "$T" | docker login ghcr.io -u <your GitHub user> --password-stdin; unset T
 docker pull ghcr.io/studlyspud/mintmark:vX.Y.Z
 ```
+
+Docker keeps the login in `~/.docker/config.json`, unencrypted unless a credential helper is set
+up: `docker logout ghcr.io` once Mintmark is public.
 
 If a deploy tool pulls for you (Komodo, say), give it that login instead. Then check the image was
 built and signed by Mintmark's release workflow for that version, with

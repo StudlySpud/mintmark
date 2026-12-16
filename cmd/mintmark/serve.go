@@ -20,7 +20,7 @@ func init() {
 
 const serveUsage = `usage: mintmark serve [--config <file>] [--policy <file>] [--sops-config <file>] [--data-dir <dir>]
 
-Runs the minter (product spec sections 4 to 6). --config defaults to $MINTMARK_CONFIG, else
+Runs the minter. --config defaults to $MINTMARK_CONFIG, else
 /config/mintmark.yaml; --policy to /config/policy.yaml; --sops-config to the policy's
 sops_config_file; --data-dir to /data. It stays up and mints nothing until it has an operator
 key and a validly signed policy and .sops.yaml, and logs why. Runbook: docs/operator-guide.md,

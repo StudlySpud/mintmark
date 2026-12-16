@@ -34,7 +34,7 @@ const tokenUsage = `usage: mintmark token create --name <name> --hosts <h1,h2,..
        mintmark token revoke [--data-dir <dir>] <id>
        mintmark token revoke --all [--yes] [--data-dir <dir>]
 
-Manages the minter's API tokens in its data directory (product spec 4.4). Runbooks:
+Manages the minter's API tokens in its data directory. Runbooks:
 docs/operator-guide.md, "Issuing a token", "Rotating a token" and "Revoking a token".`
 
 const tokenRotateUsage = `usage: mintmark token rotate [--expires <n>d|<n>h | --no-expiry] [--config <file>] [--policy <file>]

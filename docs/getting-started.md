@@ -1,7 +1,7 @@
 # Getting started
 
 This is the day-1 path: from nothing to a secret minted, verified and deployed. First on a
-throwaway test kit on your own machine, which takes about fifteen minutes and touches nothing
+throwaway test kit on your own machine, which takes about ten minutes once Mintmark is installed and touches nothing
 real; then on one real host. It covers only the everyday flow. When something is refused, the
 message names what to read, and [If this happens](operator-guide.md#if-this-happens) has the rest.
 

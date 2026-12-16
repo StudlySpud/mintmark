@@ -49,7 +49,7 @@ func TestHelp_F80_NamesRunbook(t *testing.T) {
 // TestHelp_NoRequirementNumbers: help text is read without the frozen product spec, so it
 // names no requirement number (F14, N3, ...); and mintmark --help prints the command list.
 func TestHelp_NoRequirementNumbers(t *testing.T) {
-	reqNum := regexp.MustCompile(`\b[FN][0-9]{1,2}\b`)
+	reqNum := regexp.MustCompile(`\b[FN][0-9]{1,2}\b|(?i)product spec|\bsection [0-9]`)
 	top := mm(t, "--help")
 	if top.code != exitOK || !strings.Contains(top.stdout, "usage: mintmark <command>") {
 		t.Errorf("mintmark --help: exit %d\n%s%s", top.code, top.stdout, top.stderr)
@@ -69,7 +69,7 @@ func TestHelp_NoRequirementNumbers(t *testing.T) {
 		res := mm(t, args...)
 		out := res.stdout + res.stderr
 		if m := reqNum.FindString(out); m != "" {
-			t.Errorf("mintmark %s names requirement number %s: say what it means instead\n%s", strings.Join(args, " "), m, out)
+			t.Errorf("mintmark %s names requirement %q of the frozen product spec: say what it means instead\n%s", strings.Join(args, " "), m, out)
 		}
 	}
 }

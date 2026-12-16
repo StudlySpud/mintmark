@@ -115,7 +115,7 @@ func start(ctx context.Context, o Options, stdout io.Writer) (*Server, net.Liste
 	}
 	// 2. SOPS's audit feature is out of scope.
 	if _, err := os.Lstat(auditFile); err == nil {
-		return nil, nil, fatalf("%s exists: SOPS's audit feature is not supported (section 10); remove it from the minter's filesystem", auditFile)
+		return nil, nil, fatalf("%s exists: SOPS's audit feature is not supported; remove it from the minter's filesystem", auditFile)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, fatalf("cannot check for %s: %v", auditFile, err)
 	}

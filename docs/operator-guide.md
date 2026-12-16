@@ -175,7 +175,10 @@ that, CI checks everything against the keys the base branch holds.
 
 5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
    (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
-   naming you for `.sops.yaml`, `.mintmark/` and the CI workflows.
+   naming you for `.sops.yaml`, `.mintmark/` and `.github/` (the workflows and `CODEOWNERS`
+   itself), and the branch rule's *Require review from Code Owners* on.
+   [The CI guide](install/ci.md) has the workflow (Mintmark's Action on GitHub, or a recipe for any
+   other CI) and the settings.
 
 6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
    repository:

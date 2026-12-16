@@ -55,6 +55,13 @@ jobs:
       # Before the first release there is nothing to scan, so the run instead asks the registry
       # about an unused version the way the release gate will, with the same kind of token. A
       # green run here means v0.1.0's gate can tell "unused" from "cannot tell" (docs/releasing.md).
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.release.outputs.tag == ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Before the first release, the gate's registry check answers
         if: steps.release.outputs.tag == ''
         env:

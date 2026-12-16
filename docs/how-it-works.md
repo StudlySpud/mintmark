@@ -226,7 +226,7 @@ never re-keys: it holds no key that could.
 | A requester edits the policy the minter loads | The minter refuses a policy not signed by a trusted operator key, and keeps its last valid one. |
 | A container that reads an existing secret through compose interpolation | **Outside Mintmark.** Only review of compose changes prevents it: any container on a host can read any secret on that host. |
 | A stolen API token | It mints only files the thief cannot decrypt, for the hosts it is allowed. Tokens expire, are rate-limited and audited, and can be revoked one at a time or all at once. |
-| A token sent over plain HTTP | The client refuses `http://` except to loopback. |
+| A token sent over plain HTTP | The client refuses `http://` except to loopback, unless the person running it allows it with `--allow-http` or `MINTMARK_ALLOW_HTTP=1`, and then warns on every call. |
 | A stolen operator key | The thief can sign, but every change still passes CI and review, and re-keying needs an age private key. A security-key operator key cannot be copied. Re-sign with a trusted key and revoke the stolen one. |
 | A copied minter signing key | The thief can sign a receipt for a value they chose, so replace the key, remove the old one everywhere it is pinned, and mint again every secret it signed. A forbidden secret it signed is vouched for again by the operator with a minted-file seal. |
 | A future quantum computer and today's copies of the repository | Recipients are post-quantum by default; a classic one is refused unless the operator signs a policy allowing it. |

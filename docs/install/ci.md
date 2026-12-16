@@ -71,8 +71,12 @@ rule naming the operator for the trust files and the workflows:
 /.sops.yaml          @your-operator
 /.sops.yaml.sig      @your-operator
 /.mintmark/          @your-operator
-/.github/workflows/  @your-operator
+/.github/            @your-operator
 ```
+
+`/.github/` covers the workflows and `CODEOWNERS` itself, so no change can quietly drop the
+operator from it first. GitHub only *requests* a code owner's review unless the branch rule also
+has **Require review from Code Owners** turned on: turn it on.
 
 Changes to those files fail `verify` on purpose, unless signed by an operator key already on the
 base branch (`.sops.yaml` and the policy), so they always reach the operator.

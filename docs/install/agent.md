@@ -71,7 +71,7 @@ the script itself: a fine-grained, read-only token (repository access: Mintmark 
 *Contents*, read). Download the three files through GitHub's API with it:
 
 ```bash
-TOKEN=<read-only token>          # visible to anyone who can use this environment; delete it at go-public
+TOKEN=<read-only token>   # readable by anyone who can use this environment, and possibly the agent; delete it at go-public
 for f in "$FILE" checksums.txt checksums.txt.sigstore.json; do
   id=$(curl -fsSL -H "Authorization: Bearer $TOKEN" \
     "https://api.github.com/repos/StudlySpud/mintmark/releases/tags/v$VERSION" \
@@ -81,8 +81,9 @@ for f in "$FILE" checksums.txt checksums.txt.sigstore.json; do
 done
 ```
 
-in place of the `for` line above. The token can read Mintmark's code and releases and nothing
-else, and none of your secrets.
+in place of the `for` line above (it needs `jq`). The token can read Mintmark's code and
+releases and nothing else, and none of your secrets. Anyone who can use the environment, and
+possibly the agent through its tools, can read it: delete it once Mintmark is public.
 
 ### 2. The token, so the agent never holds it
 
@@ -105,7 +106,7 @@ Either way, set `MINTMARK_URL=https://mint.example.com` as an environment variab
 
 Add to the environment's allowed domains:
 
-- **your minter's hostname** (`mint.example.com`), unless a network secret already names it;
+- **your minter's hostname** (`mint.example.com`), even with a network secret for it;
 - **`tuf-repo-cdn.sigstore.dev`**, where cosign fetches Sigstore's trust root to check the
   release's signature.
 
