@@ -462,3 +462,38 @@ func keys(m map[string]string) []string {
 	}
 	return out
 }
+
+// TestRender_Rereview9b_M1_RelativeOut: a relative --out is judged from the folder render runs
+// in, as the Komodo pre-deploy command runs it (--dir .. --out mintmark.env from the app's
+// folder): an app folder's own .gitignore covering it passes, and root lines anchored at the top
+// (/mintmark.env), which do not cover the real file, are refused.
+func TestRender_Rereview9b_M1_RelativeOut(t *testing.T) {
+	const app = renderDir + "/myapp"
+	run := func(e *renderHost) testkit.Result {
+		e.r.WriteFile(app+"/compose.yaml", []byte("services: {}\n"))
+		return e.h.Render(t, e.r.Path(app), "--dir", "..", "--service", "myapp", "--out", "mintmark.env", "--init-ledger")
+	}
+	t.Run("app folder .gitignore", func(t *testing.T) {
+		e := newRenderHost(t)
+		e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+		e.r.WriteFile(app+"/.gitignore", []byte("mintmark.env\n*.mintmark-tmp-*\n"))
+		if res := run(e); res.Code != 0 {
+			t.Fatalf("exit %d, want 0\n%s", res.Code, res.Stderr)
+		}
+		if _, err := os.Stat(e.r.Path(app + "/mintmark.env")); err != nil {
+			t.Errorf("mintmark.env not written in the app folder: %v", err)
+		}
+	})
+	t.Run("anchored at the top", func(t *testing.T) {
+		e := newRenderHost(t)
+		e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+		e.r.WriteFile(".gitignore", []byte("/mintmark.env\n/.mintmark.env.mintmark-tmp-*\n"))
+		res := run(e)
+		if res.Code != 2 || !strings.Contains(string(res.Stderr), "not ignored by Git") {
+			t.Fatalf("exit %d, want 2 (not ignored)\n%s", res.Code, res.Stderr)
+		}
+		if _, err := os.Stat(e.r.Path(app + "/mintmark.env")); err == nil {
+			t.Error("mintmark.env was written where Git would commit it")
+		}
+	})
+}

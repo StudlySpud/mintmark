@@ -23,8 +23,9 @@ mintmark render --dir <folder> --out <file>
 - `--out`: a regular file path whose folder exists; a symlink at the path is refused. An `--out`
   inside the checkout must be ignored by Git (`git check-ignore`), else exit 2 before the lock:
   "`<out>` is inside the repository and not ignored by Git", hint "add it to .gitignore, or write
-  the .env outside the checkout". A plaintext `.env` Git does not ignore could be committed, and
-  verify refuses it on the next render. The temporary file `render` writes beside it,
+  the .env outside the checkout". A plaintext output Git does not ignore could be committed. Verify
+  also refuses a plaintext file named exactly `.env`; any other name (such as `mintmark.env`)
+  relies on this check alone. A relative `--out` is judged from the folder `render` runs in. The temporary file `render` writes beside it,
   `.<name>.mintmark-tmp-*`, must be ignored too (it holds the values if `render` is stopped while
   writing), else exit 2 the same way, hint "add this line to .gitignore: *.mintmark-tmp-*".
 - Needs `git` and `sops` on `PATH`; the host's age key is `sops`'s business.

@@ -237,13 +237,24 @@ func Render(ctx context.Context, o Options) *Result {
 }
 
 // checkOutIgnored refuses an --out inside the checkout that Git does not ignore: a plaintext
-// .env there could be committed, and verify refuses it on the next render.
+// output there could be committed. verify's env-plaintext check also catches one named exactly
+// .env; any other name relies on this check alone.
 func checkOutIgnored(repo, out string) *Failure {
-	inside, err := verify.InsideDir(repo, out)
+	// Git runs at the checkout's top, so a relative --out is made absolute (from the folder
+	// render runs in) and its folder's symlinks resolved, as repo's are, before Git is asked
+	// about it (phase 9 re-review 2, M1).
+	abs := out
+	if a, err := filepath.Abs(out); err == nil {
+		if d, err := filepath.EvalSymlinks(filepath.Dir(a)); err == nil {
+			a = filepath.Join(d, filepath.Base(a))
+		}
+		abs = a
+	}
+	inside, err := verify.InsideDir(repo, abs)
 	if err != nil || !inside {
 		return nil
 	}
-	ignored, err := gitread.Ignored(repo, out)
+	ignored, err := gitread.Ignored(repo, abs)
 	switch {
 	case err != nil:
 		return &Failure{Check: "out", Path: out, Detail: fmt.Sprintf("cannot ask Git whether %s is ignored: %v", out, err)}
@@ -253,7 +264,7 @@ func checkOutIgnored(repo, out string) *Failure {
 	}
 	// The temporary file writeEnv puts beside it holds the same plaintext until the rename: if
 	// render is killed meanwhile it stays, so Git must ignore it too (phase 9 re-review R-J1).
-	probe := filepath.Join(filepath.Dir(out), strings.TrimSuffix(tempPattern(out), "*")+"0")
+	probe := filepath.Join(filepath.Dir(abs), strings.TrimSuffix(tempPattern(out), "*")+"0")
 	ignored, err = gitread.Ignored(repo, probe)
 	switch {
 	case err != nil:

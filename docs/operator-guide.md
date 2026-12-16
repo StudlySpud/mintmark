@@ -536,6 +536,10 @@ Once the change above is merged, set the host up to deploy. You need on the host
   one, since the `.env` is readable only by it). For Komodo it is the user Periphery runs as,
   root unless you changed it. The host's age key must be readable by it.
 
+**The host's checkout** (here `/srv/infra`) is cloned and pulled by the deploy user, so it owns
+it: Git refuses to read a checkout another user owns ("detected dubious ownership"), and `render`
+shows that message. (Or add the folder to the deploy user's `safe.directory`.)
+
 **Run every `render` and `ledger` command as the deploy user**, never with plain `sudo`: they
 rewrite `/var/lib/mintmark/ledger.json`, and a ledger written by root (mode `0600`) stops every
 later deploy with "permission denied". On a plain host, from the checkout:

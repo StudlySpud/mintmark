@@ -154,7 +154,9 @@ func checkoutTop(repo string) (string, error) {
 	}
 	top, err := gitread.TopLevel(d)
 	if err != nil {
-		return "", fmt.Errorf("%s is not in a Git checkout", d)
+		// Git's own reason, such as "detected dubious ownership" when the deploy user does not
+		// own the checkout (phase 9 re-review 2, L1).
+		return "", fmt.Errorf("%s is not in a Git checkout, or Git refused to read it (%v)", d, err)
 	}
 	t, err := filepath.EvalSymlinks(top)
 	if err != nil {
