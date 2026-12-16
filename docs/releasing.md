@@ -10,8 +10,8 @@ Each release `vX.Y.Z` publishes, all built from the tagged commit:
 
 - `mintmark_X.Y.Z_<os>_<arch>.tar.gz` for Linux and macOS, on amd64 and arm64. (Windows is not
   built: use the Linux binary under WSL.) Each archive holds the binary, `LICENSE`, `README.md`,
-  `CHANGELOG.md`, `SECURITY.md` and `install-tools.sh` (which installs the `sops` a deploy host
-  needs, checked against the checksum it pins), and has an SPDX SBOM beside it (`.sbom.json`).
+  `CHANGELOG.md`, `SECURITY.md`, `install-tools.sh` (which installs the `sops` a deploy host
+  needs, checked against the checksum it pins) and the agent skill `skills/mintmark/SKILL.md`, and has an SPDX SBOM beside it (`.sbom.json`).
 - `.deb` and `.rpm` packages for Linux.
 - `checksums.txt`, the SHA-256 of every file above, and `checksums.txt.sigstore.json`, a cosign
   signature bundle for it. Checking that one signature and then the checksums checks everything.

@@ -334,8 +334,8 @@ configuration: see [A deploy was refused](#a-deploy-was-refused).
   mode `0600`, so Compose must run as that user to read it.
 - **Name each secret in the compose file.** The `.env` (or Komodo's `--env-file`) only fills
   `${NAME}` in the compose file; nothing reaches a container unless the file names it. Pass each
-  as `NAME: ${NAME}` under the service's `environment:`, or give the service `env_file:` with the
-  rendered file.
+  as `NAME: ${NAME:?minted by Mintmark}` under the service's `environment:`: with `:?`, Compose
+  refuses to start the app when a secret is missing, instead of starting it with an empty value.
 - **Keep `--out` outside the checkout**, or ignored by Git: add its name, and `*.mintmark-tmp-*`
   for the temporary file `render` writes beside it, to the repository's `.gitignore`. `render`
   refuses an `--out`, or a temporary file beside it, that Git would commit, and names the line to

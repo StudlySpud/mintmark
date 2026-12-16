@@ -12,6 +12,7 @@ name = "myapp"
 [stack.config]
 server = "app-host-01"
 git_provider = "github.com"
+# git_account = "your-github-user"   # needed when the repository is private
 repo = "acme/infra"
 branch = "main"
 run_directory = "hosts/app-host-01/myapp"

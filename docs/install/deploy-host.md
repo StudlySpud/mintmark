@@ -88,10 +88,11 @@ Every deploy is then:
 ```sh
 git pull --ff-only
 mintmark render --dir hosts/app-host-01 --service myapp --out /srv/myapp/.env
-docker compose --project-directory /srv/myapp up -d
+docker compose -f hosts/app-host-01/myapp/compose.yaml --project-directory /srv/myapp up -d
 ```
 
-stopping at the first failure (`set -e` in a script). [Deploying with
+stopping at the first failure (`set -e` in a script). The compose file comes from the checkout, so
+a merged change to it deploys; the `.env` stays outside the checkout, in the app's folder. [Deploying with
 render](../operator-guide.md#deploying-with-render) has the rules for `--out`, `--service` and the
 compose file.
 

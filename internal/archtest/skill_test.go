@@ -33,7 +33,8 @@ func TestSkill_CoversWhatItPromises(t *testing.T) {
 		"merge conflict in `mintmark.index`", "`mintmark index`",
 		"never by calling the minter's API",         // FR-022
 		"| 1 |", "| 2 |", "| 3 |", "| 4 |", "| 5 |", // each exit status
-		"${MYAPP_", // mapping to the app's names in compose
+		"${MYAPP_", ":?minted by Mintmark", // mapping to the app's names in compose, refusing an empty value
+		"mintmark verify --base", // the rotation check, as CI runs it
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("SKILL.md does not cover %q", want)

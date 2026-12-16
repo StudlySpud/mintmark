@@ -53,6 +53,8 @@ archives:
       # The tool installer, so a host can install the sops it pins from the signed archive.
       - src: scripts/install-tools.sh
         strip_parent: true
+      # The agent skill, to copy into a repository's skills folder (docs/install/agent.md).
+      - skills/mintmark/SKILL.md
     builds_info:
       mtime: "{{ .CommitDate }}"
 

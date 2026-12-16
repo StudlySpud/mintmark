@@ -23,6 +23,16 @@ them, never in a prompt or a file in the repository. The token is never a flag: 
 On a machine of your own, install `mintmark` as [on your workstation](workstation.md), steps 1
 to 3, and set the two variables in the agent's environment.
 
+## Give the agent the skill
+
+Mintmark ships an agent skill, `skills/mintmark/SKILL.md`, in each release archive and in its
+source. It teaches an agent what the command cannot: when not to mint, how to choose names, types
+and `rotation`, how to map secrets in the compose file, the rules (commit exactly as written,
+never decrypt) and what each error means. Copy the `mintmark` folder, with `SKILL.md` in it, into
+your repository's agent skills folder (for Claude Code, `.claude/skills/mintmark/`), or add it in
+the platform's skill settings. Take it from the same release as the binary you install, and
+update both together.
+
 ## In a cloud agent environment
 
 Cloud agents such as Claude Code on the web run each session in a fresh machine built from an

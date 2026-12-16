@@ -18,8 +18,8 @@ keys, internal passwords between services, API keys the app itself checks.
 Do not use it for:
 
 - a token or key **issued by someone else** (a vendor's API key, an SMTP password, an OAuth
-  client secret): a person adds those by hand. Say so, name the variable the app needs, and leave
-  it for them;
+  client secret): a person adds those by hand. Map the variable in the compose file with the
+  `:?` form anyway, and list each one in the pull request for the operator to fill in;
 - a password **a person must know or type** (an admin login): same;
 - anything that is not secret (a hostname, a port, a feature flag): that goes in the compose file
   in plain text.
@@ -56,6 +56,8 @@ mintmark mint --list-types      # the types and sizes
      signed links). Changing it loses data or breaks what was issued.
    - `allowed` for session keys, cookie secrets and internal passwords that can be reset: a
      rotation logs people out or needs a restart, nothing worse.
+   - A password a service **stores on its first start** (a database's initial password) cannot
+     be changed by minting a new one: the service keeps the old one. Make it `forbidden`.
    - **When unsure, `forbidden`.** That mistake costs a review later; the other one costs data.
 
 ## Minting
@@ -68,23 +70,35 @@ mintmark mint --host app-host-01 --service myapp \
 
 Run it with `--dry-run` first, then without. It writes each secret file and its `.mint` receipt
 where the policy says, updates the folder's `mintmark.index`, and checks every receipt's signature
-before writing anything. Then map each minted name to the name the app reads, in the service's
-compose entry:
+before writing anything. Record what each secret is for with `--comment NAME=text` (which app
+variable it feeds, and why its rotation): reviewers read it in the receipt.
+
+**How the values reach the app:** on deploy, the host's `mintmark render` writes every minted
+name into the `.env` Docker Compose reads. Your part is only the mapping, in the service's
+compose entry, from the minted name to the name the app reads. Never write a `render` command, a
+`.env` or a value yourself.
 
 ```yaml
 services:
   myapp:
     environment:
-      APP_SECRET_KEY: ${MYAPP_JWT_SECRET}     # the app's name on the left, the minted one on the right
-      APP_DATA_KEY: ${MYAPP_DATA_KEY}
+      APP_SECRET_KEY: ${MYAPP_JWT_SECRET:?minted by Mintmark}   # the app's name left, the minted one right
+      APP_DATA_KEY: ${MYAPP_DATA_KEY:?minted by Mintmark}
 ```
 
-Then commit and open a pull request:
+Always use the `:?` form: if the secret is missing from the rendered `.env`, Compose then refuses
+to start the app instead of starting it with an empty key. One minted secret may feed several
+variables, for example a database password that both the app and the database container read:
+map it in both services.
+
+Then check it the way CI will, and open a pull request:
 
 ```sh
-mintmark verify
+mintmark verify --base origin/main --repository <owner/name>   # the repository: line of .mintmark/policy.yaml
 git add -A && git commit -m "myapp: mint its secrets"
 ```
+
+Plain `mintmark verify` skips the rotation check, so always give `--base`.
 
 ## The rules
 
@@ -125,5 +139,6 @@ operator: say so in the pull request, and do not try to work around it.
 
 ## Reference
 
-- Every flag and exit code: `docs/reference/mint-client.md`.
-- How it works: `docs/how-it-works.md`.
+- Every flag and exit code: <https://github.com/StudlySpud/mintmark/blob/main/docs/reference/mint-client.md>.
+- How it works: <https://github.com/StudlySpud/mintmark/blob/main/docs/how-it-works.md>.
+- Until those are public, `mintmark mint --help` and `mintmark verify --help` give the same flags.

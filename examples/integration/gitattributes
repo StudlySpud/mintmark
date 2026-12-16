@@ -9,3 +9,5 @@
 *.accept        -text
 *.delete        -text
 mintmark.index  -text
+*.sig           -text
+.mintmark/**    -text

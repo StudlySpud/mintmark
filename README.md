@@ -95,6 +95,8 @@ host.
 - [How it works](docs/how-it-works.md): the design as built, who holds which key, and the threat
   model.
 - [Operator guide](docs/operator-guide.md): runbooks, opening with *If this happens*.
+- [Agent skill](skills/mintmark/SKILL.md): what an agent needs to know to mint, for your
+  repository's skills folder ([how](docs/install/agent.md#give-the-agent-the-skill)).
 - [Reference](docs/reference/README.md): every command, file format and the API.
 - [Releasing](docs/releasing.md): how releases are made and how to check one;
   [Upgrading SOPS](docs/upgrading-sops.md), for the maintainer.
