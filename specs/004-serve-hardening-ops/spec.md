@@ -461,7 +461,7 @@ each too-broad range.
   the operator key file, within its `valid-after`/`valid-before` dates and namespaces. If one is
   not (removed, expired, or the file is missing, empty, unreadable or lists the minter's own
   key), the minter drops the trust and is not ready, logged as `not_ready` naming the key, until
-  a set signed by a trusted key loads (F41; phase 3 review H1, Richard 2026-12-14).
+  a set signed by a trusted key loads (F41; phase 3 review H1, the operator 2026-12-14).
 - **FR-010**: Changes to `name`, `repository`, `listen`, `signing_key_file`, or turning `tls` on or
   off, MUST be refused at reload, keeping the whole current configuration, and logged as needing a
   restart.

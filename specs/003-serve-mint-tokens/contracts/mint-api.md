@@ -28,7 +28,7 @@ Processing order, each step answering with the first failure:
    `WWW-Authenticate: Bearer`.
    One exception: while the token store cannot be read (contract `mintmark-config.md`, startup
    step 8), no token can be checked, so every request with a token in the grammar gets step 2's
-   `503 not_ready` (Richard, 2026-12-14: telling real callers the truth outweighs hiding from a
+   `503 not_ready` (the operator, 2026-12-14: telling real callers the truth outweighs hiding from a
    stranger that the minter is broken).
 2. Not ready (6.3) → `503 not_ready`, detail `"the minter is not ready; see its log"`.
 3. `Content-Type` is exactly `application/json`, optionally `; charset=utf-8` (case-insensitive

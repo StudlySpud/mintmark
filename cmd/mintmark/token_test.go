@@ -77,7 +77,7 @@ func createdID(t *testing.T, r result) string {
 	return m[1]
 }
 
-// TestTokenCreate_F19_NameHeldUntilRevoked: US3 scenario 1, F19 as revised (Richard,
+// TestTokenCreate_F19_NameHeldUntilRevoked: US3 scenario 1, F19 as revised (the operator,
 // 2026-12-14). A name is held by one token that is not revoked; once that token is revoked the
 // name can be issued again, under a new id.
 func TestTokenCreate_F19_NameHeldUntilRevoked(t *testing.T) {
