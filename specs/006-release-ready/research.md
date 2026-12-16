@@ -113,21 +113,26 @@ reachable from the build environment; the same docs live in the GoReleaser repos
   symbols; on a clean scheduled run, comment and close it. Uses the `gh` command already on the
   runner with `issues: write` for that job only.
 - **Decision (image)**: a new weekly workflow scans the newest published release image with
-  **Grype**, installed as a pinned binary with a checked SHA-256 (as `sops` is), using
-  `--only-fixed --fail-on high`. Findings open or update one issue "Image scan: fixable
-  High/Critical in vX.Y.Z", labelled `security`; a clean run comments and closes it. If the scan
-  cannot fetch its database or the image, the run fails and touches no issue.
-- **Rationale**: Trivy's release, `trivy-action` and `setup-trivy` were compromised in March 2026
-  (CVE-2026-33634, 76 of 77 action tags force-pushed to credential-stealing code). Grype is the
-  other mainstream open-source scanner; a pinned, checksum-checked binary avoids trusting a mutable
-  third-party action at all.
+  **Trivy** (operator's choice, 2026-12-16: familiar from work), installed as a pinned binary whose
+  SHA-256 is checked (as `sops` is) and whose release signature is checked with cosign, with no
+  third-party action. Run as `trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
+  --format json`. Findings open or update one issue "Image scan: fixable High/Critical in
+  vX.Y.Z", labelled `security`; a clean run comments and closes it. If the scan cannot fetch its
+  database or the image, the run fails and touches no issue.
+- **Why the safeguards**: in March 2026 (CVE-2026-33634) attackers published a malicious Trivy
+  release (v0.69.4, then poisoned images v0.69.5/6) and force-pushed 76 of 77 `trivy-action` tags
+  to credential-stealing code. Trivy itself remains mainstream and maintained, and the project has
+  since recovered. What protects a user is what this plan does anyway: never use the action, pin
+  an exact known-good version, check its checksum and signature, and let Renovate propose upgrades
+  as reviewed pull requests rather than taking new releases automatically. Grype was the
+  alternative considered.
 - **Cost**: two short weekly jobs (about 2 to 4 minutes together).
 
 ## R10. Renovate
 
 - **Decision**: add `vulnerabilityAlerts` with `labels: ["security"]` and `automerge: false`, and
   `osvVulnerabilityAlerts: true` so security updates are found from the OSV database even without
-  the Git host's alerts. Add the GoReleaser, cosign, Grype and gitleaks versions to the regex
+  the Git host's alerts. Add the GoReleaser, cosign, Trivy and gitleaks versions to the regex
   manager's `install-tools.sh` pattern. The new workflows' actions are pinned by commit, which
   `helpers:pinGitHubActionDigests` already maintains.
 

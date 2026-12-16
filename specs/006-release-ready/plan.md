@@ -22,7 +22,7 @@ integration examples and SOPS runbook are written. Three small features (#11, #4
 **Language/Version**: Go (go.mod `go 1.26.0`, `toolchain go1.27.5`); Bash for the Action and scripts
 
 **Primary Dependencies**: no new Go modules. Release tooling, all pinned by version and checksum or
-commit: GoReleaser v2 (with nFPM and Syft), cosign v3, Grype, gitleaks, `sigstore/cosign-installer`,
+commit: GoReleaser v2 (with nFPM and Syft), cosign v3, Trivy, gitleaks, `sigstore/cosign-installer`,
 `docker/setup-buildx-action`, `docker/setup-qemu-action`, `docker/login-action`
 
 **Storage**: files only (host ledger JSON gains no fields; #40 removes items)
@@ -102,7 +102,7 @@ action.yml               new composite Action
 .github/workflows/       ci.yml (weekly govulncheck issue), release.yml (new), image-scan.yml (new)
 .github/ISSUE_TEMPLATE/, .github/pull_request_template.md   new
 renovate.json            vulnerabilityAlerts, OSV, new tool versions
-scripts/install-tools.sh goreleaser, cosign, grype, gitleaks (opt-in flags; tests do not need them)
+scripts/install-tools.sh goreleaser, cosign, trivy, gitleaks (opt-in flags; tests do not need them)
 skills/mintmark/SKILL.md new
 examples/integration/    new
 docs/                    getting-started.md, install/*, how-it-works.md, releasing.md,
@@ -145,4 +145,4 @@ for the infra repository, the read-only token) are steps for the operator, writt
 | Addition | Why needed | Simpler alternative rejected because |
 |---|---|---|
 | Draft-then-publish release with a self-check job | A part-failed run must never look like a complete release (spec edge case) | Publishing directly leaves a half-signed release that immutability then freezes |
-| Grype as a pinned binary rather than a scan action | Avoid mutable third-party action code in a job with write access to issues | The mainstream scan actions were the vector in the 2026 Trivy compromise |
+| Trivy as a pinned, checksum- and signature-checked binary rather than its action | Avoid mutable third-party action code in a job with write access to issues | `trivy-action` tags were the main vector in the March 2026 Trivy compromise |

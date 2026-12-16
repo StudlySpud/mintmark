@@ -1,7 +1,7 @@
 # Quickstart: validating milestone 7
 
 Run from the repository root after `scripts/install-tools.sh` (add `--release-tools` for
-GoReleaser, cosign, Grype and gitleaks, from phase 1 on).
+GoReleaser, cosign, Trivy and gitleaks, from phase 1 on).
 
 ## 1. Version (phase 1)
 

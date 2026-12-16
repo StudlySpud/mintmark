@@ -11,8 +11,9 @@ whose trace reaches a function in this module are "reachable".
 - None: if that issue is open, comment "Clear as of <date> (run link)" and close it.
 - The job still fails on reachable findings (as today), so a pull request is blocked too.
 
-**Image** (`image-scan.yml`, weekly): find the newest published release tag; `grype
-ghcr.io/studlyspud/mintmark:<tag> --only-fixed --fail-on high -o json`.
+**Image** (`image-scan.yml`, weekly): find the newest published release tag; `trivy image
+--ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 --format json ghcr.io/studlyspud/mintmark:<tag>`
+(Trivy pinned by version, SHA-256 and release signature; no action).
 - Findings: open or comment on `Image scan: fixable High/Critical in <tag>`, listing package,
   installed and fixed version, severity, and IDs.
 - None: close any open image-scan issue with a comment.
