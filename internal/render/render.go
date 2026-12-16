@@ -251,7 +251,24 @@ func checkOutIgnored(repo, out string) *Failure {
 		return &Failure{Check: "out", Path: out, Detail: out + " is inside the repository and not ignored by Git",
 			Hint: "add it to .gitignore, or write the .env outside the checkout"}
 	}
+	// The temporary file writeEnv puts beside it holds the same plaintext until the rename: if
+	// render is killed meanwhile it stays, so Git must ignore it too (phase 9 re-review R-J1).
+	probe := filepath.Join(filepath.Dir(out), strings.TrimSuffix(tempPattern(out), "*")+"0")
+	ignored, err = gitread.Ignored(repo, probe)
+	switch {
+	case err != nil:
+		return &Failure{Check: "out", Path: out, Detail: fmt.Sprintf("cannot ask Git whether %s's temporary file is ignored: %v", out, err)}
+	case !ignored:
+		return &Failure{Check: "out", Path: out, Detail: "render's temporary file beside " + out + " (" + tempPattern(out) +
+			") is inside the repository and not ignored by Git: if render were stopped while writing, it would hold the values",
+			Hint: "add this line to .gitignore: *.mintmark-tmp-*"}
+	}
 	return nil
+}
+
+// tempPattern is the name pattern of the temporary file writeEnv writes beside out.
+func tempPattern(out string) string {
+	return "." + path.Base(filepath.ToSlash(out)) + ".mintmark-tmp-*"
 }
 
 // ledgerFolder checks that the ledger's folder exists; with --init-ledger it creates it, 0700.
@@ -467,7 +484,7 @@ var writeEnvFn = writeEnv
 // folder synced. A failure leaves the previous .env and no temporary file.
 func writeEnv(out string, data []byte) error {
 	dir := filepath.Dir(out)
-	f, err := os.CreateTemp(dir, "."+path.Base(filepath.ToSlash(out))+".mintmark-tmp-*")
+	f, err := os.CreateTemp(dir, tempPattern(out))
 	if err != nil {
 		return err
 	}

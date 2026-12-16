@@ -379,6 +379,16 @@ func TestRender_Review5_M2_OutInRepo(t *testing.T) {
 		t.Error("a ledger was written")
 	}
 	e.r.WriteFile(".gitignore", []byte(".env\n"))
+	// The temporary file beside it must be ignored too (phase 9 re-review R-J1).
+	res = e.render(t, "--init-ledger")
+	if out := string(res.Stderr); res.Code != 2 || !strings.Contains(out, "temporary file") ||
+		!strings.Contains(out, "add this line to .gitignore: *.mintmark-tmp-*") {
+		t.Fatalf("temporary file not ignored: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if _, err := os.Stat(e.h.Ledger); err == nil {
+		t.Error("a ledger was written")
+	}
+	e.r.WriteFile(".gitignore", []byte(".env\n*.mintmark-tmp-*\n"))
 	for i := range 2 {
 		if res := e.render(t, "--init-ledger"); res.Code != 0 {
 			t.Fatalf("ignored, render %d: exit %d\n%s", i+1, res.Code, res.Stderr)

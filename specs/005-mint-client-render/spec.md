@@ -350,7 +350,9 @@ address and prints the warning; without it, each refuses.
   regular file path; a symlink at the destination is refused rather than followed. An `--out`
   inside the checkout must be ignored by Git, else `render` refuses before doing anything (exit 2),
   saying to add it to `.gitignore` or write it outside the checkout: a plaintext `.env` that Git
-  does not ignore can be committed, and verify refuses it on the next render.
+  does not ignore can be committed, and verify refuses it on the next render. The temporary file it
+  writes beside `--out` (`*.mintmark-tmp-*`) must be ignored too, or it refuses the same way and names
+  the `.gitignore` line (re-review R-J1, the operator's choice).
 - A ledger that does not parse, or that holds an unknown field: `render` refuses and says how to
   recover (restore from backup, or start again with `--init-ledger`, accepting the loss of
   protection until the next deploy).

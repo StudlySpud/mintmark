@@ -610,7 +610,8 @@ configuration: see [A deploy was refused](#a-deploy-was-refused).
   rendered file.
 - **Keep `--out` outside the checkout**, or ignored by Git: add its name, and `*.mintmark-tmp-*`
   for the temporary file `render` writes beside it, to the repository's `.gitignore`. `render`
-  refuses an `--out` that Git would commit.
+  refuses an `--out`, or a temporary file beside it, that Git would commit, and names the line to
+  add.
 
 **With Komodo:** `render` runs as each stack's pre-deploy command, inside the Periphery container,
 so everything it needs goes into that container. One stack per app, its compose file in the app's

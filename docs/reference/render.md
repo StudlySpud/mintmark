@@ -26,7 +26,9 @@ mintmark render --dir <folder> --out <file>
   inside the checkout must be ignored by Git (`git check-ignore`), else exit 2 before the lock:
   "`<out>` is inside the repository and not ignored by Git", hint "add it to .gitignore, or write
   the .env outside the checkout". A plaintext `.env` Git does not ignore could be committed, and
-  verify refuses it on the next render.
+  verify refuses it on the next render. The temporary file `render` writes beside it,
+  `.<name>.mintmark-tmp-*`, must be ignored too (it holds the values if `render` is stopped while
+  writing), else exit 2 the same way, hint "add this line to .gitignore: *.mintmark-tmp-*".
 - Needs `git` and `sops` on `PATH`; the host's age key is `sops`'s business.
 
 ## Steps (stop at the first failure)

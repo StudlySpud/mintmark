@@ -2037,10 +2037,14 @@ repository. The README must list these obligations, and v1 ships an example of e
    feedback for mistakes, not the guard against a hostile change: a change can edit the CI
    workflow too. The host's `render` is the guard.
 4. **The decrypted `.env` is never committed.** `render` writes plaintext into the repository
-   checkout on the host, so `.gitignore` excludes every `.env`, at any depth:
+   checkout on the host, so `.gitignore` excludes every `.env`, at any depth, and the temporary
+   file `render` writes beside it before renaming it into place (it holds the same values if
+   `render` is stopped while writing); `render` refuses an output inside the checkout unless Git
+   ignores both:
 
    ```text
    .env
+   *.mintmark-tmp-*
    ```
 
    As a guard against one committed anyway (force-added, or on a host that can push),
@@ -2788,6 +2792,9 @@ own changes are in `CHANGELOG.md`.
   A base ref named by a short name must be exactly one branch or remote-tracking branch by Git's own lookup, and `accept` and `seal --minted` default to
   `refs/heads/main`, so a pushed tag cannot stand in for the base whose keys are trusted (F58,
   F59; found while reviewing milestone 6).
+  `render` also refuses an output inside the checkout whose temporary file Git would not ignore,
+  and `.gitignore` gains `*.mintmark-tmp-*` (section 8, item 4). Decided in milestone 6's phase 9
+  re-review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);
