@@ -105,11 +105,11 @@ weekly jobs raise issues. **Independent test**: [quickstart](quickstart.md) sect
 **Goal**: an agent can add an app; an integrator can copy the examples. **Independent test**:
 quickstart section 6.
 
-- [ ] T027 [P] [US7] skills/mintmark/SKILL.md covering every point of F56 (now in docs/history/product-spec-v1.md), in the Agent Skills format, telling agents to use `mintmark mint` and never the API (FR-022); archtest checks its front matter and links
-- [ ] T028 [P] [US7] examples/integration/: CI workflow using the Action, CODEOWNERS, .gitattributes, .gitignore, Komodo stack, plain deploy script, pre-commit hook (`verify --staged --base HEAD`, enabled in phase 4), each with a header saying where it goes and what to change (FR-023, FR-027)
-- [ ] T029 [P] [US7] docs/upgrading-sops.md (FR-024); dry-run it against the current version
-- [ ] T030 [P] [US7] CONTRIBUTING.md, .github/ISSUE_TEMPLATE/ (bug, feature, config.yml with blank issues off and a private-security link), .github/pull_request_template.md (FR-025)
-- [ ] T031 [US7] Scratch-repository check of the examples (quickstart section 6); phase 3 checkpoint. The phase review runs the F57 agent test (SC-009)
+- [X] T027 [P] [US7] skills/mintmark/SKILL.md covering every point of F56 (now in docs/history/product-spec-v1.md), in the Agent Skills format, telling agents to use `mintmark mint` and never the API (FR-022); archtest checks its front matter and links
+- [X] T028 [P] [US7] examples/integration/: CI workflow using the Action, CODEOWNERS, .gitattributes, .gitignore, Komodo stack, plain deploy script, pre-commit hook (`verify --staged --base HEAD`, enabled in phase 4), each with a header saying where it goes and what to change (FR-023, FR-027)
+- [X] T029 [P] [US7] docs/upgrading-sops.md (FR-024); dry-run it against the current version
+- [X] T030 [P] [US7] CONTRIBUTING.md, .github/ISSUE_TEMPLATE/ (bug, feature, config.yml with blank issues off and a private-security link), .github/pull_request_template.md (FR-025)
+- [X] T031 [US7] Scratch-repository check of the examples (quickstart section 6); phase 3 checkpoint. The phase review runs the F57 agent test (SC-009)
 
 ---
 
