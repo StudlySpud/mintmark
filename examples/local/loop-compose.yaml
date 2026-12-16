@@ -1,0 +1,18 @@
+# The local test kit's demo service for loop.sh: it starts with the .env that mintmark render
+# wrote, and prints each expected variable's name and "present", never its value. It exits 1,
+# naming the first variable missing. busybox 1.37, pinned by digest.
+name: mintmark-kit-loop
+services:
+  demo:
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    env_file: ${ENV_FILE:?ENV_FILE is the rendered .env}
+    network_mode: none
+    read_only: true
+    command:
+      - sh
+      - -c
+      - |
+        for n in MYAPP_JWT_SECRET MYAPP_DATA_KEY; do
+          eval "v=\$$$$n"
+          if [ -n "$$v" ]; then echo "$$n present"; else echo "$$n missing"; exit 1; fi
+        done

@@ -12,8 +12,10 @@ import (
 )
 
 // TestServe_SC004_Performance: product spec N23. The minter starts and answers in under 1 s;
-// a mint of 1 secret completes in under 1 s and of 32 secrets in under 5 s; idle after them, it
-// holds under 50 MB of memory. SC-005: /healthz and /readyz each answer in under 50 ms, and
+// a mint of 1 secret completes in under 1 s and of 32 secrets in under 5 s; idle after them, its
+// own working memory is under 25 MB and its total under 80 MB (N23 as changed for milestone 6,
+// issue #33: most of the total is the loaded code of SOPS's libraries, which grows as the one
+// binary gains roles, so the working memory is the tight limit). SC-005: /healthz and /readyz each answer in under 50 ms, and
 // mintmark healthcheck exits within 5 s. Slow by nature, so skipped with -short; CI runs it.
 func TestServe_SC004_Performance(t *testing.T) {
 	if testing.Short() {
@@ -72,21 +74,32 @@ func TestServe_SC004_Performance(t *testing.T) {
 	}
 
 	time.Sleep(time.Second) // idle
-	if rss := logMemory(t, m, "after the mints"); rss > 50<<20 {
-		t.Errorf("idle memory after the mints: %d MB, want under 50 MB (N23 limits the total)", rss>>20)
+	total, working := logMemory(t, m, "after the mints")
+	if working > maxIdleWorking {
+		t.Errorf("idle working memory after the mints: %d MB, want under %d MB (N23)", working>>20, maxIdleWorking>>20)
+	}
+	if total > maxIdleTotal {
+		t.Errorf("idle memory after the mints: %d MB in total, want under %d MB (N23)", total>>20, maxIdleTotal>>20)
 	}
 }
 
-// logMemory logs the minter's resident memory, the total (VmRSS, which N23 limits) beside its
-// working memory (RssAnon) and the program's own mapped code (RssFile), so a failure says which
-// grew; and returns the total in bytes.
-func logMemory(t *testing.T, m *testkit.Minter, when string) int64 {
+// The idle-memory limits (milestone 6 research R15): the minter's own working memory is held
+// tight; the total, mostly the binary's mapped code, has room to grow with the binary's roles.
+const (
+	maxIdleWorking = 25 << 20
+	maxIdleTotal   = 80 << 20
+)
+
+// logMemory logs the minter's resident memory, the total (VmRSS) beside its working memory
+// (RssAnon) and the program's own mapped code (RssFile), so a failure says which grew; and
+// returns the total and the working memory in bytes.
+func logMemory(t *testing.T, m *testkit.Minter, when string) (total, working int64) {
 	t.Helper()
 	v := procStatus(t, m)
 	mb := func(k string) float64 { return float64(v[k]) / (1 << 20) }
 	t.Logf("idle memory %s: %.1f MB total (working memory %.1f MB, program code %.1f MB)",
 		when, mb("VmRSS"), mb("RssAnon"), mb("RssFile"))
-	return v["VmRSS"]
+	return v["VmRSS"], v["RssAnon"]
 }
 
 // procStatus reads the minter's memory figures, in bytes, from /proc (Linux, as the

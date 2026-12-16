@@ -40,8 +40,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprintln(w, `usage: mintmark <command> [arguments]
 
+Agents:          mint
 The minter:      serve, healthcheck, minter-status, signing-key show, operator-key, token
-CI and hosts:    verify, trust
+CI and hosts:    verify, trust, index, render, ledger
 The operator:    policy check, sign, seal, accept, edit, rekey, move
 
 Run mintmark <command> --help for a command's flags. With no command, nothing starts (N23).`)

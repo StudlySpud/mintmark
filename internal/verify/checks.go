@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/approval"
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/index"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/recipient"
@@ -33,6 +35,10 @@ Add these lines to .gitattributes so Git never converts secret files and receipt
   *.mint -text
   *.seal -text
   *.accept -text
+  *.delete -text
+  *.sops.yaml -text
+  *.sops.json -text
+  mintmark.index -text
 then check the files out again.`
 
 // checker runs the checks over one tree.
@@ -51,10 +57,15 @@ type checker struct {
 	baseRef      string          // --base as given
 	repository   string          // --repository: the policy must name it (F86); "" when not given
 
-	receipts    map[string]*receipt.Receipt   // by receipt path
-	files       map[string]*sopsfile.File     // minted dotenv secret files, by path
-	seals       map[string]*seal.Seal         // by seal path
+	receipts    map[string]*receipt.Receipt // by receipt path
+	files       map[string]*sopsfile.File   // minted dotenv secret files, by path
+	seals       map[string]*seal.Seal       // by seal path
+	mintedSeals map[string]*seal.Minted     // minted-file seals, by seal path (#28)
+	// vouched maps the receipt path a minted-file seal stands in for to that seal: c.receipts
+	// holds its receipt fields there, so the checks of minted secrets apply to it unchanged.
+	vouched     map[string]*seal.Minted
 	approvals   map[string]*approval.Approval // by approval path
+	deletions   map[string]*deletion.Approval // deletion approvals, by path
 	sealed      map[string]*sealedFile        // sealed files, by path
 	counts      Counts
 	changes     []Change // with --base, once rotation has compared
@@ -136,7 +147,7 @@ func guarded(p string) bool {
 			return true
 		}
 	}
-	return base == ".env" || p == ".sops.yaml" || strings.HasPrefix(p, ".mintmark/")
+	return base == ".env" || base == index.FileName || p == ".sops.yaml" || strings.HasPrefix(p, ".mintmark/")
 }
 
 func (c *checker) run() *Failure {
@@ -167,12 +178,14 @@ func (c *checker) run() *Failure {
 		c.checkReceipts,
 		c.checkSeals,
 		c.checkApprovals,
+		c.checkDeletions,
 		c.checkSignatures,
 		c.checkParse,
 		c.checkContentHash,
 		c.checkRecipients,
 		c.checkNames,
 		c.checkDuplicates,
+		c.checkIndex,
 		c.checkRotation,
 	} {
 		if f := check(); f != nil {
@@ -237,8 +250,12 @@ func (c *checker) checkPairing() *Failure {
 			}
 		case strings.HasSuffix(base, sealSuffix):
 			secret := strings.TrimSuffix(p, sealSuffix)
-			if s := c.tree.get(secret); s == nil || s.format == sopsfile.NotSOPS {
+			s := c.tree.get(secret)
+			if s == nil || s.format == sopsfile.NotSOPS {
 				return fail(CheckPairing, p, "is a seal with no SOPS-encrypted file beside it (%s). Remove the seal, or restore\nthe file it seals.", secret)
+			}
+			if seal.IsMinted(e.data) && !isDotenvSecret(s) {
+				return fail(CheckPairing, p, "is a minted-file seal, but %s is not a minted dotenv file (*.env.sops). Only a file\nthat had a receipt is vouched for this way: seal a hand-written file with mintmark seal.", secret)
 			}
 		case strings.HasSuffix(base, receiptSuffix):
 			secret := strings.TrimSuffix(p, receiptSuffix)
@@ -292,19 +309,124 @@ func lineChecked(p string) bool {
 			return true
 		}
 	}
-	return p == ".mintmark/policy.yaml" || p == ".mintmark/policy.yaml.sig" || p == ".sops.yaml.sig"
+	return p == ".mintmark/policy.yaml" || p == ".mintmark/policy.yaml.sig" || p == ".sops.yaml.sig" || path.Base(p) == index.FileName
+}
+
+// index: every secrets index lists exactly the secret files under its folder, with their
+// current content hashes, and no index's folder holds another (F14 check 11, F81, contract
+// index-format.md). An index is checked when it, or anything under its folder, is in scope. A
+// folder with secret files and no index is not a failure.
+func (c *checker) checkIndex() *Failure {
+	var indexes []string
+	var files []index.File
+	for _, p := range c.tree.paths {
+		e := c.tree.get(p)
+		switch {
+		case e == nil:
+		case path.Base(p) == index.FileName:
+			indexes = append(indexes, p)
+		case e.format != sopsfile.NotSOPS:
+			files = append(files, index.File{Path: p, Data: e.data})
+		}
+	}
+	if f := c.deletedIndex(files, indexes); f != nil {
+		return f
+	}
+	if inner, outer := index.Nested(indexes); inner != "" {
+		return fail(CheckIndex, inner, "is inside the folder of %s: a secret file must belong to one index only.\nRemove one of them, then run mintmark index.", outer)
+	}
+	for _, ix := range indexes {
+		if !c.indexInScope(ix) {
+			continue
+		}
+		fix := "Run mintmark index " + displayDir(index.Dir(ix)) + " to rewrite it from the files, then commit it."
+		want, err := index.Build(index.Dir(ix), files)
+		var pe *index.PathError
+		if errors.As(err, &pe) {
+			return fail(CheckIndex, pe.Path, "has a path that holds a space, a backslash, a control character or a non-ASCII\ncharacter, which the secrets index %s cannot list. Rename it using letters, digits\nand . _ - /, then run mintmark index %s.", ix, displayDir(index.Dir(ix)))
+		}
+		if err != nil {
+			return fail(CheckIndex, ix, "a file it should list could not be hashed: %v", err)
+		}
+		have, err := index.Parse(c.tree.get(ix).data)
+		if err != nil {
+			f := fail(CheckIndex, ix, "%v.", err)
+			f.Hint = fix
+			return f
+		}
+		if probs := index.Diff(want, have); len(probs) > 0 {
+			f := fail(CheckIndex, ix, "does not match its folder:\n  %s", strings.Join(probs, "\n  "))
+			f.Hint = fix
+			return f
+		}
+	}
+	return nil
+}
+
+// deletedIndex: with --base, an index the base has that the change deletes while its folder
+// still holds a secret file no other index lists fails, since the deploy tool watching it would
+// stop hearing of changes (F81). Removing an index with every secret file under it, or moving it
+// to another folder level where an index in the change lists them all, passes.
+func (c *checker) deletedIndex(files []index.File, indexes []string) *Failure {
+	if c.base == nil {
+		return nil
+	}
+	for _, ix := range c.base.paths {
+		if path.Base(ix) != index.FileName || c.tree.files[ix] != nil || !c.indexInScope(ix) {
+			continue
+		}
+		d := index.Dir(ix)
+		for _, f := range files {
+			if (d == "" || strings.HasPrefix(f.Path, d+"/")) && index.Owner(f.Path, indexes) == "" {
+				return fail(CheckIndex, ix, "is in %s but this change deletes it, while its folder still holds secret files that\nno other index lists, such as %s. The deploy tool that watches it would stop redeploying\nwhen a secret changes (F81). Restore it, or run mintmark index %s, then commit it. To\nretire the folder, remove its secret files with it. To move the index to another folder\nlevel, add the new one in the same change, and point the deploy tool at its new path.", c.baseRef, f.Path, displayDir(d))
+			}
+		}
+	}
+	return nil
+}
+
+// indexInScope reports whether the index at ix, or anything under its folder, is in scope.
+func (c *checker) indexInScope(ix string) bool {
+	if len(c.scope) == 0 || c.inScope(ix) {
+		return true
+	}
+	d := index.Dir(ix)
+	for _, s := range c.scope {
+		if d == "" || s == d || strings.HasPrefix(s, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// displayDir is a folder for a command line: "." for the root.
+func displayDir(d string) string {
+	if d == "" {
+		return "."
+	}
+	return d
 }
 
 // seal: every seal parses strictly, and has names exactly when it seals a dotenv file (F72,
 // N3, FR-016).
 func (c *checker) checkSeals() *Failure {
-	c.seals = map[string]*seal.Seal{}
+	c.seals, c.mintedSeals, c.vouched = map[string]*seal.Seal{}, map[string]*seal.Minted{}, map[string]*seal.Minted{}
 	for _, p := range c.tree.paths {
 		if !c.inScope(p) || !strings.HasSuffix(p, sealSuffix) {
 			continue
 		}
 		e := c.tree.get(p)
 		if e == nil {
+			continue
+		}
+		if seal.IsMinted(e.data) {
+			m, err := seal.ParseMinted(e.data)
+			if err != nil {
+				return fail(CheckSeal, p, "is not a valid %s seal: %v. Vouch for the file again with mintmark seal --minted.", seal.MintedVersion, err)
+			}
+			rp := strings.TrimSuffix(p, sealSuffix) + receiptSuffix
+			c.mintedSeals[p], c.vouched[rp] = m, m
+			c.receipts[rp] = &receipt.Receipt{Fields: m.Receipt()}
 			continue
 		}
 		s, err := seal.Parse(e.data)
@@ -338,6 +460,34 @@ func (c *checker) checkSignatures() *Failure {
 		if _, err := sshsig.VerifyWith(s.Manifest, sig, sshsig.Options{Namespace: seal.Namespace, Principal: s.SealedBy,
 			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: s.SealedAt}, c.opSigners); err != nil {
 			return fail(CheckSignature, p, "%v.\nOnly seals signed by an operator key in the operator signers, under that operator's own\nname, are accepted: never the minter's key. Seal the file again with a trusted operator key.", err)
+		}
+	}
+	for _, p := range sortedKeys(c.mintedSeals) {
+		m := c.mintedSeals[p]
+		if c.opSigners == nil {
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a minted file. Add the operator's key (F43).")
+		}
+		sig, err := sshsig.ParseSignature(m.Signature)
+		if err != nil {
+			return fail(CheckSignature, p, "%v", err)
+		}
+		if _, err := sshsig.VerifyWith(m.Manifest, sig, sshsig.Options{Namespace: seal.MintedNamespace, Principal: m.SealedBy,
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: m.SealedAt}, c.opSigners); err != nil {
+			return fail(CheckSignature, p, "%v.\nOnly minted-file seals signed by an operator key in the operator signers (the base's, with\n--base), under that operator's own name, are accepted: never the minter's key. Vouch for the\nfile again with mintmark seal --minted and a trusted operator key.", err)
+		}
+	}
+	for _, p := range sortedKeys(c.deletions) {
+		d := c.deletions[p]
+		if c.opSigners == nil {
+			return fail(CheckSignature, p, "cannot be trusted: there are no operator signers (.mintmark/operator_signers, or\n--operator-signers), so no operator key can vouch for a deletion approval. Add the operator's key (F43).")
+		}
+		sig, err := sshsig.ParseSignature(d.Signature)
+		if err != nil {
+			return fail(CheckSignature, p, "%v", err)
+		}
+		if _, err := sshsig.VerifyWith(d.Manifest, sig, sshsig.Options{Namespace: deletion.Namespace, Principal: d.AcceptedBy,
+			KeyTypes: sshsig.OperatorKeyTypes, SignersFile: sshsig.OperatorSignersName, At: d.AcceptedAt}, c.opSigners); err != nil {
+			return fail(CheckSignature, p, "%v.\nOnly deletion approvals signed by an operator key in the operator signers (the base's, with\n--base), under that operator's own name, are accepted. Approve the deletion again with mintmark accept.", err)
 		}
 	}
 	for _, p := range sortedKeys(c.approvals) {
@@ -375,7 +525,10 @@ func (c *checker) checkApprovals() *Failure {
 		if err != nil {
 			return fail(CheckApproval, p, "is not a valid %s approval: %v. Approve the change again with mintmark accept.", approval.Version, err)
 		}
-		sealed, minted := c.tree.get(secret+sealSuffix) != nil, c.tree.get(secret+receiptSuffix) != nil
+		se := c.tree.get(secret + sealSuffix)
+		// A minted-file seal stands for a receipt: its secret is approved as a minted one (F83).
+		vouched := se != nil && seal.IsMinted(se.data)
+		sealed, minted := se != nil && !vouched, c.tree.get(secret+receiptSuffix) != nil || vouched
 		switch {
 		case !sealed && !minted:
 			return fail(CheckPairing, p, "is an approval beside %s, which has neither a receipt nor a seal. Seal the file, or\nrestore its receipt, then approve the change again with mintmark accept.", secret)
@@ -391,9 +544,39 @@ func (c *checker) checkApprovals() *Failure {
 	return nil
 }
 
+// deletion: every deletion approval parses strictly and sits at the path its fields derive,
+// .mintmark/deleted/<minted_for>/<NAME>.delete; that folder holds nothing else, and no .delete
+// file lies anywhere else (deletion-approval.md, check 1). Not narrowed by path arguments.
+func (c *checker) checkDeletions() *Failure {
+	c.deletions = map[string]*deletion.Approval{}
+	for _, p := range c.tree.paths {
+		inDir := strings.HasPrefix(p, deletion.Dir+"/")
+		if !inDir && !strings.HasSuffix(p, deletion.Suffix) {
+			continue
+		}
+		e := c.tree.get(p)
+		if e == nil {
+			return fail(CheckDeletion, p, "is a symbolic link where a deletion approval belongs. Replace it with the approval itself.")
+		}
+		d, err := deletion.Parse(e.data)
+		if err != nil {
+			return fail(CheckDeletion, p, "is not a valid %s deletion approval: %v. Approve the deletion again with\nmintmark accept.", deletion.Version, err)
+		}
+		if !d.CheckPath(p) {
+			return fail(CheckDeletion, p, "is a deletion approval for %s of %s, which belongs at %s. Deletion\napprovals live in one folder, named by what they delete: move it there.",
+				d.Name, d.MintedFor, deletion.PathFor(d.MintedFor, d.Name))
+		}
+		c.deletions[p] = d
+	}
+	return nil
+}
+
 func (c *checker) checkReceiptSignatures() *Failure {
 	for _, p := range sortedKeys(c.receipts) {
 		rc := c.receipts[p]
+		if c.vouched[p] != nil { // a minted-file seal, checked against the operator keys
+			continue
+		}
 		sig, err := sshsig.ParseSignature(rc.Signature)
 		if err != nil {
 			return fail(CheckSignature, p, "%v", err)
@@ -466,6 +649,9 @@ func (c *checker) checkParse() *Failure {
 func (c *checker) checkContentHash() *Failure {
 	for _, p := range sortedKeys(c.files) {
 		got, want := c.files[p].ContentHash, c.receipts[p+receiptSuffix].ContentSHA256
+		if got != want && c.vouched[p+receiptSuffix] != nil {
+			return fail(CheckContentHash, p, "does not match its minted-file seal: the file's content hash is %s,\nthe seal's content_sha256 is %s. The file was changed after the operator vouched for it.", got, want)
+		}
 		if got != want {
 			return fail(CheckContentHash, p, "does not match its receipt: the file's content hash is %s,\nthe receipt's content_sha256 is %s. The file was changed after it was minted.", got, want)
 		}

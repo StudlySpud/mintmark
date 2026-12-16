@@ -1,4 +1,4 @@
-package serve
+package client
 
 import (
 	"bytes"
@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -19,24 +18,27 @@ import (
 // StatusTimeout bounds mintmark minter-status's one request.
 const StatusTimeout = 10 * time.Second
 
-// FetchReadiness asks the minter at server (checked by status.CheckServerURL) for /readyz and
-// parses the answer strictly (research R10): the server's answer is untrusted input, so an
-// unknown field, a missing one, a wrong type or trailing data is an error, as is any status
-// other than 200 or 503, or one that disagrees with the body's ready. HTTPS is verified against
-// the system's trusted certificates; no proxy from the environment is used.
-func FetchReadiness(ctx context.Context, server *url.URL) (*status.Readiness, error) {
+// /readyz check states (contract health-and-status.md).
+const (
+	checkOK      = "ok"
+	checkFailing = "failing"
+)
+
+// FetchReadiness asks the minter at server for /readyz and parses the answer strictly (research
+// R10 of milestone 5): the server's answer is untrusted input, so an unknown field, a missing
+// one, a wrong type or trailing data is an error, as is any status other than 200 or 503, or one
+// that disagrees with the body's ready. HTTPS is verified against the system's trusted
+// certificates and caFile's; no proxy from the environment is used (research R2).
+func FetchReadiness(ctx context.Context, server *Server, caFile string) (*status.Readiness, error) {
 	ctx, cancel := context.WithTimeout(ctx, StatusTimeout)
 	defer cancel()
-	u := *server
-	u.Path += "/readyz"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.Endpoint("/readyz"), nil)
 	if err != nil {
 		return nil, errors.New("cannot make the request")
 	}
-	client := &http.Client{
-		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
-		// A redirect could take the check to another server: refuse it.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the minter answered with a redirect") },
+	client, err := New(Options{CAFile: caFile, Timeout: StatusTimeout})
+	if err != nil {
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -47,12 +49,12 @@ func FetchReadiness(ctx context.Context, server *url.URL) (*status.Readiness, er
 		return nil, fmt.Errorf("%s did not answer: %v", server.Host, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
-	if err != nil || len(body) > 64<<10 {
+	body, err := readBounded(resp.Body, 64<<10)
+	if err != nil {
 		return nil, errors.New("the answer could not be read, or is larger than 64 KiB")
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("/readyz answered %d: is %s a Mintmark minter?", resp.StatusCode, server)
+		return nil, fmt.Errorf("/readyz answered %d: is %s a Mintmark minter?", resp.StatusCode, server.URL)
 	}
 	r, err := parseReadiness(body)
 	if err != nil {

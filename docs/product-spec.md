@@ -768,10 +768,12 @@ outside Mintmark.
   longer accepted for new signatures. That protects only against a key that is lost or retired:
   the time it is compared with is the receipt's own signed `minted_at`, which anyone holding a
   **copy** of the key can backdate. A key that may have been copied is removed, and every file
-  it minted with `rotation: allowed` is minted again. A `rotation: forbidden` file it minted has
-  no recovery path yet: once its receipt's key is removed, it fails verification until a later
-  milestone gives the operator a way to vouch for it. The operator guide documents this
-  rotation.
+  it minted with `rotation: allowed` is minted again. A `rotation: forbidden` file it minted
+  cannot be minted again without losing its data, so the operator, having checked its content
+  hash against a record from before the suspected copy (Git history or a host's ledger), vouches
+  for it with a **minted-file seal**: a seal that takes the receipt's place and carries its
+  `minted_for`, `name` and `rotation`, so CI and every host's ledger keep treating it as the same
+  forbidden secret (F72, F46, F73). The operator guide documents this rotation.
 - **F58 (must). Pinning the key on a deploy host.** `mintmark trust add` fetches the public key
   from a minter, shows its name and fingerprint, and writes it to the host's pinned file, with
   the name as its principal (F84), only after the operator confirms both match what
@@ -1027,16 +1029,24 @@ that gets past CI still cannot destroy data.
   has approved with a signed approval (F83) is accepted, but never one whose new receipt says
   `rotation: allowed`: a forbidden secret stays forbidden after a rotation, because what it
   protects still depends on it. `verify` and `mintmark accept` apply the same matching rule.
+  Whatever its rotation, a secret's new content whose receipt was minted **before** the receipt
+  it replaces is refused unless the operator approved exactly that rollback (F83): an older
+  genuine file and receipt put back is also how a value replayed from the repository's history
+  arrives (a proxy answering a mint with an old pair), and the host refuses it too (F73). The
+  same second passes, since `minted_at` has whole seconds.
 - **F47 (must).** **Deleting** a forbidden secret is allowed, because removing a service is
-  legitimate, but the verifier's summary lists it first and prominently. Deleting it and adding
+  legitimate, but only with the operator's signed **deletion approval** (F83), in the change that
+  deletes it, and the verifier's summary lists it first and prominently, with the approval's
+  reason. The deletion approval is also the secret's **retirement**: each host that deploys it
+  marks the secret retired in its ledger, so a later secret of the same name there is new (F73). Deleting it and adding
   one with the same name in the same change is a replacement (F46), not a deletion. A deliberate **rotation**
   of a forbidden secret (after a suspected leak, say, accepting the data loss or migrating the
   data first) needs the operator's signed approval (F83): the requester mints the new value with
   `--replace`, the operator runs `mintmark accept`, and both go in one pull request that CI
   and every host accept. Deleting in one change and minting again in a later one does not get
-  round it: CI compares with the base ref, which no longer holds the deleted secret, so CI alone
-  would let the second change through, but every host's ledger still holds the old content
-  under the same `minted_for` and `name`, and refuses the new value without an approval (F73).
+  round it: the deletion needs the operator's approval, and every host's ledger still holds the
+  old content under the same name, and refuses a new value without an approval unless it has
+  seen the deletion approval (F73).
 - **F48 (must).** Without `--base`, the verifier cannot see history; it says that the rotation
   check was skipped, rather than passing silently.
 
@@ -1145,8 +1155,9 @@ mintmark mint --host app-host-02 --service myapp \
   request stay with the requester and their own workflow.
 - **F54 (must).** Prints a short summary (paths written, names, rotation, request ID), or with `--json` the
   same as machine-readable JSON. It never receives a value, so it can never print one. Exit codes
-  distinguish: success, invalid input, refused by the server, failed response checks, and
-  could not reach the server, so a script or an agent can tell what went wrong.
+  distinguish: success, invalid input, refused by the server, failed response checks, could
+  not reach the server, and files written but the run not finished (with the files listed), so a
+  script or an agent can tell what went wrong.
 
 ### 4.11 Built for agents
 
@@ -1238,7 +1249,12 @@ deploy host would decrypt it. A seal closes that gap the way a receipt does for 
   `mintmark seal` reads the file's names and content hash and decrypts nothing. The verifier
   checks seals as F14 describes, against the operator's key pinned on the host (F58) or read
   from the base ref in CI. A seal says *the operator approved this ciphertext*; it says nothing
-  about how the values were made, so it never stands in for a receipt.
+  about how the values were made, so it never stands in for a receipt, with one exception: a
+  **minted-file seal** (F34) replaces the receipt of a minted file whose minter key may have been
+  copied. It carries the replaced receipt's `minted_for`, `name` and `rotation` and identifies
+  that receipt, and the file keeps its identity and its rotation protection (F46, F73). `verify
+  --base` reports the switch, for unchanged content and a seal by an operator key from the base,
+  as vouched for by the operator: neither a rotation nor a deletion.
 - **F76 (must). Adopting Mintmark on an existing repository** means sealing its existing
   hand-written secret files once, every SOPS file of any format: `mintmark seal --all` finds and
   seals every secret file with no receipt or seal. The README's setup walkthrough
@@ -1290,7 +1306,14 @@ shell script would make the boundary only as good as the weakest script. So the 
      (`sops decrypt`), which finds the host's age key itself (`SOPS_AGE_KEY_FILE` or its default
      location). **`render` never reads, accepts or handles a private key:** it hands decryption
      to `sops` and reads only the plaintext output;
-  5. refuses any variable name that appears in more than one file;
+  5. refuses any variable name that appears in more than one file, and any value that Docker
+     Compose would change on its way to the container: one holding a `$` (read as another
+     variable), a quote at its start (stripped), a space or tab at either end (trimmed), or a
+     space before `#` (the rest read as a comment); and, to be safe, a `\n` (which `sops`
+     stores as a line break) or a tab before `#`.
+     Minted values never hold these; a hand-written one can, and the app would otherwise get a
+     different value with nothing pointing at why. The message names the variable and the
+     reason, never the value;
   6. writes the combined `.env` atomically (a temporary file, mode 0600, renamed into place),
      then records what it deployed in the ledger.
 
@@ -1306,16 +1329,23 @@ shell script would make the boundary only as good as the weakest script. So the 
   protection (F46), but CI can be bypassed (section 4.3). Each host therefore keeps a small
   ledger, `/var/lib/mintmark/ledger.json`, of what it last deployed: for each secret, its
   `minted_for` and `name` (or, for a sealed file, its path), its content hash, its `rotation`,
-  and its `minted_at` or `sealed_at`. No values. Before decrypting, `render` refuses:
+  and its `minted_at` or `sealed_at`. No values. A minted secret is known by its variable `name`
+  on the host, unique there (F14, check 9), so a secret moved to the host and later re-minted
+  under a new `minted_for` is still the same entry (issue #26). Before decrypting, `render` refuses:
   - a `rotation: forbidden` secret whose content differs from the ledger's, including one that
     was deleted and has come back with a new value;
+  - a forbidden secret whose new receipt says `rotation: allowed`, even with an approval (F46);
   - any secret whose receipt or seal is **older** than the one the host last deployed for it,
     which is a rollback to an earlier value (one that may since have been rotated because it
     leaked).
 
   Either passes only with the operator's signed approval for exactly that change (F83), which
   travels in the pull request, so a destroyed encryption key or a rolled-back secret needs the
-  operator's key, never only a merged change. A deleted secret stays in the ledger as a record.
+  operator's key, never only a merged change. A deleted secret stays in the ledger as a record,
+  marked retired once the host deploys its deletion approval (F47, F83); a retired name can be
+  used again freely. Deletion approvals live together in one folder of the repository and may be
+  pruned once every host that held the secret has deployed them: a new or rebuilt host never
+  needs one, and a host that missed one refuses a reuse until it is approved.
   A rebuilt host starts with an empty ledger and accepts what the repository holds, which is
   what rebuilding means.
 
@@ -1349,12 +1379,16 @@ shell script would make the boundary only as good as the weakest script. So the 
   myapp/MYAPP_JWT_SECRET.env.sops 41d0...7be2
   ```
 
-  `mintmark mint`, `move`, `edit` and `rekey` update it as they write. A rotation changes a
-  content hash and so the index; a re-key does not, and needs no redeploy, since the values are
-  unchanged. `mintmark verify` fails when an index does not match its folder (F14, check 11),
-  so it cannot drift and silently stop deploys. It is unsigned and derived: two branches that
-  mint for one host at once may conflict over it, and `mintmark index` rewrites it from the
-  files. A deploy tool that watches folders can ignore it.
+  `mintmark mint`, `move`, `edit`, `seal` and `rekey` update it as they write. A rotation
+  changes a content hash and so the index; a re-key of a dotenv file does not, and needs no
+  redeploy, since the values are unchanged (a re-keyed file of another format has a new
+  whole-file hash, F72, so its line changes). `mintmark verify` fails when an index does not match its folder (F14, check 11),
+  so it cannot drift and silently stop deploys; with `--base` that includes a change that
+  deletes an index while its folder still holds secret files no other index lists (an index
+  moved to another folder level in the same change passes; the deploy tool is then pointed at
+  its new path). It is unsigned and derived: two
+  branches that mint for one host at once may conflict over it, and `mintmark index` rewrites
+  it from the files. A deploy tool that watches folders can ignore it.
 
 - **F82 (must). The minter shows which trust files it has loaded.** After a re-key, the minter
   keeps encrypting to the old recipients until it loads the new `.sops.yaml`, and every mint
@@ -1380,7 +1414,7 @@ shell script would make the boundary only as good as the weakest script. So the 
   mintmark accept hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops
   ```
 
-  It compares the file with its version on the base branch (`--base`, default `main`), shows
+  It compares the file with its version on the base branch (`--base`, default `refs/heads/main`), shows
   what will be approved, and writes `<file>.accept` beside the file, signed with the operator
   key, namespace `mintmark-accept/v1`:
 
@@ -1397,6 +1431,12 @@ shell script would make the boundary only as good as the weakest script. So the 
 
   For a sealed file, whose rollback the ledger also refuses, the approval names the file's
   `path` in place of `minted_for` and `name`.
+
+  A **deletion approval** (`mintmark accept` on a deleted forbidden secret) names the secret's
+  `minted_for`, `name` and the deleted content's hash, with a reason; it lives in the
+  repository's one folder of deletion approvals, not beside a file, and is required by CI only in
+  the change that deletes the secret (F47). Its plan says that the data the secret protects
+  becomes unreadable.
 
   CI (with `--base`) and `render` accept the change when the approval is signed by an operator
   key (from the base ref in CI; pinned on the host) and its `from_sha256` and `to_sha256` match
@@ -1450,11 +1490,14 @@ All of them share these rules:
      recipients `.sops.yaml` assigns to it.
   3. If the content did not change, stops, leaving the file and its seal as they were.
   4. Otherwise checks the file (every value encrypted, recipients as `.sops.yaml` assigns, no
-     name shared with another secret file on the host) and writes and signs its seal (F72).
+     name shared with another secret file on the host; for a dotenv file, no value Docker
+     Compose would change, as F71 step 5 lists, which `sops decrypt` shows it in memory only to
+     check) and writes and signs its seal (F72).
 
   No input beyond the file. It works on any SOPS file, dotenv or not (an encrypted YAML
   configuration, say), and seals it as F72 describes for its format. Plaintext exists only in
-  the temporary file `sops edit` manages, as it would without Mintmark.
+  the temporary file `sops edit` manages, as it would without Mintmark, and, for the value
+  check, in `edit`'s memory, cleared after it; no value is ever recorded.
 
 - **F78 (should). `mintmark rekey`: apply a change of recipients.** The operator first edits
   `.sops.yaml` by hand: the only place a key is ever entered. Then:
@@ -1913,8 +1956,9 @@ Two kinds of problem, handled differently:
 - **N23 (must).** One static binary for every role: the service (`mintmark serve`), the client
   (`mintmark mint`), the verifier (`mintmark verify`), the deploy step (`mintmark render`), the
   operator's commands (`sign`, `seal`, `edit`, `rekey`, `move`, `policy check`, `trust`) and the
-  admin commands. Idle memory under
-  50 MB; starts in under a second. The image's start command is `mintmark serve`, so nobody types
+  admin commands. Idle memory small: the minter's own working memory is held tight, and the
+  total, most of which is library code the one binary loads, is measured and reported (the
+  test's limits are in the feature spec that last set them); starts in under a second. The image's start command is `mintmark serve`, so nobody types
   it. Running `mintmark` with no subcommand prints help and starts nothing, so the binary never
   starts a server by accident in CI or on a workstation.
 - **N24 (must).** State is four things in `/data`: the token store, the trusted operator public
@@ -1937,7 +1981,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ulimits: { core: 0 }                        # no crash dumps (N8)
-    mem_limit: 256m                             # idle is under 50 MB (N23); raise for many
+    mem_limit: 256m                             # idle is about 50 MB (N23); raise for many
     memswap_limit: 256m                         #   concurrent mints. Equal to mem_limit: no swap (N8)
     tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]  # the private copy of .sops.yaml
     command: ["serve", "--policy", "/repo/.mintmark/policy.yaml"]
@@ -2003,10 +2047,14 @@ repository. The README must list these obligations, and v1 ships an example of e
    feedback for mistakes, not the guard against a hostile change: a change can edit the CI
    workflow too. The host's `render` is the guard.
 4. **The decrypted `.env` is never committed.** `render` writes plaintext into the repository
-   checkout on the host, so `.gitignore` excludes every `.env`, at any depth:
+   checkout on the host, so `.gitignore` excludes every `.env`, at any depth, and the temporary
+   file `render` writes beside it before renaming it into place (it holds the same values if
+   `render` is stopped while writing); `render` refuses an output inside the checkout unless Git
+   ignores both:
 
    ```text
    .env
+   *.mintmark-tmp-*
    ```
 
    As a guard against one committed anyway (force-added, or on a host that can push),
@@ -2039,6 +2087,7 @@ repository. The README must list these obligations, and v1 ships an example of e
    *.mint -text
    *.seal -text
    *.accept -text
+   *.delete -text
    mintmark.index -text
    ```
 
@@ -2199,7 +2248,7 @@ flowchart LR
 | Server-side request forgery | The minter makes no outbound requests (N7) |
 | **Compromise of the minter's host** | **Accepted risk.** An attacker controlling it sees values minted from then on and can sign arbitrary receipts. Not mitigated in v1. Previously minted secrets are not exposed, because the minter keeps no values and holds no decryption key. Run it on a host already trusted with comparable secrets |
 | Theft of the minter's TLS key, with native TLS (N22) | An attacker who can also intercept traffic sees tokens and ciphertext, never a value; a token mints only files the thief cannot decrypt; a forged response fails receipt verification against the pinned signing key (F58). Replace the certificate and key, and revoke tokens if interception is suspected (F24) |
-| Compromise of the signing key alone | An attacker with a copy can sign a receipt for a file holding a value they chose, dated any time, so a `valid-before` date does **not** protect against it. Rotate the key (F34) and remove the old one from every host's pinned file and from `allowed_signers`; then mint every `rotation: allowed` file it signed again. Known gap: a `rotation: forbidden` file it signed has no recovery path yet (F34); milestone 6 is to let the operator seal it instead (issue #28) |
+| Compromise of the signing key alone | An attacker with a copy can sign a receipt for a file holding a value they chose, dated any time, so a `valid-before` date does **not** protect against it. Rotate the key (F34) and remove the old one from every host's pinned file and from `allowed_signers`; then mint every `rotation: allowed` file it signed again. A `rotation: forbidden` file it signed cannot be minted again: the operator checks its content against a record from before the copy and seals it with a minted-file seal that keeps its identity and protection (F34, F72) |
 | A future quantum computer opens files copied from the repository today, by working out a private key from a public key in `.sops.yaml` | Post-quantum recipients by default; a classic recipient is refused unless the operator signs a policy allowing it, because SOPS lets the weakest recipient open the file (F66) |
 | A re-key used to slip in a changed value, or a recipient the operator did not choose | The receipt still binds every line but the recipients, so any value or setting change fails (F65); the new recipients must match an operator-signed `.sops.yaml` (F59, F67); the minter never re-keys and holds no key that could (N1) |
 | A recipient line broken on purpose, so the file verifies but will not decrypt | Denial of service only, never disclosure (F65). With `--base`, recipient lines may change only with the recipient set (F67); the host fails closed and keeps the old `.env` (F71) |
@@ -2732,6 +2781,33 @@ own changes are in `CHANGELOG.md`.
   network, since everything in a listed range may choose the client address (N5). A reload that
   points `tls` at new files loads them before applying anything, and is refused as a whole if
   they do not load (F30). Found in milestone 5's final review.
+  Deleting a `rotation: forbidden` secret needs the operator's signed deletion approval, which
+  also retires the name on each host's ledger, so it can be reused (F47, F73, F83, issues #27 and
+  #12). The host ledger knows a minted secret by its variable name on the host, so a move then a
+  re-mint does not escape it (F73, issue #26). A forbidden file whose minter key may have been
+  copied is vouched for with a minted-file seal that keeps its identity and protection (F34, F72,
+  issue #28). Decided while specifying milestone 6. The idle-memory budget is split into the
+  minter's own working memory, held tight, and a looser total, since most of the total is the
+  loaded code of SOPS's libraries and grows as the binary gains roles (N23, issue #33).
+  `seal` updates the secrets index too, and only a dotenv file's index line survives a re-key
+  unchanged; another format's whole-file hash changes (F81). Found while building milestone 6.
+  With `--base`, deleting an index whose folder still holds secret files fails check 11 (F81),
+  so the deploy tool cannot silently stop hearing of changes, unless an index in the same change
+  lists them, which is how an index moves to another folder level. Decided in milestone 6's
+  phase 2 review.
+  The client gains a fifth exit code for files written but a run not finished (a rename or
+  the index failed), listing them (F54). Found in milestone 6's phase 3 review. CI refuses a
+  secret whose new receipt is older than the one it replaces unless the operator approved that
+  rollback, as hosts already did (F46). Decided in milestone 6's phase 3 re-review.
+  A base ref named by a short name must be exactly one branch or remote-tracking branch by Git's own lookup, and `accept` and `seal --minted` default to
+  `refs/heads/main`, so a pushed tag cannot stand in for the base whose keys are trusted (F58,
+  F59; found while reviewing milestone 6).
+  `render` also refuses an output inside the checkout whose temporary file Git would not ignore,
+  and `.gitignore` gains `*.mintmark-tmp-*` (section 8, item 4). Decided in milestone 6's phase 9
+  re-review.
+  `render` and `edit` refuse a hand-written value Docker Compose would change (F71 step 5,
+  F77); a secret that moved away keeps its name on the host it left, so a new secret there
+  takes a new name. Decided in milestone 6's final review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

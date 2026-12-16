@@ -43,7 +43,7 @@ func TestAccept_US4_1_ForbiddenChange(t *testing.T) {
 	if res.code != 0 {
 		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
 	}
-	for _, want := range []string{"MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden at main",
+	for _, want := range []string{"MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden at refs/heads/main",
 		from, to, "2026-12-03T04:05:06Z", "2026-12-08T01:02:03Z", "wrote " + acceptSecret + ".accept"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("output does not show %q:\n%s", want, res.stdout)
@@ -126,7 +126,7 @@ func TestAccept_RefusesWhenNotNeeded(t *testing.T) {
 	other := "hosts/app-host-01/secrets/myapp/MYAPP_NEW.env.sops"
 	testkit.Encrypt(t, r.Repo, other, "MYAPP_NEW", testkit.Canary("new"))
 	testkit.Mint(t, r.Repo, other, r.mintKey, testkit.Fields{})
-	if res := r.accept(t, "--reason", "test", "--yes", other); res.code != 1 || !strings.Contains(res.stderr, "not at main") {
+	if res := r.accept(t, "--reason", "test", "--yes", other); res.code != 1 || !strings.Contains(res.stderr, "not at refs/heads/main") {
 		t.Errorf("new secret: exit %d:\n%s", res.code, res.stderr)
 	}
 }
@@ -154,6 +154,11 @@ func TestAccept_US4_6_Rollback(t *testing.T) {
 	}
 	if v := testkit.Verify(t, r.Dir); v.Code != 0 {
 		t.Errorf("verify: exit %d:\n%s", v.Code, v.Stdout)
+	}
+	// CI labels the rollback with the secret's own rotation (final M6 review L2).
+	if v := testkit.Verify(t, r.Dir, "--base", "refs/heads/main"); v.Code != 0 ||
+		!strings.Contains(string(v.Stdout), "ROTATED (rotation: allowed, approved: roll back a bad value)") {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
 	}
 }
 
@@ -246,4 +251,195 @@ func TestAccept_F46_Replacement(t *testing.T) {
 			t.Error("an approval was written")
 		}
 	})
+}
+
+// TestAccept_US6_Deletion: given a forbidden secret this change deletes, accept shows that its
+// data becomes unreadable and writes the deletion approval at its derived path, which ssh-keygen
+// verifies under mintmark-delete/v1 and with which verify --base passes; --dry-run writes
+// nothing; an allowed secret needs none; mintmark sign --all-approvals re-signs it.
+func TestAccept_US6_Deletion(t *testing.T) {
+	r := newSealRepo(t)
+	hash := r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	for _, p := range []string{acceptSecret, acceptSecret + ".mint"} {
+		if err := os.Remove(r.Path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const out = ".mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete"
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 1 {
+		t.Fatalf("verify --base before the approval: exit %d\n%s", v.Code, v.Stdout)
+	}
+	if res := r.accept(t, "--reason", "service retired", "--dry-run", acceptSecret); res.code != 0 || r.exists(out) {
+		t.Fatalf("dry run: exit %d, wrote %v:\n%s%s", res.code, r.exists(out), res.stdout, res.stderr)
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	for _, want := range []string{"deletion approval for MYAPP_DATA_KEY minted for app-host-01", "rotation: forbidden",
+		"the data MYAPP_DATA_KEY protects becomes unreadable", hash, "wrote " + out} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("output does not show %q:\n%s", want, res.stdout)
+		}
+	}
+	d := string(r.ReadFile(out))
+	if !strings.HasPrefix(d, "mintmark-delete/v1\nminted_for: app-host-01\nname: MYAPP_DATA_KEY\nservice: myapp\ndeleted_sha256: "+hash+
+		"\nreason: service retired\naccepted_by: alice\naccepted_at: ") {
+		t.Errorf("deletion approval:\n%s", d)
+	}
+	m, sig, _ := strings.Cut(d, "\n\n")
+	dir := t.TempDir()
+	r.writeTemp(t, filepath.Join(dir, "m"), m+"\n")
+	r.writeTemp(t, filepath.Join(dir, "m.sig"), sig)
+	if err := sshVerify(t, r.opKey.PublicKey, "alice", "mintmark-delete/v1", filepath.Join(dir, "m"), filepath.Join(dir, "m.sig")); err != nil {
+		t.Errorf("ssh-keygen -Y verify: %v", err)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 || !strings.Contains(string(v.Stdout), "APPROVED DELETION") {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
+	}
+
+	before := string(r.ReadFile(out))
+	s := mm(t, "sign", "--repo", r.Dir, "--key", r.opKey.Private, "--yes", "--all-approvals")
+	if s.code != 0 || !strings.Contains(s.stdout, "wrote "+out) {
+		t.Fatalf("sign --all-approvals: exit %d\n%s%s", s.code, s.stdout, s.stderr)
+	}
+	after := string(r.ReadFile(out))
+	bm, _, _ := strings.Cut(before, "\n\n")
+	am, _, _ := strings.Cut(after, "\n\n")
+	if bm != am {
+		t.Errorf("re-signing changed the fields:\n%s\n---\n%s", bm, am)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+		t.Errorf("verify --base after re-signing: exit %d:\n%s", v.Code, v.Stdout)
+	}
+
+	// A tampered deletion approval is not re-signed (phase 7 review I1).
+	r.WriteFile(out, []byte(strings.Replace(after, "reason: service retired", "reason: service gone", 1)))
+	s = mm(t, "sign", "--repo", r.Dir, "--key", r.opKey.Private, "--yes", "--all-approvals")
+	if s.code == 0 || !strings.Contains(s.stdout+s.stderr, "its signature is not valid") {
+		t.Errorf("sign re-signed a tampered deletion approval: exit %d\n%s%s", s.code, s.stdout, s.stderr)
+	}
+}
+
+// TestAccept_US6_DeletionNotNeeded: deleting an allowed secret needs no approval; nothing is
+// written.
+func TestAccept_US6_DeletionNotNeeded(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "allowed", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	os.Remove(r.Path(acceptSecret))
+	os.Remove(r.Path(acceptSecret + ".mint"))
+	res := r.accept(t, "--reason", "test", "--yes", acceptSecret)
+	if res.code != 1 || !strings.Contains(res.stderr, "needs no approval") || r.exists(".mintmark/deleted") {
+		t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+}
+
+// TestAccept_Review7_L1_FolderGone: retiring a service usually removes its whole folder; accept
+// still writes the deletion approval, and verify --base then passes.
+func TestAccept_Review7_L1_FolderGone(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Branch("change")
+	dir := filepath.Dir(r.Path(acceptSecret))
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 || !r.exists(".mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete") {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Errorf("accept made the removed folder again")
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
+	}
+}
+
+// TestAccept_Review9_M1_DeletionKeepsIndex: the operator guide's deletion runbook, followed as
+// written in a repository with a secrets index: delete the file and its receipt, run accept,
+// and it ends with exit 0, the index no longer listing the file, and verify --base passing.
+func TestAccept_Review9_M1_DeletionKeepsIndex(t *testing.T) {
+	const ix = "hosts/app-host-01/secrets/mintmark.index"
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	wantCode(t, r.index(t, "hosts/app-host-01/secrets"), exitOK, "index")
+	r.Commit("base")
+	r.Branch("change")
+	for _, p := range []string{acceptSecret, acceptSecret + ".mint"} {
+		if err := os.Remove(r.Path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 || !strings.Contains(res.stdout, "updated "+ix) {
+		t.Fatalf("accept: exit %d, want 0 and %q:\n%s%s", res.code, "updated "+ix, res.stdout, res.stderr)
+	}
+	if _, listed := r.indexLines(t, ix)["myapp/MYAPP_DATA_KEY.env.sops"]; listed {
+		t.Error("the index still lists the deleted file")
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "refs/heads/main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+}
+
+// TestAccept_FinalReview_R2_RollbackKeepsIndex: the rollback runbook in a repository with a
+// secrets index: restore the older file and receipt from history, accept, and the index is
+// brought up to date (updated <index>), so accept ends with verify and verify --base passing.
+func TestAccept_FinalReview_R2_RollbackKeepsIndex(t *testing.T) {
+	const ix = "hosts/app-host-01/secrets/mintmark.index"
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	old, oldReceipt := r.ReadFile(acceptSecret), r.ReadFile(acceptSecret+".mint")
+	wantCode(t, r.index(t, "hosts/app-host-01/secrets"), exitOK, "index")
+	r.Commit("old")
+	r.mintData(t, "forbidden", "2026-12-08T01:02:03Z")
+	wantCode(t, r.index(t, "hosts/app-host-01/secrets"), exitOK, "index")
+	r.Commit("base")
+	r.Branch("rollback")
+	r.WriteFile(acceptSecret, old)
+	r.WriteFile(acceptSecret+".mint", oldReceipt)
+	res := r.accept(t, "--reason", "roll back a bad value", "--yes", acceptSecret)
+	if res.code != 0 || !strings.Contains(res.stdout, "updated "+ix) {
+		t.Fatalf("accept: exit %d, want 0 and %q:\n%s%s", res.code, "updated "+ix, res.stdout, res.stderr)
+	}
+	if got := r.indexLines(t, ix)["myapp/MYAPP_DATA_KEY.env.sops"]; got != testkit.ContentHash(old) {
+		t.Errorf("the index lists %s, want the restored file's hash", got)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "refs/heads/main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
+}
+
+// TestAccept_FinalReview_R3_DeletionRemovesLeftover: deleting a forbidden secret that was once
+// rotated with an approval: the runbook deletes the file and its receipt, and accept removes the
+// .accept left beside it (listed in its plan), so it ends with verify --base passing.
+func TestAccept_FinalReview_R3_DeletionRemovesLeftover(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("first")
+	r.mintData(t, "forbidden", "2026-12-08T01:02:03Z")
+	wantCode(t, r.accept(t, "--reason", "suspected leak", "--yes", acceptSecret), exitOK, "accept the rotation")
+	r.Commit("base")
+	r.Branch("change")
+	for _, p := range []string{acceptSecret, acceptSecret + ".mint"} {
+		if err := os.Remove(r.Path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := r.accept(t, "--reason", "service retired", "--yes", acceptSecret)
+	if res.code != 0 || !strings.Contains(res.stdout, "removed "+acceptSecret+".accept") {
+		t.Fatalf("accept: exit %d, want 0 and the .accept removed:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if r.exists(acceptSecret + ".accept") {
+		t.Error("the leftover .accept is still there")
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "refs/heads/main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s%s", v.Code, v.Stdout, v.Stderr)
+	}
 }

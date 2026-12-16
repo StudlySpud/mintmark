@@ -87,7 +87,16 @@ milestones (section 14) are the build order. Built so far:
   of every mint and admin change; API discovery for agents (`/v1/hosts`, `/v1/types`,
   `/v1/openapi.json`); and `mintmark minter-status` to check what the minter has loaded.
 
-`mintmark mint` and `mintmark render` on deploy hosts come in milestone 6. The exact formats and commands as built are in
+- **Milestone 6:** the whole loop. **`mintmark mint`**, the agent's client, mints into a Git
+  checkout without the agent seeing a value; **`mintmark render`** on each deploy host verifies
+  the files against keys pinned on the host and writes the `.env`; a **host ledger** stops a
+  `rotation: forbidden` secret changing, or an old value coming back, without a deliberate
+  approval; a **secrets index** per folder makes a rotation redeploy; `mintmark trust add` pins
+  the minter's key on a host; and the operator can approve deleting a forbidden secret and vouch
+  for files after the minter's key may have been copied. See
+  [minting as an agent](#minting-as-an-agent) and [deploying](#deploying-with-mintmark-render).
+
+The exact formats and commands as built are in
 [docs/reference/](docs/reference/README.md).
 
 ## Checking a repository with `mintmark verify`
@@ -127,8 +136,12 @@ cannot be given a new value. It needs the base branch's history:
 - uses: actions/checkout@<commit> # pin by commit
   with:
     fetch-depth: 0 # verify --base reads the base branch
-- run: mintmark verify --base "origin/${{ github.base_ref }}" --repository "$GITHUB_REPOSITORY"
+- run: mintmark verify --base "refs/remotes/origin/${{ github.base_ref }}" --repository "$GITHUB_REPOSITORY"
 ```
+
+Name the base in full, as above. A short name such as `main` that also names a tag is refused as
+ambiguous, since Git would otherwise pick the tag, and anyone who can push a tag could then choose
+which keys CI trusts.
 
 It prints which secrets the change adds, rotates, re-keys, moves or deletes, and exits 0
 (verified), 1 (a check failed, with the reason) or 2 (could not run, such as a shallow clone).
@@ -154,7 +167,8 @@ grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' "${r%.mint}" | sha256sum
 ```
 
 Minted files are SOPS dotenv files named `*.env.sops`. SOPS guesses a file's format from its
-extension, so tell it: `sops decrypt --input-type dotenv FILE`, and the same for
+extension, so tell it: `sops decrypt --input-type dotenv --output-type dotenv FILE`, and
+`--input-type dotenv` for
 `sops updatekeys`. Re-keying with `sops updatekeys` keeps every receipt valid, because a
 receipt covers a file's values, not its recipients.
 
@@ -226,16 +240,23 @@ every host. It needs the tools `scripts/install-tools.sh` installs, `curl`, and 
 authority (`curl --cacert ~/mintmark-kit/minter/tls/ca.crt https://127.0.0.1:8787/...`).
 
 ```bash
-examples/local/setup.sh ~/mintmark-kit
-. ~/mintmark-kit/env.sh && ~/mintmark-kit/minter.sh start
-curl -sS -H "Authorization: Bearer $(cat ~/mintmark-kit/minter/token)" \
-  -H 'Content-Type: application/json' http://127.0.0.1:8787/v1/mint \
-  -d '{"host":"app-host-01","service":"myapp","secrets":[{"name":"MYAPP_JWT_SECRET","type":"base64","bytes":32,"rotation":"allowed"}]}'
+examples/local/setup.sh --loop ~/mintmark-kit
 ```
 
-Write the `file` and `receipt` it returns to their `path` and `receipt_path` in
-`~/mintmark-kit/repo`, and `mintmark verify` passes. `container.sh up` runs the same minter in
-its hardened container. The [operator guide](docs/operator-guide.md) has a runbook for every
+`--loop` then runs the whole loop with the kit (`~/mintmark-kit/loop.sh`, which can be run again):
+it pins the minter's key on a host, mints two secrets with `mintmark mint`, runs `verify`, renders
+the host's `.env` with `mintmark render`, and starts a demo service with it under Docker Compose,
+which prints each name and "present" (never a value). Without Docker it stops after `render`.
+To mint by hand instead:
+
+```bash
+. ~/mintmark-kit/env.sh && ~/mintmark-kit/minter.sh start
+MINTMARK_TOKEN=$(cat ~/mintmark-kit/minter/token) mintmark mint --server http://127.0.0.1:8787 \
+  --repo ~/mintmark-kit/repo --host app-host-01 --service myapp \
+  --secret MYAPP_JWT_SECRET:base64 --rotation allowed
+```
+
+`container.sh up` runs the same minter in its hardened container. The [operator guide](docs/operator-guide.md) has a runbook for every
 operator task, and each can be followed against the kit.
 
 ## Running the minter
@@ -269,7 +290,8 @@ docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,no
   app-host-01` issues one, shown once, for the named hosts only. `token list`, `token rotate`
   and `token revoke` manage them; **`token revoke --all` is the emergency stop**, effective from
   the next request.
-- **Minting:** `POST /v1/mint` with `Authorization: Bearer <token>`
+- **Minting:** agents run `mintmark mint` ([below](#minting-as-an-agent)), which calls
+  `POST /v1/mint` with `Authorization: Bearer <token>`
   ([API reference](docs/reference/mint-api.md)). The requester commits the files and receipts
   it gets back; CI's `verify --base` checks them.
 - **TLS:** either let the minter serve HTTPS itself (`tls: { cert_file, key_file }`; a renewed
@@ -298,6 +320,70 @@ docker run -d --name mintmark --read-only --tmpfs /tmp:size=16m,noexec,nosuid,no
 The [operator guide](docs/operator-guide.md) has the full first setup, how to run the minter
 behind proxies and monitor it, and runbooks for issuing, rotating and revoking tokens, reloading
 files, replacing the TLS certificate and replacing the minter's signing key.
+
+## Minting as an agent
+
+An agent with a token mints into its Git checkout with one command, and never sees a value:
+
+```bash
+export MINTMARK_URL=https://mint.example.com MINTMARK_TOKEN=...   # set by the platform, not the agent
+mintmark mint --host app-host-01 --service myapp \
+  --secret MYAPP_DATA_KEY:hex:32 --secret MYAPP_JWT_SECRET:base64 \
+  --rotation MYAPP_DATA_KEY=forbidden --rotation MYAPP_JWT_SECRET=allowed
+git add -A && git commit -m "Mint myapp's secrets"
+```
+
+It writes each secret file and its receipt at the paths the minter's policy gives, updates the
+folder's `mintmark.index`, and checks every receipt's signature against the checkout's
+`.mintmark/allowed_signers` before writing anything. `--replace` rotates existing secrets,
+`--dry-run` asks the minter to check the request, `--json` prints a result a program can read,
+and `--list-hosts` / `--list-types` show what the token may mint. It refuses plain `http://` to
+another machine unless `--allow-http` (or `MINTMARK_ALLOW_HTTP=1`) is given, and then warns;
+`--ca-file` (or `MINTMARK_CA_FILE`) adds a private CA. The token is never a flag: `MINTMARK_TOKEN`
+or `--token-file`. Set the URL, token, CA and proxy variables in the platform's setup, where the
+agent cannot change them ([reference](docs/reference/mint-client.md)).
+
+## Deploying with `mintmark render`
+
+On each deploy host, `mintmark render` replaces any decrypt script. It verifies every secret file
+under a folder against keys **pinned on the host** (`/etc/mintmark/allowed_signers` and
+`operator_signers`, never files from the repository), checks each against the host ledger
+(`/var/lib/mintmark/ledger.json`), decrypts with `sops` and the host's age key, and writes one
+`.env`, mode `0600`. If anything is wrong it writes nothing and exits non-zero, so the deploy stops
+and the running containers keep their old configuration.
+
+```bash
+mintmark render --dir hosts/app-host-01 --service myapp --out /srv/myapp/.env
+docker compose --project-directory /srv/myapp up -d
+```
+
+Setting a host up is three commands, once: `mintmark trust add` pins the minter's key after you
+check its fingerprint, `mintmark trust add-operator` pins yours, and the first render runs with
+`--init-ledger`. The [operator guide](docs/operator-guide.md#adding-a-host) has the steps, and
+[A deploy was refused](docs/operator-guide.md#a-deploy-was-refused) the two ways through a
+deliberate change (an approval in the repository, or `mintmark ledger accept` on the host).
+
+**With Komodo:** one stack per app, its compose file in the app's folder below the host's folder
+(run directory `hosts/app-host-01/myapp`). Each stack's pre-deploy command, run in the run
+directory, is
+
+```bash
+mintmark render --dir .. --service myapp --out mintmark.env
+```
+
+`--dir` is the host's folder and `--service` keeps other apps' secrets out. Add `mintmark.env` as
+an additional env file with tracking off: a tracked env file is read and stored by Komodo and
+shown in its UI, which would put every decrypted value there. (Komodo keeps its own `.env` for the
+stack's Environment, passed last, so set no minted name there.) Track `../secrets/mintmark.index` so a new or rotated secret redeploys the stack,
+and list `mintmark.env` and `*.mintmark-tmp-*` in `.gitignore`. `mintmark`, `sops` (on `PATH`),
+the pinned keys, the ledger and the host's age key are mounted into the Periphery container; the
+operator guide's [Deploying with render](docs/operator-guide.md#deploying-with-render) has the
+mounts and every step, including starting the ledger.
+
+**With any other tool** (a shell script, cron, Ansible): `git pull --ff-only`, `mintmark render`,
+then `docker compose up -d`, stopping at the first failure. Run `render` as the same user as
+Compose, and keep `--out` outside the checkout or ignored by Git (its name and `*.mintmark-tmp-*` in
+`.gitignore`).
 
 ## Please read before relying on it
 

@@ -17,7 +17,7 @@ const signUsage = `usage: mintmark sign [--repo <dir>] [--policy <file>] [--key 
 Signs the policy and .sops.yaml with the operator key (--key or MINTMARK_OPERATOR_KEY), after
 policy check passes, and re-signs seals and approvals: each keeps its body, only its signature
 and sealed_by or accepted_by change, and one whose current signature does not verify is refused.
---all-seals re-signs every seal in the repository, --all-approvals every approval. Runbooks: docs/operator-guide.md,
+--all-seals re-signs every seal in the repository, --all-approvals every approval and deletion approval. Runbooks: docs/operator-guide.md,
 "First setup" and "Replacing an operator key".`
 
 func runSign(args []string, stdout, stderr io.Writer) int {

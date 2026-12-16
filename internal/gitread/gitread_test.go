@@ -37,7 +37,7 @@ func repoWithHistory(t *testing.T) (*testkit.Repo, []string) {
 func TestOpen_ResolvesBranchTagAndCommit(t *testing.T) {
 	r, commits := repoWithHistory(t)
 	for ref, want := range map[string]string{
-		"main": commits[2], "v1": commits[0], commits[1]: commits[1], commits[1][:10]: commits[1], "HEAD~1": commits[1],
+		"main": commits[2], "refs/tags/v1": commits[0], commits[1]: commits[1], commits[1][:10]: commits[1], "HEAD~1": commits[1],
 	} {
 		c, err := Open(r.Dir, ref)
 		if err != nil {
@@ -220,5 +220,56 @@ func TestPreviousSopsYAML(t *testing.T) {
 	c, _ = Open(r.Dir, commits[0])
 	if _, _, ok, err := c.PreviousSopsYAML(1 << 20); ok || err != nil {
 		t.Errorf("at the first commit: ok %v, err %v; want no previous version", ok, err)
+	}
+}
+
+// TestOpen_Rereview4: a short name must be one branch or remote-tracking ref by Git's own lookup
+// (L1: a tag only answers to its full name); refusals name what is there and suggest only names
+// that exist (L2); the lookup runs in the C locale, so a translated warning cannot slip by (L3).
+func TestOpen_Rereview4(t *testing.T) {
+	t.Setenv("LC_ALL", "fr_FR.UTF-8")
+	t.Setenv("LANGUAGE", "fr")
+	r, commits := repoWithHistory(t)
+	errOf := func(ref string) string {
+		t.Helper()
+		_, err := Open(r.Dir, ref)
+		var e *Error
+		if !errors.As(err, &e) {
+			t.Fatalf("Open(%q) = %v, want an *Error", ref, err)
+		}
+		return e.Msg
+	}
+
+	// L1: a tag by its short name, with no branch of that name.
+	if m := errOf("v1"); !strings.Contains(m, "--base v1 names only the tag refs/tags/v1, not a branch") ||
+		!strings.Contains(m, "Name the base in full:\nrefs/tags/v1") {
+		t.Errorf("v1: %s", m)
+	}
+	// L2: a file .git/main beside the branch: one ref and something that is not a ref.
+	r.WriteFile(".git/main", []byte(commits[0]+"\n"))
+	if m := errOf("main"); !strings.Contains(m, "Git finds more than one thing named main, refs/heads/main and something that is not a ref") {
+		t.Errorf(".git/main: %s", m)
+	}
+	os.Remove(r.Path(".git/main"))
+	// L2/L3: an abbreviated commit ID that a tag of the same name shadows: Git warns, and picks
+	// the tag. The suggestion is the full commit ID, not refs/heads/<hex>.
+	short := commits[1][:10]
+	r.Git("tag", short, commits[0])
+	m := errOf(short)
+	if !strings.Contains(m, "the full commit ID (git rev-parse "+short+"^{commit})") || strings.Contains(m, "refs/heads/"+short) ||
+		strings.Contains(m, "refs/remotes/") {
+		t.Errorf("%s: %s", short, m)
+	}
+	if _, err := Open(r.Dir, commits[1]); err != nil {
+		t.Errorf("full commit ID: %v", err)
+	}
+	r.Git("tag", "-d", short)
+
+	// A local branch named like an abbreviated commit ID: Git reads the branch, and only its
+	// "ambiguous" warning, in the C locale, shows the operator may have meant the commit.
+	r.Git("branch", short, commits[0])
+	if m := errOf(short); !strings.Contains(m, "--base "+short+" is ambiguous") ||
+		!strings.Contains(m, "the full commit ID") {
+		t.Errorf("branch %s: %s", short, m)
 	}
 }

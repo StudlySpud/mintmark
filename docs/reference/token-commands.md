@@ -37,7 +37,9 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 
   When stdout is not a terminal, it gets the token alone, without the `token: ` label, so
   `TOKEN=$(mintmark token create …)` captures it; the rest goes to stderr. `--config`,
-  `--policy`, `--sops-config` and `--data-dir` default as for `serve`. The serial record is read
+  `--sops-config` and `--data-dir` default as for `serve`; `--policy` (for `create` and `rotate`)
+  to the first of `/config/policy.yaml` and `/repo/.mintmark/policy.yaml` that exists, so the
+  reference deployment's mount needs no flag. The serial record is read
   (a policy `serve` would refuse is refused) and never written.
 - `list` prints a table (`id`, `name`, `hosts`, `created`, `expires` or `never`, `last used` or
   `never`, `status`: `active`, `expired` or `revoked`), oldest first; `--json` gives the same as an

@@ -77,7 +77,7 @@ func createdID(t *testing.T, r result) string {
 	return m[1]
 }
 
-// TestTokenCreate_F19_NameHeldUntilRevoked: US3 scenario 1, F19 as revised (Richard,
+// TestTokenCreate_F19_NameHeldUntilRevoked: US3 scenario 1, F19 as revised (the operator,
 // 2026-12-14). A name is held by one token that is not revoked; once that token is revoked the
 // name can be issued again, under a new id.
 func TestTokenCreate_F19_NameHeldUntilRevoked(t *testing.T) {
@@ -507,4 +507,21 @@ func TestTokenCmd_US5_AC2_AuditEvents(t *testing.T) {
 func asJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// TestToken_FinalReview_R7_PolicyAtRepo: without --policy, token create and rotate find the
+// policy where the reference deployment mounts the repository (/repo/.mintmark/policy.yaml),
+// not only at serve's own default.
+func TestToken_FinalReview_R7_PolicyAtRepo(t *testing.T) {
+	e := newTokenEnv(t)
+	saved := policyCandidates
+	t.Cleanup(func() { policyCandidates = saved })
+	policyCandidates = []string{filepath.Join(t.TempDir(), "absent", "policy.yaml"), e.repo.Path(".mintmark/policy.yaml")}
+	base := []string{"--config", e.config, "--sops-config", e.repo.Path(".sops.yaml"), "--data-dir", e.data}
+	r := mm(t, append(append([]string{"token", "create"}, base...), "--name", "agent", "--hosts", "app-host-01")...)
+	wantCode(t, r, exitOK, "token create without --policy")
+	testkit.RegisterValue(t, strings.TrimSpace(r.stdout))
+	r = mm(t, append(append([]string{"token", "rotate"}, base...), "agent")...)
+	wantCode(t, r, exitOK, "token rotate without --policy")
+	testkit.RegisterValue(t, strings.TrimSpace(r.stdout))
 }

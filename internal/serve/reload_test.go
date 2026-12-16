@@ -379,7 +379,7 @@ func TestReload_FR012_UnchangedPassSilent(t *testing.T) {
 	m.WaitLog("policy_rejected", n, hupWait)
 }
 
-// TestReload_H1_WithdrawnKeyDropsPolicy: phase 3 review H1 (Richard, 2026-12-14). When the
+// TestReload_H1_WithdrawnKeyDropsPolicy: phase 3 review H1 (the operator, 2026-12-14). When the
 // operator keys no longer trust the key that signed the policy in force, the running minter
 // drops it and is not ready, as a restart would leave it, until a set signed by a trusted key
 // loads (FR-009, F41).

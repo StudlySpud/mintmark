@@ -89,7 +89,7 @@ func TestVerify_Review_F47_DeletionForbiddenByAnyBaseReceipt(t *testing.T) {
 		f.remove(x)
 	}
 	res := f.verify("--base", "main")
-	expectOKBase(t, res)
+	expectFail(t, res, CheckRotation, p, "mintmark accept "+p) // and needs a deletion approval (F47, US6)
 	if !strings.Contains(string(res.Stdout), "DELETED (rotation: forbidden)") {
 		t.Errorf("the deletion is not marked forbidden:\n%s", res.Stdout)
 	}

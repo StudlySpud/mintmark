@@ -23,9 +23,9 @@ func TestHelp_F80_NamesRunbook(t *testing.T) {
 	quoted := regexp.MustCompile(`"([^"]+)"`)
 	for _, cmd := range [][]string{
 		{"policy", "check"}, {"sign"}, {"seal"}, {"accept"}, {"edit"}, {"rekey"}, {"move"},
-		{"operator-key", "add"}, {"trust", "add-operator"}, {"serve"}, {"signing-key", "show"},
+		{"operator-key", "add"}, {"trust", "add"}, {"trust", "add-operator"}, {"serve"}, {"signing-key", "show"},
 		{"token"}, {"token", "create"}, {"token", "list"}, {"token", "rotate"}, {"token", "revoke"},
-		{"minter-status"},
+		{"minter-status"}, {"render"}, {"ledger"}, {"ledger", "accept"}, {"ledger", "show"},
 	} {
 		res := mm(t, append(cmd, "--help")...)
 		help := strings.Join(strings.Fields(res.stdout), " ")

@@ -97,6 +97,34 @@ Shows the key's type and fingerprint, asks for confirmation, then adds the entry
 creating it if missing (its directory must exist) (F58). Used on deploy hosts and, by hand, for
 the repository's `.mintmark/operator_signers`.
 
+## `mintmark trust add` (F58)
+
+```text
+mintmark trust add --server <url> --out <file> [--fingerprint <SHA256:...>]
+                   [--ca-file <file>] [--allow-http] [--dry-run]
+```
+
+1. Server URL rules as the mint client. `GET /v1/signing-key`, no
+   token, no proxy redirect followed; parse strictly (`name`, `public_key`, `fingerprint`,
+   `allowed_signers`; the fingerprint must be the key's, and the line must be exactly
+   `<name> namespaces="mintmark/v1" <public_key>`). Anything else: exit 2.
+2. Print `name`, key type and fingerprint, and "check these match `mintmark signing-key show` run
+   on the minter's own host".
+3. `--fingerprint` given: must equal exactly (else exit 1, both shown). Not given: on a terminal,
+   the plan and `Proceed? [y/N]` (as the operator commands ask; `y` or `yes` adds, anything else
+   is exit 1); otherwise refuse before anything is fetched (exit 2, naming `--fingerprint`).
+   `--dry-run` needs neither: it shows the plan and stops.
+4. When `--out` already holds exactly the line the minter gives: nothing to do, exit 0, so a
+   setup script can run again. Refuse (exit 1) when the key is there in another line, or the
+   name is used by another key there.
+5. Append the line atomically (new file 0644, an existing file keeps its mode; its folder must
+   exist; a file that does not parse as allowed_signers is never rewritten, exit 2). `--dry-run`
+   stops before. The file is read again just before writing; if it changed meanwhile, nothing
+   is written (exit 2, "run again"). A symbolic link at `--out` is refused (give the real path);
+   an existing file keeps its owner and group. The request goes through `HTTPS_PROXY`/`NO_PROXY` like the mint client's.
+
+Exit status as the operator commands: 0 added, 1 refused, 2 could not run.
+
 ## `mintmark seal`
 
 ```text
@@ -108,6 +136,10 @@ For each file: refuses one with a `.mint` receipt, and one that would fail F14 c
 `<file>.seal` ([seal-format.md](seal-format.md)). `--all` lists every SOPS file in the repository
 with neither a receipt nor a seal and seals them after one confirmation (F76). Decrypts nothing.
 
+`seal --minted --since <date> [--confirm-sha256 <hash>] [--base <ref>] <file>` replaces a minted
+file's receipt with a minted-file seal, after the minter's signing key may have been copied: see
+[seal-format.md](seal-format.md), "Minted-file seal".
+
 ## `mintmark accept`
 
 ```text
@@ -115,11 +147,32 @@ mintmark accept [--repo <dir>] [--base <ref>] [--key <file>] [--operator-signers
                 [--reason <text>] [--yes | --dry-run] <file>
 ```
 
-Compares `<file>` with the base (`--base`, default `main`): for a minted file, by its receipt's
+Compares `<file>` with the base (`--base`, default `refs/heads/main`, the local branch `main` by its full name, which no tag can stand in for): for a minted file, by its receipt's
 `minted_for` and `name`; for a sealed file, by path. Refuses when no approval is needed (unchanged,
 or neither a forbidden change nor a rollback). Shows the identity, both content hashes and both
 receipt or seal times, asks for the reason on the terminal unless `--reason` is given, confirms,
-and writes `<file>.accept` ([approval-format.md](approval-format.md)).
+writes `<file>.accept` ([approval-format.md](approval-format.md)), and brings the file's folder
+`mintmark.index` up to date (a rollback restores a file the index does not list yet).
+
+Given a minted `rotation: forbidden` file that the working tree deletes (present at the base, gone
+here), it writes the deletion approval instead,
+`.mintmark/deleted/<minted_for>/<NAME>.delete`
+([deletion-approval-format.md](deletion-approval-format.md)), removes a `<file>.accept` or
+`<file>.seal` left beside the deleted file (listed in its plan), and takes the file out of its
+folder's `mintmark.index`. A short base name must name exactly one branch
+or remote-tracking branch; a tag is named in full. When the local base branch
+is not the same commit as its upstream (or `refs/remotes/origin/<branch>`) as last fetched, a
+warning names both and the command goes on.
+
+## `mintmark index`
+
+```text
+mintmark index [--repo <dir>] [<folder> ...]
+```
+
+Rewrites the secrets index of each folder named, from the secret files under it, creating it where
+there is none; with no folder, every index in the repository ([index-format.md](index-format.md)).
+`mint`, `move`, `rekey` and `seal` keep indexes up to date themselves.
 
 ## `mintmark edit`
 
@@ -130,7 +183,10 @@ mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] [--dry-r
 F77, in order. Needs a terminal on standard input, except with `--dry-run`. Refuses a file with a `.mint`.
 Runs `sops edit` with the terminal attached; `sops`'s "unchanged" (exit 200) leaves the file and
 seal alone and exits 0. A new path is created through `sops edit` with the rule `.sops.yaml` gives
-it. After a change, runs the `seal` checks and seals; if they fail, the file is left as `sops`
+it. After a change, runs the `seal` checks and, for a dotenv file, has `sops` decrypt it once in
+memory to refuse a value Docker Compose would change (a `$`, a `\n` (stored by `sops` as a line break), a quote at its start,
+a space or tab at either end, a space or tab before `#`; the message names the variable and the
+reason, never the value), then seals; if they fail, the file is left as `sops`
 wrote it, unsealed, and the command exits 1 naming the problem. `--dry-run` shows whether it would edit or create the file and seal
 it, runs neither `sops` nor `ssh-keygen`, and exits 0.
 

@@ -5,6 +5,8 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -249,7 +251,9 @@ func TestNoFeatureSpecNumbersInOutput(t *testing.T) {
 }
 
 // confinedImports: packages that only some product directories may import (product spec N8,
-// F1). The minter's HTTP server and its sockets live in internal/serve alone, and no product
+// F1). The minter's HTTP server and its sockets live in internal/serve alone, Mintmark's outbound
+// calls (the mint client, trust add, the status commands) in internal/client alone (milestone 6
+// research R1, with the direction between the two tested below), and no product
 // code brings in another server stack (x/net, gRPC), so no other package grows an endpoint; and
 // no product code imports math/rand, so every minted value and token comes from crypto/rand.
 // A path confines itself and everything under it (net/http covers net/http/httptest). The one
@@ -257,7 +261,7 @@ func TestNoFeatureSpecNumbersInOutput(t *testing.T) {
 // (research R3); the longest entry wins, so the rest of x/net stays refused there.
 var confinedImports = map[string][]string{
 	"net":                      {"internal/serve/"},
-	"net/http":                 {"internal/serve/"},
+	"net/http":                 {"internal/serve/", "internal/client/"},
 	"golang.org/x/net":         nil,
 	"golang.org/x/net/netutil": {"internal/serve/"},
 	"google.golang.org/grpc":   nil,
@@ -336,6 +340,111 @@ func TestConfinedImports(t *testing.T) {
 	}
 }
 
+// forbiddenInternal: Mintmark packages that a directory may not import (milestone 6 research
+// R1). The minter makes no outbound call (N7), so internal/serve never imports the client; and a
+// deploy needs no network (F15), so the host's render, ledger and index code import neither the
+// client nor the server.
+var forbiddenInternal = map[string][]string{
+	"internal/serve/":  {"internal/client"},
+	"internal/render/": {"internal/client", "internal/serve"},
+	"internal/ledger/": {"internal/client", "internal/serve"},
+	"internal/index/":  {"internal/client", "internal/serve"},
+}
+
+const module = "github.com/StudlySpud/mintmark/"
+
+// internalViolations returns the imports of a file at r that forbiddenInternal refuses.
+func internalViolations(r string, paths []string) []string {
+	var bad []string
+	for dir, refused := range forbiddenInternal {
+		if !strings.HasPrefix(r, dir) {
+			continue
+		}
+		for _, path := range paths {
+			for _, f := range refused {
+				if path == module+f || strings.HasPrefix(path, module+f+"/") {
+					bad = append(bad, path)
+				}
+			}
+		}
+	}
+	return bad
+}
+
+// TestForbiddenInternalImports: the minter never imports the outbound client, and the host's
+// deploy code imports no network package of Mintmark's.
+func TestForbiddenInternalImports(t *testing.T) {
+	fset := token.NewFileSet()
+	for _, p := range productFiles(t) {
+		f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, imp := range f.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			paths = append(paths, path)
+		}
+		for _, bad := range internalViolations(rel(p), paths) {
+			t.Errorf("%s imports %s, which it may not (research R1)", rel(p), bad)
+		}
+	}
+}
+
+// TestForbiddenInternalDeps: the same rule over every package a confined one depends on, however
+// indirectly (phase 1 review M1): a shared helper that imported the client would otherwise give
+// the minter outbound code unnoticed. TestForbiddenInternalImports keeps the per-file messages.
+func TestForbiddenInternalDeps(t *testing.T) {
+	for dir, refused := range forbiddenInternal {
+		pkg := "./" + strings.TrimSuffix(dir, "/") + "/..."
+		if _, err := os.Stat(filepath.Join(root, dir)); err != nil {
+			continue // a package a later phase creates
+		}
+		deps := goListDeps(t, pkg)
+		for _, d := range deps {
+			for _, f := range refused {
+				if d == module+f || strings.HasPrefix(d, module+f+"/") {
+					t.Errorf("%s depends on %s, which it may not, even indirectly (research R1)", pkg, d)
+				}
+			}
+		}
+	}
+}
+
+// goListDeps is every package pkg depends on, from go list -deps, test files excluded.
+func goListDeps(t *testing.T, pkg string) []string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-deps", pkg)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps %s: %v\n%s", pkg, err, out)
+	}
+	return strings.Fields(string(out))
+}
+
+// TestForbiddenInternalImportsIsLive: the rule refuses what it should.
+func TestForbiddenInternalImportsIsLive(t *testing.T) {
+	for _, c := range []struct {
+		file, path string
+		bad        bool
+	}{
+		{"internal/serve/http.go", module + "internal/client", true},
+		{"internal/serve/http.go", module + "internal/status", false},
+		{"internal/render/render.go", module + "internal/client", true},
+		{"internal/render/render.go", module + "internal/serve", true},
+		{"internal/ledger/rules.go", module + "internal/serve", true},
+		{"internal/index/index.go", module + "internal/client", true},
+		{"internal/render/render.go", module + "internal/verify", false},
+		{"cmd/mintmark/mint.go", module + "internal/client", false},
+		{"internal/serve/http.go", module + "internal/clientx", false},
+	} {
+		if got := len(internalViolations(c.file, []string{c.path})) > 0; got != c.bad {
+			t.Errorf("%s importing %s: refused %v, want %v", c.file, c.path, got, c.bad)
+		}
+	}
+}
+
 // TestConfinedImportsIsLive: the rule refuses what it should, so a passing TestConfinedImports
 // means something.
 func TestConfinedImportsIsLive(t *testing.T) {
@@ -368,6 +477,12 @@ func TestConfinedImportsIsLive(t *testing.T) {
 		{"cmd/mintmark/main.go", "golang.org/x/net/netutil", true},
 		{"internal/serve/http.go", "golang.org/x/net/http2/h2c", true},
 		{"internal/serve/http.go", "golang.org/x/net/websocket", true},
+		{"internal/client/transport.go", "net/http", false},
+		{"internal/client/transport.go", "net", true},
+		{"internal/client/transport.go", "net/http/httptest", false},
+		{"internal/client/transport.go", "golang.org/x/net/netutil", true},
+		{"internal/render/render.go", "net/http", true},
+		{"internal/ledger/file.go", "net/http", true},
 	} {
 		if got := len(importViolations(c.file, []string{c.path})) > 0; got != c.bad {
 			t.Errorf("%s importing %s: refused %v, want %v", c.file, c.path, got, c.bad)

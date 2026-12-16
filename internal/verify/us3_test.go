@@ -40,8 +40,9 @@ func expectSummary(t *testing.T, out []byte, want ...string) {
 }
 
 func TestVerify_US3_1_F14_SummaryOrder(t *testing.T) {
-	f := newFixture(t)
+	f := newSealFixture(t)
 	f.withHost2()
+	f.signSops(f.op.Signer())
 	dataKey := f.mint("MYAPP_DATA_KEY", testkit.Fields{Rotation: "forbidden"})
 	f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
 	old := f.mint("MYAPP_OLD_TOKEN", testkit.Fields{})
@@ -50,10 +51,13 @@ func TestVerify_US3_1_F14_SummaryOrder(t *testing.T) {
 	f.mintAt(zold, "ZZ_OLD", testkit.Fields{MintedFor: "app-host-02"})
 	f.commitBase()
 
+	dataHash := testkit.ContentHash(f.r.ReadFile(dataKey))
 	for _, p := range []string{dataKey, old, zold} {
 		f.remove(p)
 		f.remove(p + ".mint")
 	}
+	testkit.ApproveDeletion(t, f.r, f.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: "MYAPP_DATA_KEY",
+		DeletedSHA256: dataHash, Reason: "service retired", AcceptedBy: "alice"})
 	f.mint("MYAPP_JWT_SECRET", testkit.Fields{}) // rotated
 	added2 := host2 + "OTHER_API_KEY.env.sops"
 	f.mintAt(added2, "OTHER_API_KEY", testkit.Fields{MintedFor: "app-host-02"})
@@ -66,7 +70,7 @@ func TestVerify_US3_1_F14_SummaryOrder(t *testing.T) {
 	expectOKBase(t, res)
 	expectSummary(t, res.Stdout,
 		"changes since main (C):",
-		"  DELETED (rotation: forbidden) | app-host-01 | MYAPP_DATA_KEY | was "+dataKey,
+		"  APPROVED DELETION (rotation: forbidden, by alice: service retired) | app-host-01 | MYAPP_DATA_KEY | was "+dataKey,
 		"  added | app-host-01 | MYAPP_NEW | "+added1,
 		"  added | app-host-02 | OTHER_API_KEY | "+added2,
 		"  rotated | app-host-01 | MYAPP_JWT_SECRET",

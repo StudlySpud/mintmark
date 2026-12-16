@@ -25,9 +25,9 @@ import (
 // DefaultPrincipal is the principal of an entry Mintmark writes unless told otherwise.
 const DefaultPrincipal = "operator"
 
-// Namespaces are the four operator signature namespaces every written entry permits, so the
+// Namespaces are the operator signature namespaces every written entry permits, so the
 // entry can never vouch for a receipt (mintmark/v1).
-var Namespaces = []string{"mintmark-policy/v1", "mintmark-sops/v1", "mintmark-seal/v1", "mintmark-accept/v1"}
+var Namespaces = []string{"mintmark-policy/v1", "mintmark-sops/v1", "mintmark-seal/v1", "mintmark-accept/v1", "mintmark-delete/v1", "mintmark-seal-minted/v1"}
 
 var principalRule = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
 
@@ -107,7 +107,7 @@ func NameFor(signers []sshsig.Signer, key ssh.PublicKey) (string, error) {
 	return "", fmt.Errorf("the operator signers have no entry for key %s: add it with mintmark trust add-operator, or sign with a key that has one", sshsig.Fingerprint(key))
 }
 
-// Entry returns the line Mintmark writes for key: principal, the four namespaces, the key and
+// Entry returns the line Mintmark writes for key: principal, the operator namespaces, the key and
 // its comment.
 func Entry(principal string, key ssh.PublicKey, comment string) string {
 	line := principal + ` namespaces="` + strings.Join(Namespaces, ",") + `" ` +
@@ -221,9 +221,21 @@ func Overlap(minter, operator []sshsig.Signer) []string {
 }
 
 // WriteAtomic writes data to path through a temporary file in the same directory: written,
-// synced, given mode, renamed over path, and the directory synced. A failure leaves path as it
-// was.
+// synced, given mode and, when path exists, its owner and group, renamed over path, and the
+// directory synced. A symbolic link at path is refused rather than replaced by a regular file,
+// which would leave its target stale. A failure leaves path as it was.
 func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
+	old, err := os.Lstat(path)
+	switch {
+	case err == nil && old.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link: give the path of the file it points to", path)
+	case err == nil && !old.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file", path)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	case err != nil:
+		old = nil
+	}
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -242,6 +254,11 @@ func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
 	}
 	if err := f.Chmod(mode); err != nil {
 		return err
+	}
+	if old != nil {
+		if err := keepOwner(f, old); err != nil {
+			return fmt.Errorf("%s: %v; nothing was written", path, err)
+		}
 	}
 	if err := f.Sync(); err != nil {
 		return err

@@ -125,3 +125,34 @@ func TestEdit_US5_9_DryRun(t *testing.T) {
 		t.Error("a dry run created the file")
 	}
 }
+
+// TestEdit_FinalReview_J1_ComposeUnsafe: a hand-written value Docker Compose would change ($,
+// a leading quote, a space at either end, a space before #, a line break) is refused when edit
+// saves it: the file is left written by sops but not sealed, the message names the variable and
+// the reason, never the value; a safe value then seals.
+func TestEdit_FinalReview_J1_ComposeUnsafe(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	sealBytes := string(r.ReadFile(p + ".seal"))
+	for _, c := range []struct{ value, why string }{
+		{testkit.Canary("dollar") + "$word", "has a $"},
+		{"'" + testkit.Canary("quoted") + "'", "starts with a quote"},
+		{testkit.Canary("trail") + " ", "ends with a space"},
+		{testkit.Canary("hash") + " #x", "space or tab before #"},
+	} {
+		res := r.editPTY(t, []byte("SMTP_PASSWORD="+c.value+"\n"), true, p)
+		out := string(res.Transcript)
+		if res.ExitCode != 1 || !strings.Contains(out, "not sealed") || !strings.Contains(out, "SMTP_PASSWORD") || !strings.Contains(out, c.why) {
+			t.Errorf("value that %s: exit %d, want 1 naming SMTP_PASSWORD and why\n%s", c.why, res.ExitCode, out)
+		}
+		if string(r.ReadFile(p+".seal")) != sealBytes {
+			t.Errorf("value that %s: the seal changed", c.why)
+		}
+	}
+	res := r.editPTY(t, []byte("SMTP_PASSWORD="+testkit.Canary("safe")+"\n"), true, p)
+	if res.ExitCode != 0 || !strings.Contains(string(res.Transcript), "sealed "+p) {
+		t.Fatalf("safe value: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+}

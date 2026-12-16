@@ -43,7 +43,8 @@ const tokenRotateUsage = `usage: mintmark token rotate [--expires <n>d|<n>h | --
 Replaces the token holding <name> in one step: a new token with the same name and hosts, each
 still in the validly signed policy, and the old one revoked (F25). The new token is printed once,
 as by create; its new id tells it apart from the old in receipts and logs. --expires is 1h to
-3650d, default 365d. Runbook: docs/operator-guide.md, "Rotating a token".`
+3650d, default 365d. The other flags default as for create. Runbook: docs/operator-guide.md, "Rotating a
+token".`
 
 const tokenCreateUsage = `usage: mintmark token create --name <name> --hosts <h1,h2,...> [--expires <n>d|<n>h | --no-expiry]
                            [--config <file>] [--policy <file>] [--sops-config <file>] [--data-dir <dir>]
@@ -53,7 +54,8 @@ policy, loaded as mintmark serve loads it (F22). --name is held by one token at 
 be issued again once its token is revoked, or replaced with rotate (F19). --expires is
 1h to 3650d, default 365d (F23). The token is printed once and only its hash is kept (F21):
 when standard output is not a terminal, it gets the token alone and the rest goes to standard
-error. --config, --policy, --sops-config and --data-dir default as for mintmark serve. Runbook:
+error. --config, --sops-config and --data-dir default as for mintmark serve; --policy to the first
+of /config/policy.yaml and /repo/.mintmark/policy.yaml that exists. Runbook:
 docs/operator-guide.md, "Issuing a token".`
 
 const tokenListUsage = `usage: mintmark token list [--json] [--data-dir <dir>]
@@ -181,6 +183,19 @@ func (p *policyFlags) register(fs *flag.FlagSet) {
 	fs.Var(&p.data, "data-dir", "the data directory")
 }
 
+// defaultMinterPolicy is the policy a token command reads without --policy: the first of
+// policyCandidates that exists, so it finds the policy where the reference deployment mounts it
+// (/repo/.mintmark/policy.yaml, product spec 7.4) as well as at serve's own default; serve's
+// default when neither does (final M6 review R7).
+func defaultMinterPolicy() string {
+	for _, p := range policyCandidates {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p
+		}
+	}
+	return serve.DefaultPolicy
+}
+
 // loadPolicy checks the user and loads the policy as the minter would. On failure it has
 // printed why and returns the exit code.
 func (p *policyFlags) loadPolicy(cmd string, stderr io.Writer) (dataDir string, loaded *policy.Loaded, code int) {
@@ -189,7 +204,7 @@ func (p *policyFlags) loadPolicy(cmd string, stderr io.Writer) (dataDir string, 
 		fmt.Fprintf(stderr, "%s: %v. Nothing was changed.\n", cmd, err)
 		return "", nil, exitFailed
 	}
-	o := serve.Options{Config: orDefault(p.cfg, configDefault()), Policy: orDefault(p.pol, serve.DefaultPolicy),
+	o := serve.Options{Config: orDefault(p.cfg, configDefault()), Policy: orDefault(p.pol, defaultMinterPolicy()),
 		SopsConfig: p.sops.value, DataDir: dataDir}
 	loaded, reasons, err := serve.LoadForTokens(o)
 	if err != nil {

@@ -11,8 +11,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Mode is a tree entry's kind.
@@ -47,10 +49,16 @@ type Commit struct {
 	id  string
 }
 
-// Open resolves ref to a commit in the repository at dir.
+// Open resolves ref to a commit in the repository at dir. A short name that more than one ref
+// answers to, such as a tag named main beside the branch main, is refused: Git would quietly
+// pick the tag, and whoever can push a tag would choose the base whose keys are trusted (phase 8
+// re-review 2, N1/N2). A full name (refs/heads/main, refs/remotes/origin/main) is never ambiguous.
 func Open(dir, ref string) (*Commit, error) {
 	if ref == "" || strings.HasPrefix(ref, "-") {
 		return nil, &Error{Msg: fmt.Sprintf("--base %q is not a valid ref", ref)}
+	}
+	if err := unambiguous(dir, ref); err != nil {
+		return nil, err
 	}
 	out, err := run(dir, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 	if err != nil {
@@ -67,6 +75,91 @@ func Open(dir, ref string) (*Commit, error) {
 	}
 	return &Commit{dir: dir, ref: ref, id: strings.TrimSpace(string(out))}, nil
 }
+
+// unambiguous refuses a short ref name unless Git itself resolves it to exactly one ref, with no
+// "ambiguous" warning (phase 8 re-review 3, P1): Git's own lookup, not a copy of its rules,
+// so a case-only twin on a case-insensitive filesystem (a tag MAIN beside the branch main on
+// macOS or Windows) or a file $GIT_DIR/<name> is caught too. The name is the part before any
+// ~, ^, : or @{ suffix (P3). A full name under refs/ and a full object ID are taken as they are.
+func unambiguous(dir, ref string) error {
+	name := ref
+	if i := strings.IndexAny(name, "~^:"); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.Index(name, "@{"); i >= 0 {
+		name = name[:i]
+	}
+	if name == "" || strings.HasPrefix(name, "refs/") || objectID.MatchString(name) {
+		return nil
+	}
+	// LC_ALL=C: the "ambiguous" warning is a translated message (re-review 4, L3).
+	cmd := gitCmd(dir, []string{"LC_ALL=C", "LANGUAGE=C"}, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--symbolic-full-name", name) // name never starts with "-": Open refuses that; --end-of-options is echoed back here
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if e := gitMissing(err); e != err {
+			return e
+		}
+		return nil // not a ref at all: Open's own lookup says so
+	}
+	full := strings.Fields(string(out))
+	warned := strings.Contains(stderr.String(), "ambiguous")
+	if !warned {
+		switch {
+		case len(full) == 1 && (strings.HasPrefix(full[0], "refs/heads/") || strings.HasPrefix(full[0], "refs/remotes/") || full[0] == "HEAD"):
+			return nil // one branch, by Git's own lookup; a tag must be named in full (re-review 4, L1)
+		case len(full) == 0 && abbrevID.MatchString(name):
+			return nil // an abbreviated commit ID, not a ref
+		}
+	}
+
+	// Say what is there, and suggest only full names that exist (re-review 4, L2).
+	var matches, suggest []string
+	if list, err := run(dir, nil, "for-each-ref", "--format=%(refname)"); err == nil {
+		for _, r := range strings.Split(string(list), "\n") {
+			for _, c := range []string{"refs/" + name, "refs/tags/" + name, "refs/heads/" + name, "refs/remotes/" + name, "refs/remotes/" + name + "/HEAD"} {
+				if strings.EqualFold(r, c) {
+					matches = append(matches, r)
+					if !strings.HasPrefix(r, "refs/tags/") {
+						suggest = append(suggest, r)
+					}
+				}
+			}
+		}
+	}
+	var what string
+	switch {
+	case len(matches) >= 2:
+		what = "is ambiguous: it names " + strings.Join(matches, " and ")
+	case !warned && len(full) == 1 && strings.HasPrefix(full[0], "refs/tags/"):
+		what = "names only the tag " + full[0] + ", not a branch: a tag as the base must be named in full"
+		suggest = []string{full[0]}
+	case len(matches) == 1:
+		what = "is ambiguous: Git finds more than one thing named " + name + ", " + matches[0] + " and something that is not a ref"
+	default:
+		what = "is ambiguous: Git finds more than one thing named " + name
+	}
+	if abbrevID.MatchString(name) {
+		suggest = append(suggest, "the full commit ID (git rev-parse "+name+"^{commit})")
+	}
+	msg := fmt.Sprintf("--base %s %s.", ref, what)
+	if len(suggest) > 0 {
+		msg += fmt.Sprintf(" Name the base in full:\n%s", strings.Join(suggest, " or "))
+	} else {
+		msg += " Name the base in full, under refs/heads/ or refs/remotes/"
+	}
+	return &Error{
+		Msg:  msg,
+		Hint: "a tag or ref that shares a branch's name may have been pushed to change what is trusted: check where it came from",
+	}
+}
+
+// objectID is a full commit ID, SHA-1 or SHA-256; abbrevID an abbreviated one.
+var (
+	objectID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	abbrevID = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
+)
 
 // ID is the commit's full object ID.
 func (c *Commit) ID() string { return c.id }
@@ -249,6 +342,25 @@ func WorkingFiles(dir string) ([]string, error) {
 	return paths, nil
 }
 
+// Ignored reports whether Git ignores the path p (absolute, or relative to dir) in the checkout
+// at dir: a tracked file is not ignored, whatever .gitignore says.
+func Ignored(dir, p string) (bool, error) {
+	cmd := gitCmd(dir, nil, "check-ignore", "-q", "--", p)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	case errors.As(err, &exit):
+		return false, fmt.Errorf("git check-ignore: %s", strings.TrimSpace(stderr.String()))
+	}
+	return false, gitMissing(err)
+}
+
 // gitCmd builds a git command that ignores system configuration, never prompts and never runs
 // a filesystem monitor (research R8). No shell is involved.
 func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
@@ -277,4 +389,97 @@ func gitMissing(err error) error {
 		return &Error{Msg: "git is not installed"}
 	}
 	return err
+}
+
+// Introduced is the commit where some exact content first appeared.
+type Introduced struct {
+	Commit    string
+	Committed time.Time // the committer's date, as Git records it
+	// Committer is the committer name the commit records: anyone can set it, so it is shown as
+	// unverified.
+	Committer string
+}
+
+// FirstWith finds the earliest commit, on this one's first-parent chain, that added a file with
+// exactly data's bytes anywhere in the tree, comparing each commit (a merge too) with its first
+// parent. On a branch that takes changes only through merges, that commit is the merge that
+// brought the content in, so its date is when the content reached the branch, whatever dates a
+// side branch's own commits claim (phase 8 re-review R1). ok is false when no commit did.
+func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
+	cmd := gitCmd(c.dir, nil, "hash-object", "--stdin")
+	cmd.Stdin = bytes.NewReader(data)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if e := gitMissing(err); e != err {
+			return in, false, e
+		}
+		return in, false, fmt.Errorf("git hash-object: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	blob := strings.TrimSpace(string(out))
+	out, err = run(c.dir, nil, "log", "--first-parent", "--diff-merges=first-parent", "--reverse",
+		"--format=%H%x00%cI%x00%cn", "--find-object="+blob, c.id)
+	if err != nil {
+		return in, false, err
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	f := strings.Split(line, "\x00")
+	if len(f) != 3 {
+		return in, false, nil
+	}
+	t, err := time.Parse(time.RFC3339, f[1])
+	if err != nil {
+		return in, false, fmt.Errorf("git log: commit %s has date %q: %v", f[0], f[1], err)
+	}
+	return Introduced{Commit: f[0], Committed: t.UTC(), Committer: f[2]}, true, nil
+}
+
+// Drift is how a local branch stands against its last-fetched remote copy.
+type Drift struct {
+	Local, Remote string // full ref names
+	Ahead, Behind int    // commits only the local branch has, and only the remote copy has
+}
+
+// RemoteDrift compares the commit, when it was opened by a local branch (refs/heads/<b>, or a
+// short name Git resolves to one), with that branch's upstream, or refs/remotes/origin/<b> when it
+// has none, as last fetched. It reads only the local repository, never the network. ok is false
+// when the base is not a local branch, there is no remote copy, or the two are the same commit.
+func (c *Commit) RemoteDrift() (d Drift, ok bool, err error) {
+	out, err := run(c.dir, nil, "rev-parse", "--symbolic-full-name", c.ref)
+	if err != nil {
+		return d, false, nil // an expression, not a ref: nothing to compare
+	}
+	local := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(local, "refs/heads/") {
+		return d, false, nil
+	}
+	out, err = run(c.dir, nil, "for-each-ref", "--format=%(upstream)", local)
+	if err != nil {
+		return d, false, err
+	}
+	remote := strings.TrimSpace(string(out))
+	if remote == "" {
+		remote = "refs/remotes/origin/" + strings.TrimPrefix(local, "refs/heads/")
+	}
+	out, err = run(c.dir, nil, "rev-parse", "--verify", "--quiet", remote+"^{commit}")
+	if err != nil {
+		return d, false, nil // never fetched, or no remote: nothing to compare
+	}
+	rid := strings.TrimSpace(string(out))
+	if rid == c.id {
+		return d, false, nil
+	}
+	out, err = run(c.dir, nil, "rev-list", "--left-right", "--count", c.id+"..."+rid)
+	if err != nil {
+		return d, false, err
+	}
+	f := strings.Fields(string(out))
+	if len(f) != 2 {
+		return d, false, fmt.Errorf("git rev-list --count: %q", out)
+	}
+	d = Drift{Local: local, Remote: remote}
+	fmt.Sscan(f[0], &d.Ahead)
+	fmt.Sscan(f[1], &d.Behind)
+	return d, true, nil
 }

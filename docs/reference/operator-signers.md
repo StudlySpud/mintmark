@@ -8,7 +8,7 @@ written. No private key is ever stored, read or accepted in any of them.
 | Place | Path | Written by | Read by |
 |---|---|---|---|
 | Minter's data directory | `<data-dir>/operator_signers` (`--data-dir`, default `/data`) | `mintmark operator-key add/remove` | the minter (milestone 4); `policy check --data-dir`; `operator-key list` |
-| Deploy host | `/etc/mintmark/operator_signers` | `mintmark trust add-operator --out …`, by the operator on the host | `verify --operator-signers` on the host; `render` (milestone 6) |
+| Deploy host | `/etc/mintmark/operator_signers` | `mintmark trust add-operator --out …`, by the operator on the host | `verify --operator-signers` and `render` on the host |
 | Repository (CI) | `.mintmark/operator_signers` | the operator, by hand or with `trust add-operator --out` | `verify` (default; from the base with `--base`) |
 
 All three are the `allowed_signers` subset of milestone 2
@@ -19,14 +19,14 @@ own, merged by the operator (F59); a change to it is never covered by the signed
 ## Entries Mintmark writes
 
 ```text
-operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1" <key type> <base64> [<comment>]
+operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintmark-accept/v1,mintmark-delete/v1,mintmark-seal-minted/v1" <key type> <base64> [<comment>]
 ```
 
 - Principal: `operator` unless `--name <name>` (`^[a-z0-9][a-z0-9.-]{0,62}$`). It is the
   operator's **name** (F85): seals and approvals carry it (`sealed_by`, `accepted_by`) and must
   match it, and the commands print it for the policy's and `.sops.yaml`'s signatures. Give each
   person their own name, and each of one person's keys the same name.
-- The `namespaces` option lists the four operator namespaces, so the entry can never vouch for a
+- The `namespaces` option lists the operator namespaces (the deletion approval's `mintmark-delete/v1` and the minted-file seal's `mintmark-seal-minted/v1`), so the entry can never vouch for a
   receipt (`mintmark/v1`), in Mintmark or in a hand check.
 - `valid-after` / `valid-before` are added by hand by the operator, for retiring a key (F70).
   Seals and approvals are judged at their signed time; the policy and `.sops.yaml` at the current

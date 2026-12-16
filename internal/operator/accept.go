@@ -1,8 +1,12 @@
 package operator
 
 import (
+	"errors"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/deletion"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,6 +48,9 @@ func Accept(io *IO, o AcceptOptions) int {
 	if err != nil {
 		return report(io, CannotRun("cannot resolve %s", repo))
 	}
+	if _, err := os.Lstat(o.File); errors.Is(err, fs.ErrNotExist) {
+		return acceptDeletion(io, o, repo, abs)
+	}
 	rel, err := repoRel(abs, o.File)
 	if err != nil {
 		return report(io, err)
@@ -51,13 +58,9 @@ func Accept(io *IO, o AcceptOptions) int {
 	if !isSOPSFile(repo, rel) {
 		return report(io, CannotRun("%s is not a SOPS-encrypted file, so there is nothing to approve. Nothing was written.", rel))
 	}
-	base := o.Base
-	if base == "" {
-		base = "main"
-	}
-	commit, err := gitread.Open(repo, base)
+	commit, err := openBase(io, repo, o.Base)
 	if err != nil {
-		return report(io, CannotRun("%v", err))
+		return report(io, err)
 	}
 
 	fields, from, to, why, err := transition(repo, rel, commit)
@@ -102,7 +105,7 @@ func Accept(io *IO, o AcceptOptions) int {
 	}
 
 	var plan Plan
-	plan.Add("accept", rel, "writes "+rel+approvalSuffix)
+	plan.Add("accept", rel, "writes "+rel+approvalSuffix+"; brings its folder's mintmark.index up to date")
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
 		return code
 	}
@@ -117,6 +120,11 @@ func Accept(io *IO, o AcceptOptions) int {
 		return report(io, Failed("writing %s%s: %v", rel, approvalSuffix, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s%s\n", rel, approvalSuffix)
+	// A rollback restores an older file, which its folder's index does not list yet: the command
+	// that approves also keeps the index, as for a deletion (final M6 review R2).
+	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {
+		return report(io, Failed("%s%s was written, but the secrets index was not updated: %v; run mintmark index", rel, approvalSuffix, err))
+	}
 	return ClosingVerify(io, repo, true)
 }
 
@@ -131,15 +139,11 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 		return f, from, to, "", CannotRun("reading %s: %v", rel, err)
 	}
 	baseRef := commit.Ref()
+	rc, minted, rerr := mintedRecord(repo, rel)
 	switch {
-	case exists(repo, rel+".mint"):
-		rdata, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)) + ".mint")
-		if err != nil {
-			return f, from, to, "", CannotRun("reading %s.mint: %v", rel, err)
-		}
-		rc, err := receipt.Parse(rdata)
-		if err != nil {
-			return f, from, to, "", CannotRun("%s.mint: %v", rel, err)
+	case minted:
+		if rerr != nil {
+			return f, from, to, "", CannotRun("%s's receipt: %v", rel, rerr)
 		}
 		file, err := sopsfile.Parse(rel, data)
 		if err != nil {
@@ -225,6 +229,42 @@ func transition(repo, rel string, commit *gitread.Commit) (f approval.Fields, fr
 	return f, from, to, why, nil
 }
 
+// parseRecord parses what stands for a minted file's receipt: the receipt, or the operator's
+// minted-file seal that replaced it (#28), whose fields count as the receipt's.
+func parseRecord(data []byte) (*receipt.Receipt, error) {
+	if seal.IsMinted(data) {
+		m, err := seal.ParseMinted(data)
+		if err != nil {
+			return nil, err
+		}
+		return &receipt.Receipt{Fields: m.Receipt()}, nil
+	}
+	return receipt.Parse(data)
+}
+
+// mintedRecord reads rel's receipt, or its minted-file seal, from the working tree; ok is false
+// when it has neither.
+func mintedRecord(repo, rel string) (rc *receipt.Receipt, ok bool, err error) {
+	abs := filepath.Join(repo, filepath.FromSlash(rel))
+	if exists(repo, rel+".mint") {
+		data, err := readBounded(abs + ".mint")
+		if err != nil {
+			return nil, true, err
+		}
+		rc, err := receipt.Parse(data)
+		return rc, true, err
+	}
+	if exists(repo, rel+".seal") {
+		data, err := readBounded(abs + ".seal")
+		if err != nil || !seal.IsMinted(data) {
+			return nil, false, err
+		}
+		rc, err := parseRecord(data)
+		return rc, true, err
+	}
+	return nil, false, nil
+}
+
 // baseReceipts reads every receipt of the base that parses, by its secret file's path.
 func baseReceipts(commit *gitread.Commit) (map[string]*receipt.Receipt, error) {
 	files, err := commit.Files()
@@ -233,14 +273,17 @@ func baseReceipts(commit *gitread.Commit) (map[string]*receipt.Receipt, error) {
 	}
 	var mints []gitread.File
 	for _, file := range files {
-		if strings.HasSuffix(file.Path, ".mint") && file.Mode == gitread.Regular {
+		if (strings.HasSuffix(file.Path, ".mint") || strings.HasSuffix(file.Path, ".seal")) && file.Mode == gitread.Regular {
 			mints = append(mints, file)
 		}
 	}
 	out := map[string]*receipt.Receipt{}
-	err = commit.ReadAll(mints, receipt.MaxSize, func(file gitread.File, c gitread.Content) error {
-		if rc, err := receipt.Parse(c.Head); err == nil {
-			out[strings.TrimSuffix(file.Path, ".mint")] = rc
+	err = commit.ReadAll(mints, max(receipt.MaxSize, seal.MaxSize), func(file gitread.File, c gitread.Content) error {
+		if strings.HasSuffix(file.Path, ".seal") && !seal.IsMinted(c.Head) {
+			return nil // a hand-written file's seal
+		}
+		if rc, err := parseRecord(c.Head); err == nil {
+			out[strings.TrimSuffix(strings.TrimSuffix(file.Path, ".mint"), ".seal")] = rc
 		}
 		return nil
 	})
@@ -259,15 +302,15 @@ func workingReceipts(repo string) map[string]*receipt.Receipt {
 		return out
 	}
 	for _, rel := range rels {
-		if !strings.HasSuffix(rel, ".mint") {
+		if !strings.HasSuffix(rel, ".mint") && !strings.HasSuffix(rel, ".seal") {
 			continue
 		}
 		data, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)))
-		if err != nil {
+		if err != nil || (strings.HasSuffix(rel, ".seal") && !seal.IsMinted(data)) {
 			continue
 		}
-		if rc, err := receipt.Parse(data); err == nil {
-			out[strings.TrimSuffix(rel, ".mint")] = rc
+		if rc, err := parseRecord(data); err == nil {
+			out[strings.TrimSuffix(strings.TrimSuffix(rel, ".mint"), ".seal")] = rc
 		}
 	}
 	return out
@@ -362,4 +405,168 @@ func readLine(r io.Reader) string {
 		}
 	}
 	return b.String()
+}
+
+// acceptDeletion writes the deletion approval for a minted secret this change deletes: the file
+// is gone from the working tree and has a receipt at the base (F47, #27, research R10). Only a
+// rotation: forbidden secret needs one; for an allowed one it says so and writes nothing.
+// resolveExisting resolves symbolic links in the nearest folder of the absolute, clean path p
+// that still exists and appends the rest unchanged. Retiring a service usually removes its whole
+// folder (git rm -r), so the deleted file's folder is often gone too (phase 7 review L1).
+func resolveExisting(p string) (string, error) {
+	tail := ""
+	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+		if tail == "" {
+			tail = filepath.Base(p)
+		}
+		r, err := filepath.EvalSymlinks(d)
+		if err == nil {
+			return filepath.Join(r, tail), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(d) == d {
+			return "", err
+		}
+		tail = filepath.Join(filepath.Base(d), tail)
+	}
+}
+
+func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
+	fa, err := filepath.Abs(o.File)
+	if err == nil {
+		fa, err = resolveExisting(fa)
+	}
+	if err != nil {
+		return report(io, CannotRun("%s: %v. Nothing was written.", o.File, err))
+	}
+	rel, err := filepath.Rel(abs, fa)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return report(io, CannotRun("%s is outside the repository. Nothing was written.", o.File))
+	}
+	rel = filepath.ToSlash(rel)
+	commit, err := openBase(io, repo, o.Base)
+	if err != nil {
+		return report(io, err)
+	}
+	data, ok, err1 := commit.Read(rel, sopsfile.MaxFileSize)
+	rdata, ok2, err2 := commit.Read(rel+".mint", receipt.MaxSize)
+	if err2 == nil && !ok2 { // the operator's minted-file seal stands for the receipt (#28)
+		var sdata []byte
+		if sdata, ok2, err2 = commit.Read(rel+".seal", seal.MaxSize); ok2 && !seal.IsMinted(sdata) {
+			ok2 = false
+		}
+		rdata = sdata
+	}
+	switch {
+	case err1 != nil || err2 != nil:
+		return report(io, CannotRun("reading %s at %s: %v", rel, commit.Ref(), firstErr(err1, err2)))
+	case !ok:
+		return report(io, CannotRun("%s does not exist here or at %s: there is nothing to approve. Nothing was written.", rel, commit.Ref()))
+	case !ok2:
+		return report(io, Failed("%s has no receipt at %s: only a minted rotation: forbidden secret needs a deletion\napproval. Nothing was written.", rel, commit.Ref()))
+	}
+	rc, err := parseRecord(rdata)
+	if err != nil {
+		return report(io, CannotRun("%s's receipt at %s: %v", rel, commit.Ref(), err))
+	}
+	file, err := sopsfile.Parse(rel, data)
+	if err != nil {
+		return report(io, CannotRun("%s at %s: %v", rel, commit.Ref(), err))
+	}
+	if rc.Rotation != receipt.RotationForbidden {
+		return report(io, Failed("%s (%s for %s) is rotation: %s: deleting it needs no approval. Nothing was written.", rel, rc.Name, rc.MintedFor, rc.Rotation))
+	}
+	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
+	if err != nil {
+		return report(io, err)
+	}
+	fmt.Fprintf(io.Stdout, "deletion approval for %s minted for %s (service %s, rotation: forbidden)\n", rc.Name, rc.MintedFor, rc.Service)
+	fmt.Fprintf(io.Stdout, "  deleted  content_sha256 %s  minted %s  (%s, %s)\n", file.ContentHash, rc.MintedAt.UTC().Format(receipt.TimeLayout), rel, commit.Ref())
+	fmt.Fprintf(io.Stdout, "  the data %s protects becomes unreadable once it is deleted; on every host that deployed it\n  the name is retired and may be minted afresh\n", rc.Name)
+
+	reason := o.Reason
+	if reason == "" {
+		if o.Confirm.Yes || o.Confirm.DryRun || !io.IsTerminal() {
+			if !o.Confirm.DryRun {
+				return report(io, CannotRun("no reason given: give --reason, or run on a terminal to type it. Nothing was written."))
+			}
+			reason = "(dry run)"
+		} else {
+			fmt.Fprint(io.Stdout, "Reason (1 to 200 characters, kept in the approval): ")
+			reason = strings.TrimSpace(readLine(io.Stdin))
+		}
+	}
+	if err := receipt.CheckComment(reason); err != nil {
+		return report(io, CannotRun("the reason %v: it is 1 to 200 characters of printable text, with no leading or trailing space. Nothing was written.", err))
+	}
+	out := deletion.PathFor(rc.MintedFor, rc.Name)
+	var plan Plan
+	// An approval or seal left beside the deleted file (from a past approved rotation) belongs
+	// to nothing once it is gone: it is removed with it (final M6 review R3).
+	var leftovers []string
+	for _, suf := range []string{approvalSuffix, ".seal"} {
+		if exists(repo, rel+suf) {
+			leftovers = append(leftovers, rel+suf)
+		}
+	}
+	plan.Add("approve deletion", rel, "writes "+out+"; takes "+rel+" out of its folder's mintmark.index")
+	for _, l := range leftovers {
+		plan.Add("remove", l, "left beside the deleted file")
+	}
+	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
+		return code
+	}
+	f := deletion.Fields{MintedFor: rc.MintedFor, Name: rc.Name, Service: rc.Service, DeletedSHA256: file.ContentHash,
+		Reason: reason, AcceptedBy: op.name, AcceptedAt: time.Now().UTC().Truncate(time.Second)}
+	m := deletion.Emit(f)
+	sig, err := op.signVerified(deletion.Namespace, m)
+	if err != nil {
+		return report(io, Failed("%s: %v; the deletion approval was not written", rel, err))
+	}
+	dst := filepath.Join(repo, filepath.FromSlash(out))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return report(io, Failed("creating the folder of %s: %v", out, err))
+	}
+	if err := signers.WriteAtomic(dst, deletion.Assemble(m, sig), 0o644); err != nil {
+		return report(io, Failed("writing %s: %v", out, err))
+	}
+	fmt.Fprintf(io.Stdout, "wrote %s\n", out)
+	for _, l := range leftovers {
+		if err := os.Remove(filepath.Join(repo, filepath.FromSlash(l))); err != nil {
+			return report(io, Failed("%s was written, but %s could not be removed: %v; remove it by hand", out, l, err))
+		}
+		fmt.Fprintf(io.Stdout, "removed %s\n", l)
+	}
+	// The deleted file's folder index still lists it: take it out, as every command that changes
+	// a folder keeps its index (F81; phase 9 review M1), so the runbook ends with verify passing.
+	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {
+		return report(io, Failed("%s was written, but the secrets index was not updated: %v; run mintmark index", out, err))
+	}
+	return ClosingVerify(io, repo, true)
+}
+
+// openBase opens the base an operator command reads its trust and history from (--base, default
+// refs/heads/main) and, without touching the network, warns when that local branch is not the
+// same commit as its last-fetched remote copy (phase 8 re-review J1, the operator's choice): a
+// local main that a stray merge or pull moved, or one that is just behind. It never blocks.
+func openBase(io *IO, repo, base string) (*gitread.Commit, error) {
+	if base == "" {
+		base = "refs/heads/main"
+	}
+	commit, err := gitread.Open(repo, base)
+	if err != nil {
+		return nil, CannotRun("%v", err)
+	}
+	if d, ok, err := commit.RemoteDrift(); err == nil && ok {
+		fetched, fetch := "", ""
+		if strings.HasPrefix(d.Remote, "refs/remotes/") {
+			fetched, fetch = ", as last fetched", "git fetch, then "
+		}
+		branch := strings.TrimPrefix(d.Local, "refs/heads/")
+		fmt.Fprintf(io.Stderr, "warning: the base %s is not the same commit as %s%s (%d commit(s)\n"+
+			"only here, %d only there). This command trusts %s as it is here. Unless you meant that,\n"+
+			"run %sgit status on %s: if %s only lacks newer commits, git pull --ff-only; if it has\n"+
+			"commits of its own, find where they came from before going on, or pass --base %s.\n",
+			d.Local, d.Remote, fetched, d.Ahead, d.Behind, d.Local, fetch, branch, branch, d.Remote)
+	}
+	return commit, nil
 }

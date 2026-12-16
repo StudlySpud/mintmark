@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -237,4 +238,25 @@ func TestRekey_US7_AC3_ServerCheck(t *testing.T) {
 	res = r.rekey(t, "--yes", "--server", "http://mint.example.com")
 	wantCode(t, res, exitCannotRun, "rekey --server http://")
 	wantCode(t, r.rekey(t, "--yes", "--allow-http"), exitCannotRun, "--allow-http alone")
+	wantCode(t, r.rekey(t, "--yes", "--ca-file", "ca.pem"), exitCannotRun, "--ca-file alone")
+	// Review L1: a bad --ca-file is a usage error before anything is done, not a warning after
+	// the re-key.
+	res = r.rekey(t, "--yes", "--server", "https://mint.invalid:1", "--ca-file", filepath.Join(t.TempDir(), "typo.pem"))
+	wantCode(t, res, exitCannotRun, "missing --ca-file")
+	wantOut(t, res, "missing --ca-file", "cannot read the CA file", "usage:")
+	if strings.Contains(res.stdout, "re-key") || strings.Contains(res.all(), "could not check the minter") {
+		t.Errorf("a bad --ca-file let rekey run:\n%s", res.all())
+	}
+
+	// Issue #31: MINTMARK_ALLOW_HTTP=1 allows it for the environment, with the warning; any
+	// other value is a usage error naming the variable, before anything is done.
+	t.Setenv("MINTMARK_ALLOW_HTTP", "yes")
+	res = r.rekey(t, "--yes", "--server", "http://mint.invalid:1")
+	wantCode(t, res, exitCannotRun, "MINTMARK_ALLOW_HTTP=yes")
+	wantOut(t, res, "MINTMARK_ALLOW_HTTP=yes", "MINTMARK_ALLOW_HTTP must be unset or exactly 1")
+	t.Setenv("MINTMARK_ALLOW_HTTP", "1")
+	res = r.rekey(t, "--yes", "--server", "http://mint.invalid:1")
+	wantCode(t, res, exitOK, "MINTMARK_ALLOW_HTTP=1")
+	wantOut(t, res, "MINTMARK_ALLOW_HTTP=1", "warning: MINTMARK_ALLOW_HTTP=1: checking mint.invalid:1 over plain http://",
+		"warning: could not check the minter")
 }

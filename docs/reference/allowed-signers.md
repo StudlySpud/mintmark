@@ -10,7 +10,7 @@ same answer.
 | Where | Path | Who writes it |
 |---|---|---|
 | The integrating repository, for CI | `.mintmark/allowed_signers` (read from the base ref with `--base`) | the operator, reviewed through `CODEOWNERS` |
-| A deploy host | `/etc/mintmark/allowed_signers`, given with `--allowed-signers` | the operator, by hand (`mintmark trust add`, milestone 6) |
+| A deploy host | `/etc/mintmark/allowed_signers`, given with `--allowed-signers` | the operator, with `mintmark trust add` ([operator-commands.md](operator-commands.md)) |
 
 Inside the repository it must be a regular file, not a symlink. At most 1 MiB, UTF-8, LF line
 endings.
@@ -63,8 +63,9 @@ base64 key must decode to a key of that type.
   keep verifying; new ones from that key do not.
 - **Stolen or suspected stolen**: remove the line. A thief can sign any `minted_at`, so a
   `valid-before` does not stop them. Every receipt the key signed then fails, so mint each
-  `rotation: allowed` file again. A `rotation: forbidden` file it minted has no recovery path
-  yet (product spec F34; issue #28 plans an operator seal for it in milestone 6).
+  `rotation: allowed` file again. A `rotation: forbidden` file it minted is vouched for instead
+  with the operator's minted-file seal, `mintmark seal --minted`, before the line's removal is
+  merged ([seal-format.md](seal-format.md), F34).
 
 ## Errors
 

@@ -226,6 +226,15 @@ func Seal(io *IO, o SealOptions) int {
 		}
 		fmt.Fprintf(io.Stdout, "wrote %s.seal\n", c.rel)
 	}
+	if len(todo) > 0 {
+		sealed := make([]string, 0, len(todo))
+		for _, c := range todo {
+			sealed = append(sealed, c.rel)
+		}
+		if err := refreshIndexes(io, repo, sealed, nil); err != nil {
+			return report(io, Failed("the seals were written, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", err))
+		}
+	}
 	return ClosingVerify(io, repo, len(todo) > 0)
 }
 
@@ -235,6 +244,10 @@ func examine(repo, rel string, rules *sopsrules.Rules) *candidate {
 	c := &candidate{rel: rel}
 	if exists(repo, rel+".mint") {
 		c.refusal = "it has a receipt (" + filepath.Base(rel) + ".mint): a minted file is never sealed, since a file has exactly one of the two"
+		return c
+	}
+	if sd, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)) + ".seal"); err == nil && seal.IsMinted(sd) {
+		c.refusal = "it has a minted-file seal: the operator vouched for it as a minted secret, which keeps its rotation;\n  sealing it as a hand-written file would drop that"
 		return c
 	}
 	data, err := readBounded(filepath.Join(repo, filepath.FromSlash(rel)))

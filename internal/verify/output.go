@@ -79,7 +79,7 @@ func plural(n int, noun string) string {
 // kindLabels are the summary's words for each kind of change.
 var kindLabels = map[string]string{
 	KindAdded: "added", KindRotated: "rotated", KindRekeyed: "re-keyed", KindMoved: "moved", KindDeleted: "deleted",
-	KindChanged: "changed",
+	KindChanged: "changed", KindDeletedApproved: "deleted", KindVouched: "vouched",
 }
 
 // writeSummary prints the change summary of a --base run (FR-014, verify-cli contract). Each line
@@ -118,12 +118,22 @@ func (v *Verdict) writeSummary(w io.Writer) {
 				label = "DELETED (rotation: forbidden)"
 			}
 			detail = "was " + c.FromPath
+		case KindDeletedApproved:
+			label = "APPROVED DELETION (rotation: forbidden, by " + c.Approval.AcceptedBy + ": " + c.Approval.Reason + ")"
+			detail = "was " + c.FromPath
 		case KindAdded:
+			detail = c.Path
+		case KindVouched:
+			label = "VOUCHED FOR BY THE OPERATOR (receipt replaced, by " + c.Approval.AcceptedBy + ")"
 			detail = c.Path
 		case KindRotated:
 			switch {
 			case c.Approval != nil:
-				label = "ROTATED (rotation: forbidden, approved: " + c.Approval.Reason + ")"
+				rot := c.Rotation // the secret's own: an approved rollback of an allowed one says allowed (final M6 review L2)
+				if rot == "" {
+					rot = "forbidden"
+				}
+				label = "ROTATED (rotation: " + rot + ", approved: " + c.Approval.Reason + ")"
 			case c.Rotation == "forbidden": // only ever beside a rotation failure
 				label = "ROTATED (rotation: forbidden)"
 			}
