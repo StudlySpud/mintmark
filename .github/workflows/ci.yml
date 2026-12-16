@@ -346,7 +346,9 @@ jobs:
           project=$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")
           inside /usr/bin/cat /data/tokens.json > "$RUNNER_TEMP/tokens.json.backup"
           inside mintmark token list >/dev/null
-          docker cp "$RUNNER_TEMP/tokens.json.backup" "$id:/data/tokens.json"   # leaves it owned by root
+          # docker cp keeps the mode and makes the file root's: a store the minter cannot read.
+          chmod 600 "$RUNNER_TEMP/tokens.json.backup"
+          docker cp "$RUNNER_TEMP/tokens.json.backup" "$id:/data/tokens.json"
           if inside mintmark token list >/dev/null 2>&1; then echo "a root-owned token store was readable"; exit 1; fi
           docker run --rm -u root -v "${project}_data:/data" --entrypoint /bin/chown mintmark:kit -R 65532:65532 /data
           inside mintmark token list >/dev/null || { echo "token list fails after the chown step"; exit 1; }
