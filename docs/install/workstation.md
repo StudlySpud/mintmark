@@ -114,6 +114,19 @@ every secret. Point `SOPS_AGE_KEY_FILE` at it, and `sops` finds it itself.
 Your operator key is trusted in three places: the repository, the minter and each deploy host.
 [First setup](../operator-guide.md#first-setup) puts it in all three.
 
+### Keep agents away from your operator key
+
+Anything that runs as you can run Mintmark's operator commands with your key, and an AI agent on
+your workstation is no exception. A signature it makes is valid, so CI passes it; only your review
+of the pull request stands in the way. Two habits close that gap:
+
+- **Make each signature need you.** Use a security key (`ed25519-sk`), so every signature needs a
+  touch, or give the key a passphrase and load it with `ssh-add -c`, so `ssh-agent` asks you to
+  confirm each use.
+- **Run agents apart from the key.** Run a local agent in a container, a dev container or as
+  another user, with no access to the key file or your `ssh-agent` socket. A cloud agent never has
+  them.
+
 ## Where to go next
 
 - New to Mintmark? [Getting started](../getting-started.md) walks the whole loop on a local test
