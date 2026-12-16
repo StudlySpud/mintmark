@@ -497,3 +497,23 @@ func TestRender_Rereview9b_M1_RelativeOut(t *testing.T) {
 		}
 	})
 }
+
+// TestRender_FinalReview_J1_ComposeUnsafe: a sealed file whose value Docker Compose would change
+// (here a $) is refused by render as a backstop, writing nothing, naming the variable and why,
+// never the value.
+func TestRender_FinalReview_J1_ComposeUnsafe(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	p := renderDir + "/.env.sops"
+	// EncryptAs takes any plaintext; the value still holds a canary for the leak checks.
+	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("SMTP_PASSWORD="+testkit.Canary("dollar")+"$word\n"))
+	testkit.Seal(t, e.r, p, e.op.Signer(), testkit.SealFields{})
+	res := e.render(t, "--init-ledger")
+	out := string(res.Stderr)
+	if res.Code != 1 || !strings.Contains(out, "SMTP_PASSWORD") || !strings.Contains(out, "has a $") || !strings.Contains(out, "mintmark edit") {
+		t.Fatalf("exit %d, want 1 naming SMTP_PASSWORD and the $\n%s", res.Code, out)
+	}
+	if _, err := os.Stat(e.out); err == nil {
+		t.Error("a .env was written")
+	}
+}

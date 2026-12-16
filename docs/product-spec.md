@@ -1306,7 +1306,13 @@ shell script would make the boundary only as good as the weakest script. So the 
      (`sops decrypt`), which finds the host's age key itself (`SOPS_AGE_KEY_FILE` or its default
      location). **`render` never reads, accepts or handles a private key:** it hands decryption
      to `sops` and reads only the plaintext output;
-  5. refuses any variable name that appears in more than one file;
+  5. refuses any variable name that appears in more than one file, and any value that Docker
+     Compose would change on its way to the container: one holding a `$` (read as another
+     variable), a line break (passed on as `\n`), a quote at its start (stripped), a space or
+     tab at either end (trimmed), or a space or tab before `#` (the rest read as a comment).
+     Minted values never hold these; a hand-written one can, and the app would otherwise get a
+     different value with nothing pointing at why. The message names the variable and the
+     reason, never the value;
   6. writes the combined `.env` atomically (a temporary file, mode 0600, renamed into place),
      then records what it deployed in the ledger.
 
@@ -1483,11 +1489,14 @@ All of them share these rules:
      recipients `.sops.yaml` assigns to it.
   3. If the content did not change, stops, leaving the file and its seal as they were.
   4. Otherwise checks the file (every value encrypted, recipients as `.sops.yaml` assigns, no
-     name shared with another secret file on the host) and writes and signs its seal (F72).
+     name shared with another secret file on the host; for a dotenv file, no value Docker
+     Compose would change, as F71 step 5 lists, which `sops decrypt` shows it in memory only to
+     check) and writes and signs its seal (F72).
 
   No input beyond the file. It works on any SOPS file, dotenv or not (an encrypted YAML
   configuration, say), and seals it as F72 describes for its format. Plaintext exists only in
-  the temporary file `sops edit` manages, as it would without Mintmark.
+  the temporary file `sops edit` manages, as it would without Mintmark, and, for the value
+  check, in `edit`'s memory, cleared after it; no value is ever recorded.
 
 - **F78 (should). `mintmark rekey`: apply a change of recipients.** The operator first edits
   `.sops.yaml` by hand: the only place a key is ever entered. Then:
@@ -2795,6 +2804,9 @@ own changes are in `CHANGELOG.md`.
   `render` also refuses an output inside the checkout whose temporary file Git would not ignore,
   and `.gitignore` gains `*.mintmark-tmp-*` (section 8, item 4). Decided in milestone 6's phase 9
   re-review.
+  `render` and `edit` refuse a hand-written value Docker Compose would change (F71 step 5,
+  F77); a secret that moved away keeps its name on the host it left, so a new secret there
+  takes a new name. Decided in milestone 6's final review.
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

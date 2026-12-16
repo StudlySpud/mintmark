@@ -84,3 +84,4 @@ Notable changes to Mintmark, the software. Format:
 - `render`'s break-glass hint names `mintmark ledger accept` with the refused render's own `--dir`, `--service` and `--include`.
 - `verify --base` labels an approved rotation with the secret's own rotation (`rotation: allowed` for a rollback of an allowed secret).
 - `mintmark operator-key remove` warns when the key signed the policy the minter serves (`--policy`, or `/config/policy.yaml` and `/repo/.mintmark/policy.yaml`), since the minter then stops minting within 30 seconds.
+- `mintmark edit` and `mintmark render` refuse a dotenv value Docker Compose would change on its way to the app: a `$`, a line break, a quote at its start, a space or tab at either end, or a space or tab before `#`.

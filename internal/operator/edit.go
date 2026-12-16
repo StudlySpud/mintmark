@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/StudlySpud/mintmark/internal/envsafe"
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/seal"
+	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/sopsrun"
 )
@@ -95,6 +97,9 @@ func Edit(io *IO, o EditOptions) int {
 		working = append(working, rel)
 	}
 	checkDuplicateNames(repo, working, []*candidate{c})
+	if c.refusal == "" {
+		c.refusal = composeUnsafe(repo, rel)
+	}
 	if c.refusal != "" {
 		fmt.Fprintf(io.Stderr, "%s was written by sops but not sealed: %s.\nFix it (mintmark edit %s again), then it is sealed.\n", rel, c.refusal, rel)
 		return ExitFailed
@@ -141,4 +146,29 @@ func editTarget(abs, f string) (string, error) {
 		return "", CannotRun("%s is outside the repository. Nothing was changed.", f)
 	}
 	return rel, nil
+}
+
+// sopsDecrypt is sopsrun.Decrypt; a test may replace it.
+var sopsDecrypt = sopsrun.Decrypt
+
+// composeUnsafe is why a dotenv file just edited holds a value Docker Compose would change on
+// its way to the container, so that it is refused now rather than at the first deploy (final M6
+// review J1), or "". sops decrypts it with the operator's own key, which it finds itself
+// (invariant 2), as sops edit just did; the plaintext is only held in memory and cleared, and the
+// reason names the variable, never the value (invariant 3). A file sops cannot decrypt here is
+// left to render's same check.
+func composeUnsafe(repo, rel string) string {
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
+	if err != nil || sopsfile.Detect(data) != sopsfile.Dotenv {
+		return ""
+	}
+	plain, err := sopsDecrypt(context.Background(), repo, rel, data, func(string) bool { return true })
+	defer clear(plain)
+	if err != nil {
+		return ""
+	}
+	if u := envsafe.Lines(plain); u != nil {
+		return fmt.Sprintf("%s's value would not reach the app unchanged through Docker Compose: %s", u.Name, u.Reason)
+	}
+	return ""
 }

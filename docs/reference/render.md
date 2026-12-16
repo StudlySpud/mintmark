@@ -51,6 +51,9 @@ mintmark render --dir <folder> --out <file>
 6. Decrypt each file in scope: the bytes step 3 verified go to `sops` on standard
    input (the path only as `--filename-override=<path>`), so a file changed on disk after verify
    never reaches the `.env`. `sops` failure: exit 2 with the file and `sops`'s filtered message.
+   A value Docker Compose would change (a `$`, a line break, a quote at its start, a space or tab
+   at either end, a space or tab before `#`): exit 1, check `compose-value`, naming the variable
+   and the reason, never the value.
 7. Refuse a name defined in two files (exit 1, both files named).
 8. Write the ledger; then write `--out` atomically, mode 0600; release the lock; exit 0.
 

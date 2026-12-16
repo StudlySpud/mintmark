@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/StudlySpud/mintmark/internal/gitread"
 	"io/fs"
 	"os"
 	"path"
@@ -19,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/StudlySpud/mintmark/internal/envsafe"
+	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/ledger"
 	"github.com/StudlySpud/mintmark/internal/sopsrun"
 	"github.com/StudlySpud/mintmark/internal/verify"
@@ -203,6 +204,12 @@ func Render(ctx context.Context, o Options) *Result {
 		ls, names, err := parseDotenv(b)
 		if err != nil {
 			return r.fail(ExitRefused, "decrypted", s.Path, "", "the decrypted file %v", err)
+		}
+		// A hand-written value Docker Compose would change on its way to the container is
+		// refused, naming the variable, never the value (final M6 review J1).
+		if u := envsafe.Lines(b); u != nil {
+			return r.fail(ExitRefused, "compose-value", s.Path, "change the value with mintmark edit "+s.Path+" on the operator's workstation, and merge it",
+				"%s's value would not reach the app unchanged: %s", u.Name, u.Reason)
 		}
 		if !slices.Equal(names, s.Variables) {
 			return r.fail(ExitRefused, "decrypted", s.Path, "", "the decrypted file defines %s, but its receipt or seal names %s",

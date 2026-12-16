@@ -41,6 +41,7 @@ leaked, and each one is written to be followed start to finish without help.
 - [Reloading configuration and trust files](#reloading-configuration-and-trust-files)
 - [Replacing the TLS certificate](#replacing-the-tls-certificate)
 - [Editing a hand-written secret](#editing-a-hand-written-secret)
+  - [Choosing a hand-written value](#choosing-a-hand-written-value)
 - [Adding or retiring an operator key](#adding-or-retiring-an-operator-key)
 - [Replacing an operator key](#replacing-an-operator-key)
 - [Revoking a compromised operator key](#revoking-a-compromised-operator-key)
@@ -407,6 +408,20 @@ that, CI checks everything against the keys the base branch holds.
    `<file>.seal` beside each, signed by you. It decrypts nothing. Commit the seals: CI now checks
    them against the operator key on the base branch, and passes.
 
+   Because `seal` decrypts nothing, it cannot see a value Docker Compose would change (see
+   [Choosing a hand-written value](#choosing-a-hand-written-value)); `render` would then refuse
+   that file at its first deploy. Check each dotenv file first. This prints only the names of
+   the variables to change, never a value:
+
+   ```bash
+   sops decrypt --input-type dotenv --output-type dotenv hosts/app-host-01/.env.sops \
+     | grep -E '\$|\\n|=["'\'']|=[[:space:]]|[[:space:]]$|[[:space:]]#' | cut -d= -f1
+   ```
+
+   No output means the file is fine. For each name printed, change the value with
+   `mintmark edit` (which checks it again) before sealing. A value written as `$$` today, to
+   mean one `$`, is printed too: give that secret a new value without `$`.
+
 5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
    (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
    naming you for `.sops.yaml`, `.mintmark/` and the CI workflows (section 8, item 5).
@@ -693,7 +708,9 @@ configuration, so nothing is broken yet; take your time.
      back.
 
    Anything else (a signature, a recipient, a missing key) is a problem with the files or the
-   host's setup, not with the ledger: fix that and deploy again.
+   host's setup, not with the ledger: fix that and deploy again. A hand-written value Docker
+   Compose would change (`compose-value`) is fixed with `mintmark edit` on your workstation
+   ([Editing a hand-written secret](#editing-a-hand-written-secret)).
 2. **Decide whether the change is wanted.** If it is not, revert it in the repository and deploy
    again: nothing else is needed.
 3. **If it is wanted, use a way the refusal lists** ("If this is deliberate: ..."). There are two,
@@ -892,8 +909,13 @@ creating such a file.
 mintmark edit hosts/app-host-01/.env.sops
 ```
 
-It runs `sops edit` on your terminal (only `sops` shows the plaintext; Mintmark captures none of
-it), then checks the file as `seal` would and seals it again. Closing the editor without changes
+It runs `sops edit` on your terminal (only `sops` shows you the plaintext), then checks the file
+as `seal` would and seals it again. For a dotenv file it also has `sops` decrypt it once, in
+memory, to check that Docker Compose will pass each value on unchanged, and refuses to seal a
+value that holds a `$`, a line break, a quote at its start, a space or tab at either end, or a
+space or tab before `#`. The message names the variable and the reason, never the value: change
+the password, or pick one without those characters (see
+[Choosing a hand-written value](#choosing-a-hand-written-value)). Closing the editor without changes
 changes nothing. A new path is created with the recipients `.sops.yaml` gives it. Minted files
 are refused.
 
@@ -901,7 +923,33 @@ Commit the file and its `.seal`. **CI** lists the file as `changed`. **How to te
 `mintmark verify` passes.
 
 **If it fails halfway:** if the edit was saved but sealing was refused (a duplicate variable name,
-a plaintext value), fix the file with `mintmark edit` again; `verify` fails until it is sealed.
+a plaintext value, a value Docker Compose would change), fix the file with `mintmark edit` again; `verify` fails until it is sealed.
+
+### Choosing a hand-written value
+
+Docker Compose reads the `.env` that `render` writes and changes some values on the way to the
+app: it reads `$` as the start of another variable's name (and `$$` as one `$`), removes a quote
+at the start of a value and spaces at either end, and ends the value at a space followed by `#`.
+The app would then get a different password from the one you typed, with no error. So `edit`
+refuses to seal such a value, and `render` refuses to deploy one.
+
+| Accepted anywhere in the value | Refused |
+|---|---|
+| Letters, digits | `$`, anywhere |
+| `- _ . , : ; ! ? @ % ^ & * + = ~ / \ \| < > ( ) [ ] { } ` and backticks | A line break |
+| `'` and `"` after the first character | `'` or `"` as the first character |
+| `#`, unless a space or tab comes just before it | A space or tab before `#` |
+| Spaces and tabs between other characters | A space or tab at the start or end |
+
+**Passwords from a password manager.** Most generators cannot leave out one symbol, so the
+simplest safe setting is **letters and digits only, 32 characters long**. That is about 190 bits,
+far more than any attacker can guess, and longer than a 20-character password with symbols. If
+a service insists on a symbol, keep symbols on and generate again whenever the result contains a
+`$`, starts with a quote, or contains a space. A passphrase (several random words) is fine,
+with spaces or `-` between the words, as long as no word starts with `#`.
+
+**A value you cannot choose** (a vendor's API key that contains `$`): ask the vendor for a new
+one. There is no escape that both Compose and the app read the same way.
 
 ## Adding or retiring an operator key
 
@@ -1449,22 +1497,26 @@ old one; commit the latest.
 ## Reusing a name a secret moved away from
 
 **When:** a forbidden secret was moved to another host ([Moving a service](#moving-a-service)),
-and later a new secret with the same name is minted for the host it left.
+and you want a new secret for the host it left.
 
-The old host cannot tell a secret that moved away from one that was deleted: its ledger still
-holds the name, so its render refuses the new value. A move carries no deletion approval, and
-`mintmark accept` in the repository says there is nothing to approve (on `main` the name is new for
-that host). So accept it on that host:
+**Give the new secret a new name.** A minted secret is known by two things its receipt records,
+signed by the minter: the host it was first made for, and its name. Moving it changes where it
+lives, not that signed record, so after `myapp` moves from app-host-01 to app-host-02 its
+`MYAPP_DATA_KEY` is still "made for app-host-01". A new `MYAPP_DATA_KEY` for app-host-01 would
+be a second secret with the same identity, and CI refuses it ("two receipts ... have the same
+minted_for and name") before any host sees it. Nobody can re-sign the old receipt to say
+otherwise, so this holds while the moved secret exists.
 
-```bash
-cd /srv/infra
-sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
-  mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
+The app does not have to change: Compose maps a secret to the name the app reads. Mint the new
+secret as, say, `MYAPP2_DATA_KEY`, and in the app's compose file write:
+
+```yaml
+services:
+  myapp:
+    environment:
+      DATA_KEY: ${MYAPP2_DATA_KEY}
 ```
 
-(with Komodo, the `docker exec -it` form in [A deploy was refused](#a-deploy-was-refused)), as the
-deploy user, with the refused render's `--dir`, `--service` and `--include`, then deploy again, as in
-[A deploy was refused](#a-deploy-was-refused). Other hosts are not affected.
-
-Using a different name for the new secret avoids this altogether.
-
+The app still sees `DATA_KEY`. If the moved secret is later deleted with an approval
+([Deleting a forbidden secret](#deleting-a-forbidden-secret-or-retiring-a-service)), its name is
+free again.
