@@ -38,6 +38,10 @@ workflow at that tag and its checksum matches, and then runs `mintmark verify --
 the pull request's base branch (on a push, the previous commit). It runs on Linux and macOS
 runners.
 
+Its other inputs are optional: `base`, a full ref (`refs/remotes/origin/main`) or commit to
+compare with instead; `path`, the repository root when it is not the workspace; and `token`,
+below. Its output `result` is `pass` or `fail`, for a later step.
+
 ### While the Mintmark repository is private
 
 Two things are needed until Mintmark is public, and neither after:
