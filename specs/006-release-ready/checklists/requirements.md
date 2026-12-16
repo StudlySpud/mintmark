@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,8 +31,7 @@
 
 ## Notes
 
-- Three markers remain (FR-006 image and Git, FR-028 #40, FR-029 #41); they go to the operator
-  one at a time in `/speckit-clarify`.
+- The three markers (FR-006, FR-028, FR-029) were settled by the operator in clarify, 2026-12-16.
 - Release engineering is the subject of this milestone, so the spec names the tools the operator
   already chose (GoReleaser, cosign, Syft, Renovate, the GitHub Action). These are decisions, not
   leaked implementation detail; how they are configured is left to the plan.

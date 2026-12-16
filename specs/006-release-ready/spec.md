@@ -61,6 +61,9 @@ frozen, so the frozen record and the as-built documentation agree.
   checkout, should `mintmark mint` refuse or warn (#41)? → A: Refuse before contacting the minter,
   naming the existing file and the fix (a new name mapped in compose, per the operator guide).
   `--replace` is unaffected.
+- Q: When should a pending hand acceptance in the host ledger stop counting if it is never used
+  (#40)? → A: The next render whose scope covers that secret and does not find the accepted
+  content drops it. No time-based expiry.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -286,8 +289,8 @@ cheaper now than after users rely on the current behaviour.
 
 1. **Given** a secret file edited after `git add`, **When** `verify --staged` runs, **Then** it
    judges the staged content, not the working tree.
-2. **Given** a pending hand acceptance whose content never arrives, **Then** it stops allowing that
-   content as described in FR-028.
+2. **Given** a pending hand acceptance whose content never arrives, **Then** the next render covering that secret drops it, and the
+   content would need a fresh decision (FR-028).
 3. **Given** a checkout where `(minted_for, name)` already exists for the requested host,
    **When** `mintmark mint` runs, **Then** it refuses before anything is sent to the minter, naming
    the existing file and the fix (FR-029).
@@ -401,7 +404,10 @@ recorded; `v0.1.0` exists and installs.
   on the web: a setup script that downloads the pinned release and checks its checksum (and
   signature) before installing it, the read-only token while the repository is private, the
   agent's `MINTMARK_TOKEN` as an environment secret, and allowing the minter's hostname in the
-  environment's network policy.
+  environment's network policy. It MUST explain the command versus the API: agents mint with
+  `mintmark mint`; a direct API call is still safe, because the minter enforces the token, the
+  signed policy and value generation, but it skips the client's local checks, which CI then
+  catches at review time.
 - **FR-019**: The operator guide MUST hold runbooks only; setup material moves to the install
   guides.
 - **FR-020**: Requirement numbers MUST be removed from every document outside `docs/history/`,
@@ -429,10 +435,9 @@ recorded; `v0.1.0` exists and installs.
   check working as in working-tree mode, and refuse combinations that do not make sense with it
   (#11).
 - **FR-027**: The integration examples' pre-commit hook MUST use `--staged`.
-- **FR-028**: A pending hand acceptance in the host ledger MUST stop allowing its content once it
-  can no longer be the change it was accepted for (#40). [NEEDS CLARIFICATION: drop it on the next
-  render whose scope covers that secret and does not see that content, expire it after a fixed
-  time, or both?]
+- **FR-028**: A pending hand acceptance in the host ledger MUST be dropped by the next render whose
+  scope covers that secret and which does not find the accepted content; that render records
+  that it dropped it, and `ledger show` no longer lists it. There is no time-based expiry (#40).
 - **FR-029**: `mintmark mint` MUST check the checkout, before sending anything to the minter, for
   a secret whose `(minted_for, name)` matches one it is about to mint other than by `--replace`,
   and refuse with a non-zero exit that names the existing file and the fix (a new name mapped in
