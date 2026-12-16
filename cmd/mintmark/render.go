@@ -33,7 +33,8 @@ which finds the host's age key itself, and writes them as one .env to --out, mod
 --service, only that service's minted files, plus each --include. Anything wrong writes nothing:
 the previous .env and ledger stay. --init-ledger starts a ledger on a new or rebuilt host.
 Exit status: 0 rendered; 1 refused (a check, the ledger, or a name in two files); 2 could not run.
-Never prints a value. Runbook: docs/operator-guide.md, "Adding a host".`
+Never prints a value. Runbooks: docs/operator-guide.md, "Deploying with render" and "A deploy was
+refused".`
 
 // Pinned trust files on a host (F58).
 const (

@@ -11,10 +11,13 @@ anything unless given `--yes`. Every command that changes the repository finishe
 `mintmark verify`, and running it again after an interruption is safe.
 
 Examples use the hosts `app-host-01`, `app-host-02` and `lab-host` of the
-[local test kit](#trying-it-locally). This guide covers what milestone 5 ships: the operator's
-workstation, CI and the minter (`mintmark serve`), with native TLS, reload, health checks and the
-audit record. `render` on the deploy hosts arrives in milestone 6; where a runbook mentions it,
-it says what will happen.
+[local test kit](#trying-it-locally). This guide covers the operator's workstation, CI, the
+minter (`mintmark serve`) with native TLS, reload, health checks and the audit record, and the
+deploy hosts (`mintmark render` and the host ledger).
+
+Day to day, none of the recovery runbooks below are needed: an agent mints, CI verifies, and each
+host renders on deploy. They are there for the rare day something is refused or a key may have
+leaked, and each one is written to be followed start to finish without help.
 
 ## Contents
 
@@ -31,6 +34,8 @@ it says what will happen.
   - [The audit record](#the-audit-record)
 - [First setup](#first-setup)
 - [Adding a host](#adding-a-host)
+- [Deploying with render](#deploying-with-render)
+- [A deploy was refused](#a-deploy-was-refused)
 - [Rebuilding a host](#rebuilding-a-host)
 - [Updating the minter after a re-key](#updating-the-minter-after-a-re-key)
 - [Reloading configuration and trust files](#reloading-configuration-and-trust-files)
@@ -47,6 +52,8 @@ it says what will happen.
 - [Recovering an unreadable token store](#recovering-an-unreadable-token-store)
 - [Moving a service](#moving-a-service)
 - [Approving a forbidden rotation](#approving-a-forbidden-rotation)
+- [Deleting a forbidden secret or retiring a service](#deleting-a-forbidden-secret-or-retiring-a-service)
+- [Reusing a name a secret moved away from](#reusing-a-name-a-secret-moved-away-from)
 
 ## Before you start
 
@@ -73,7 +80,7 @@ You are trusted in three places, kept in step by the runbooks below:
 | Where | File | Used by |
 |---|---|---|
 | The minter | `/data/operator_signers` in its container (`mintmark operator-key`) | the minter, to accept the policy and `.sops.yaml` |
-| Each deploy host | `/etc/mintmark/operator_signers`, pinned by hand (`mintmark trust add-operator`) | `render`, from milestone 6 |
+| Each deploy host | `/etc/mintmark/operator_signers`, pinned by hand (`mintmark trust add-operator`) | `render` and `ledger accept` |
 | The repository | `.mintmark/operator_signers` | `mintmark verify` in CI, read from the base branch |
 
 Each entry carries a name (`--name`). The minter shows the name of the key that signed its
@@ -435,7 +442,7 @@ that, CI checks everything against the keys the base branch holds.
    prints its name, public key, fingerprint and the `allowed_signers` line. Note the fingerprint.
    Add the line to `.mintmark/allowed_signers` and merge it before any minted file (it is a
    trust file, so CI asks for your review, F59). Deploy hosts pin the same key with `mintmark
-   trust add` from milestone 6, checking this fingerprint.
+   trust add`, checking this fingerprint ([On the host itself](#on-the-host-itself)).
 
 9. **Issue a token** for each requester: [Issuing a token](#issuing-a-token).
 
@@ -503,6 +510,125 @@ policy: [Updating the minter after a re-key](#updating-the-minter-after-a-re-key
 
 **If it fails halfway:** run `mintmark rekey` again; it signs only what is unsigned or changed.
 
+### On the host itself
+
+Once the change above is merged, set the host up to deploy. You need `mintmark` and `sops` on the
+host at the pinned versions (`scripts/install-tools.sh` in the Mintmark repository installs
+`sops`), `git`, and the host's age key where `sops` finds it (`SOPS_AGE_KEY_FILE`).
+
+1. **Pin the minter's key**, checking its fingerprint against `mintmark signing-key show` run on
+   the minter's own host (by hand, never from the repository):
+
+   ```bash
+   sudo mkdir -p /etc/mintmark
+   sudo mintmark trust add --server https://mint.example.com --out /etc/mintmark/allowed_signers \
+     --fingerprint SHA256:<from signing-key show>
+   ```
+
+   It refuses a fingerprint that does not match; run without `--fingerprint` on a terminal to see
+   it and answer `y`. A minter on a private CA needs `--ca-file` (or `MINTMARK_CA_FILE`); one on
+   plain HTTP on a trusted LAN needs `--allow-http` (or `MINTMARK_ALLOW_HTTP=1`) and is warned of.
+2. **Pin your operator key**, from the public key you hold:
+
+   ```bash
+   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers "$(cat ~/.ssh/mintmark_operator.pub)"
+   ```
+
+3. **Start the ledger** with the first render, run once by hand with `--init-ledger`:
+
+   ```bash
+   cd /srv/infra   # the host's checkout of the repository
+   sudo mkdir -p -m 0700 /var/lib/mintmark
+   mintmark render --dir hosts/app-host-03 --service myapp --out /srv/myapp/.env --init-ledger
+   ```
+
+   Never put `--init-ledger` in the deploy command: a ledger that goes missing later must stop the
+   deploy, not start again silently.
+4. **Back up `/var/lib/mintmark`** with the host's other state. If it is lost, rebuild it as in
+   [Rebuilding a host](#rebuilding-a-host): nothing is lost but the host's memory of what it
+   deployed, which is what stops a forbidden secret changing or an old value coming back.
+
+**How to tell it worked:** the render prints each secret as `new`, writes the `.env` with mode
+`0600`, and `mintmark ledger show` lists them.
+
+## Deploying with render
+
+**When:** every deploy on a host: `mintmark render` is the step that turns the repository's secret
+files into the `.env` Docker Compose reads.
+
+```bash
+mintmark render --dir hosts/app-host-01 --service myapp --out /srv/myapp/.env
+docker compose --project-directory /srv/myapp up -d
+```
+
+`render` verifies every secret file under `--dir` against the keys pinned in `/etc/mintmark/`
+(never files from the repository), checks each against the host ledger in `/var/lib/mintmark/`,
+decrypts with `sops` and writes one `.env`, mode `0600`. With `--service`, only that service's
+minted files go in; add a hand-written file with `--include hosts/app-host-01/.env.sops`. If
+anything is wrong it writes nothing, exits non-zero, and the running containers keep their old
+configuration: see [A deploy was refused](#a-deploy-was-refused).
+
+- **One folder per app.** Give each app its own `--out`, so each `.env` holds only that app's
+  secrets.
+- **Run `render` as the same user as Compose.** The `.env` belongs to whoever runs `render`, with
+  mode `0600`, so Compose must run as that user to read it.
+- **Keep `--out` outside the checkout**, or ignored by Git with a `.env*` line in `.gitignore`
+  (the temporary file `render` writes beside it is ignored too). `render` refuses an `--out` that
+  Git would commit.
+
+**With Komodo:** make `mintmark` and `sops` available inside the Periphery container (bind-mount
+`/opt/mintmark/bin`, `/etc/mintmark` read-only, `/var/lib/mintmark` and the host's age key, and set
+`SOPS_AGE_KEY_FILE`), then set the stack's pre-deploy command to `mintmark render --dir . --out
+.env` run in the host's or the app's folder. Track `secrets/mintmark.index` and `.env.sops` in the
+stack's configuration files, so a newly minted or rotated secret redeploys the stack. A non-zero
+exit stops the deploy.
+
+**With a plain shell script or cron job:** `git pull --ff-only`, then the two commands above, and
+stop on the first failure (`set -e`).
+
+## A deploy was refused
+
+**When:** `render` exited 1 and the deploy stopped. The running containers keep their old
+configuration, so nothing is broken yet; take your time.
+
+1. **Read what it says.** It names the file and why. The ledger refusals are:
+   - a `rotation: forbidden` secret has new content;
+   - a secret's new receipt is older than the one deployed (a rollback, or a value replayed from
+     history);
+   - a forbidden secret was turned `rotation: allowed`;
+   - a hand-written file took the name of a forbidden secret the host holds;
+   - a forbidden secret this host held was deleted without a deletion approval, and its name is
+     back.
+
+   Anything else (a signature, a recipient, a missing key) is a problem with the files or the
+   host's setup, not with the ledger: fix that and deploy again.
+2. **Decide whether the change is wanted.** If it is not, revert it in the repository and deploy
+   again: nothing else is needed.
+3. **If it is wanted, use a way the refusal lists** ("If this is deliberate: ..."). There are two,
+   and the refusal names only those that work for that case. Both are deliberate and leave a record.
+   - **The usual way, in the repository:** approve exactly that change with `mintmark accept` on
+     your workstation ([Approving a forbidden rotation](#approving-a-forbidden-rotation)), merge
+     it, and deploy again. Every host then accepts it.
+   - **The break glass, on this host only**, when the repository cannot wait:
+
+     ```bash
+     mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
+     ```
+
+     Give it the same `--dir`, `--service` and `--include` as the refused render. It verifies the
+     repository with the pinned keys, shows the secret, what the ledger holds and what would
+     replace it, and asks. It holds the ledger's lock while it asks, so answer the prompt, then
+     deploy: a deploy started meanwhile waits up to 60 seconds, then fails safely. The next render
+     passes that exact content once and records it as accepted by hand; `mintmark ledger show`
+     lists it. Then approve it in the repository too when there is time, so the other hosts
+     accept it.
+
+Re-minting a forbidden secret under a **new name** is a new secret, not a rotation: nothing is
+refused, and the app's configuration change to the new name shows in review.
+
+**If it fails halfway:** `ledger accept` changes nothing until you answer yes, and nothing after
+that but one pending acceptance. Running it again shows what is pending.
+
 ## Rebuilding a host
 
 **When:** a host gets a new age key: rebuilt, reinstalled, or its key replaced.
@@ -524,6 +650,11 @@ not match the new rules, with a hint to run `mintmark rekey`.
 **How the hosts react:** the rebuilt host can decrypt with its new key once the change is
 deployed. The removed key can still decrypt the copies in Git history: if it was removed because
 it leaked, rotate the secrets it could read (F67).
+
+**On the host:** a rebuilt host has no ledger. Pin the keys again and run the first render with
+`--init-ledger`, as in [On the host itself](#on-the-host-itself). If you restored
+`/var/lib/mintmark` from a backup, render without it: secrets rotated since the backup show as
+rotated, and a forbidden one that changed is refused as usual.
 
 **If it fails halfway:** run `mintmark rekey` again. For a sealed YAML, JSON or INI file
 interrupted between re-keying and re-sealing, `rekey` kept a copy of its old ciphertext in
@@ -559,6 +690,12 @@ certificate manager on Windows, `update-ca-certificates` on Debian and Ubuntu), 
 it for one run: `SSL_CERT_FILE=ca.crt mintmark minter-status --server https://...`. On a
 trusted LAN or VPN with no TLS at all, `--allow-http` is acceptable: it warns on every call,
 because a forged answer could then say "up to date" when it is not.
+
+The same two settings work for every command that talks to the minter (`mint`, `trust add`,
+`minter-status` and `rekey --server`): `--ca-file <file>` or `MINTMARK_CA_FILE` for a private CA,
+and `--allow-http` or `MINTMARK_ALLOW_HTTP=1` for plain HTTP to another machine (always warned of;
+`http://` to this machine needs neither). `mint` and `trust add` go through `HTTPS_PROXY` and
+`NO_PROXY`; the status commands, meant for the minter's own network, do not.
 
 **If it is still out of date:** the minter's log says why it refused the files (`policy_rejected`,
 with the reason). The usual causes are files not deployed where the minter reads them, a signature
@@ -834,6 +971,12 @@ within a minute, and when the minter stops).
 Run the command as the minter's own user (`docker exec` without `-u`): files written as another
 user cannot be read by the minter, and `token create` refuses to run that way.
 
+**Setting up the agent:** give it the token as `MINTMARK_TOKEN` (or a file for `--token-file`)
+and the minter's URL as `MINTMARK_URL`; it then runs `mintmark mint`. Set these, and
+`MINTMARK_CA_FILE`, `HTTPS_PROXY` and `NO_PROXY` if used, in the platform's own setup (its
+environment settings or secrets), not anywhere the agent can change them: they decide which
+server the agent trusts with its token.
+
 **If it fails:** "is not in the signed policy" means the host must be added to the policy, signed
 and deployed first ([Adding a host](#adding-a-host)). "no validly signed policy" gives the
 minter's own reason, the same one its `not_ready` log line names.
@@ -1010,7 +1153,7 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
 
    Delete `signing_key.old` from the data directory once you are done.
 4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
-   `signing-key show` printed (milestone 6); for a copied key, remove the old line there too.
+   `signing-key show` printed ([On the host itself](#on-the-host-itself)); for a copied key, remove the old line there too.
 
 > A test runs these steps against the test kit's local minter (the `signing_key_file` case)
 > on every CI run, including the `valid-before` line above; it does not read this page, so a
@@ -1134,8 +1277,60 @@ repository's history looks exactly like a rollback (F46).
 
 **How CI reacts:** the change is listed first, as `ROTATED (rotation: forbidden, approved:
 <reason>)` (or `rotation: allowed` for a rollback of an allowed secret). An approval matches only its exact old and new content, so it cannot be reused. **How
-the hosts react** (milestone 6): `render` checks the approval against your pinned key before
-deploying the new value.
+the hosts react:** `render` checks the approval against your pinned key, deploys the new value and
+records it in the host ledger as rotated (approved).
 
 **If it fails halfway:** run `mintmark accept` again after any further change to the file; a
 mismatch names the field that differs.
+
+## Deleting a forbidden secret or retiring a service
+
+**When:** a service is being removed, or a `rotation: forbidden` secret is no longer used.
+Deleting a forbidden secret makes whatever it protected unreadable, so CI refuses the deletion
+without your signed approval. Secrets marked `rotation: allowed` need nothing: delete them.
+
+1. On a branch, delete the secret file and its receipt (and the service, if it is going).
+2. Approve the deletion:
+
+   ```bash
+   mintmark accept --reason "myapp retired" hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
+   ```
+
+   It sees the file is gone here but present on `main`, shows the secret and its content hash,
+   and writes `.mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete`, signed by you.
+3. Commit the deletion and the `.delete` file together, and merge.
+4. **Let every host that held the secret deploy the change.** Each one marks the secret retired
+   in its ledger.
+5. **Only then**, if you want to reuse the name, mint it again in a later change. A host that sees
+   the deletion and a new secret of the same name in one deploy refuses it, and needs
+   `mintmark ledger accept` ([A deploy was refused](#a-deploy-was-refused)).
+
+**How CI reacts:** the deletion is listed first, as `APPROVED DELETION (rotation: forbidden, by
+<you>: <reason>)`. Without the approval, it fails and names the `mintmark accept` command.
+
+**Pruning `.mintmark/deleted/`:** a `.delete` file may be removed once every host that held the
+secret has deployed it. A new or rebuilt host never needs one. A host that missed it fails safe:
+it refuses a later reuse of the name, naming the approval and `mintmark ledger accept`.
+
+**If it fails halfway:** run `mintmark accept` again; with nothing changed it says there is
+nothing new to approve.
+
+## Reusing a name a secret moved away from
+
+**When:** a forbidden secret was moved to another host ([Moving a service](#moving-a-service)),
+and later a new secret with the same name is minted for the host it left.
+
+The old host cannot tell a secret that moved away from one that was deleted: its ledger still
+holds the name, so its render refuses the new value. A move carries no deletion approval, and
+`mintmark accept` in the repository says there is nothing to approve (on `main` the name is new for
+that host). So accept it on that host:
+
+```bash
+mintmark ledger accept --dir hosts/app-host-01 --service myapp MYAPP_DATA_KEY
+```
+
+with the refused render's `--dir`, `--service` and `--include`, then deploy again, as in
+[A deploy was refused](#a-deploy-was-refused). Other hosts are not affected.
+
+Using a different name for the new secret avoids this altogether.
+
