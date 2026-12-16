@@ -1,6 +1,7 @@
-# Scans the newest published Mintmark image once a week for High or Critical vulnerabilities
-# that have a fix, and reports them as a GitHub issue labelled "security"
-# (scripts/security-issue.sh); the issue is closed once a scan comes back clean. The image's
+# Scans the newest published Mintmark image's Debian packages once a week for High or Critical
+# vulnerabilities that have a fix (only Debian's: govulncheck judges the Go code, by whether it
+# can reach a flaw, so Trivy's version-only Go findings would be false alarms), and reports
+# them as a GitHub issue labelled "security" (scripts/security-issue.sh); the issue is closed once a scan comes back clean. The image's
 # Debian packages are installed at Debian's current version when it is built (product spec N10),
 # so a published image goes stale: this is what says a rebuild and release is due
 # (docs/releasing.md, *When to release*).
@@ -85,7 +86,7 @@ jobs:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ github.token }}
         run: |
-          trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 0 \
+          trivy image --pkg-types os --ignore-unfixed --severity HIGH,CRITICAL --exit-code 0 \
             --format json --output "$RUNNER_TEMP/trivy.json" "ghcr.io/studlyspud/mintmark:$TAG"
 
       - name: Open, update or close the issue

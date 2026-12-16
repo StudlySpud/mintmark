@@ -6,6 +6,10 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
+The first release, a private pre-release for trial.
+
 ### Added
 
 - The `mintmark/v1` receipt format: a signed record of who minted a secret file, for which host, and what it contains. Receipts name the requesting token by its name and its id (`requester`, `requester_id`).
