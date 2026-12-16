@@ -211,10 +211,15 @@ type Content struct {
 // ReadAll reads the given files' contents in one cat-file --batch process, keeping a bounded
 // Content of each. fn is called once per file, in order.
 func (c *Commit) ReadAll(files []File, limit int64, fn func(f File, c Content) error) error {
+	return readAll(c.dir, files, limit, fn)
+}
+
+// readAll reads blobs by object ID in one cat-file --batch process, as ReadAll describes.
+func readAll(dir string, files []File, limit int64, fn func(f File, c Content) error) error {
 	if len(files) == 0 {
 		return nil
 	}
-	cmd := gitCmd(c.dir, nil, "cat-file", "--batch")
+	cmd := gitCmd(dir, nil, "cat-file", "--batch")
 	var in bytes.Buffer
 	for _, f := range files {
 		in.WriteString(f.OID + "\n")
@@ -315,6 +320,65 @@ func (c *Commit) PreviousSopsYAML(limit int64) (data []byte, changedIn string, o
 	prev := &Commit{dir: c.dir, id: strings.TrimSpace(string(parent))}
 	data, ok, err = prev.Read(".sops.yaml", limit)
 	return data, changedIn, ok, err
+}
+
+// ErrUnmerged is the error StagedFiles gives for an index that holds unresolved merge conflicts.
+var ErrUnmerged = &Error{Msg: "the index has unresolved merge conflicts", Hint: "resolve the conflicts and stage the result (git add) before running verify --staged"}
+
+// StagedFiles lists the files in the repository's index, the files the next commit will hold, as
+// `git ls-files --stage` gives them (verify --staged, issue #11). An index with an entry at a
+// merge stage other than 0 is refused with ErrUnmerged. Submodules are left out, as in Files.
+func StagedFiles(dir string) ([]File, error) {
+	out, err := run(dir, nil, "ls-files", "--stage", "-z", "--full-name")
+	if err != nil {
+		return nil, err
+	}
+	var files []File
+	for _, rec := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if rec == "" {
+			continue
+		}
+		meta, path, ok := strings.Cut(rec, "\t")
+		fields := strings.Fields(meta)
+		if !ok || len(fields) != 3 {
+			return nil, &Error{Msg: "unexpected output from git ls-files"}
+		}
+		if fields[2] != "0" {
+			return nil, ErrUnmerged
+		}
+		var mode Mode
+		switch fields[0] {
+		case "100644", "100755":
+			mode = Regular
+		case "120000":
+			mode = Symlink
+		default:
+			continue // submodule
+		}
+		files = append(files, File{Path: path, Mode: mode, OID: fields[1]})
+	}
+	return files, nil
+}
+
+// ReadStaged reads index files' contents from the object store, as ReadAll does for a commit.
+// It never reads the working tree and never writes an object.
+func ReadStaged(dir string, files []File, limit int64, fn func(f File, c Content) error) error {
+	return readAll(dir, files, limit, fn)
+}
+
+// Unborn reports whether the repository has no commit yet: HEAD names a branch with no commit.
+func Unborn(dir string) (bool, error) {
+	if _, err := run(dir, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+		var gerr *Error
+		if errors.As(err, &gerr) {
+			return false, err
+		}
+		if _, err := run(dir, nil, "symbolic-ref", "--quiet", "HEAD"); err != nil {
+			return false, nil // a detached HEAD that does not resolve is not "no commits"
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // TopLevel returns the top directory of the Git checkout that holds dir.

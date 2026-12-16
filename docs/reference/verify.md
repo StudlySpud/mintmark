@@ -9,6 +9,9 @@ yet: an unknown flag is a usage error.
 mintmark verify [--base <ref> --repository <owner/name>] [--allowed-signers <file>] [--operator-signers <file>]
                 [--policy <file>] [--allow-classic-recipients] [--json] [--repo <dir>]
                 [<path> ...]
+mintmark verify --staged [--base <ref> --repository <owner/name>] [--allowed-signers <file>]
+                [--operator-signers <file>] [--policy <file>] [--allow-classic-recipients]
+                [--json] [--repo <dir>]
 mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy <file>]
                 [--json] [--repo <dir>]
 ```
@@ -20,6 +23,7 @@ mintmark verify --signed-by <fingerprint> [--operator-signers <file>] [--policy 
 | `--allowed-signers <file>` | The minter's public keys ([allowed-signers.md](allowed-signers.md)). Default: `.mintmark/allowed_signers` in the repository, read from the base ref with `--base`. On a deploy host: the pinned `/etc/mintmark/allowed_signers`. |
 | `--operator-signers <file>` | The operator's public keys ([operator-signers.md](operator-signers.md)). Default: `.mintmark/operator_signers` in the repository, read from the base with `--base`. On a deploy host: the pinned `/etc/mintmark/operator_signers`. If there is none, the operator check is skipped and said so, and every seal and approval fails. A file named with the flag that is missing is exit 2. |
 | `--policy <file>` | The policy check 8 checks. Default: `.mintmark/policy.yaml` when present. `MINTMARK_POLICY` is **not** read, so CI's result never depends on a workstation setting. |
+| `--staged` | Check the files staged for the next commit, see [below](#staged-mode---staged). Takes no paths and not `--signed-by`. |
 | `--signed-by <fingerprint>` | List mode, see [below](#list-mode---signed-by). |
 | `--base <ref>` | CI mode: trust files from `<ref>`, rotation protection, change summary. Needs `--repository`. |
 | `--repository <owner/name>` | The repository being checked, from the CI system (`"$GITHUB_REPOSITORY"`), never from the change. A policy naming another repository fails check 8. Required with `--base`, optional otherwise. |
@@ -34,7 +38,7 @@ Flags come before paths. `--` ends flags. Each flag at most once.
 |---|---|
 | 0 | Verified |
 | 1 | Verification failed: the repository breaks a check |
-| 2 | Could not run: bad arguments, no repository or not a Git checkout, `--repo` below the top of the checkout, unreadable or unparseable trust file (including the operator signers), a key in both the minter's and the operator's signers file (invariant 7), unknown ref, shallow clone without the base, `git` missing |
+| 2 | Could not run: bad arguments, unresolved merge conflicts in the index (`--staged`), no repository or not a Git checkout, `--repo` below the top of the checkout, unreadable or unparseable trust file (including the operator signers), a key in both the minter's and the operator's signers file (invariant 7), unknown ref, shallow clone without the base, `git` missing |
 
 ## Checks, in order
 
@@ -203,6 +207,25 @@ One JSON object on stdout, the same in all three outcomes:
   when the run failed before the trust-file check finished (the answer is then unknown).
 - `failure` is `null` on success. With `result: error` (exit 2), `failure.check` is `usage`.
 - New fields may be added within `mintmark-verify/v1`; none is removed or changes meaning.
+
+## Staged mode (`--staged`)
+
+`mintmark verify --staged` checks what the next commit will hold: every path in Git's index, with
+its content read from Git's object store. The working tree is never read, so a change made after
+`git add` is not seen, and verify writes nothing to the repository. Every check runs as without
+it, trust files included (read from the index, or from the base with `--base`); with `--base`,
+the change compared is base to index.
+
+- `--base HEAD` in a repository with no commits yet has nothing to compare with: verify checks
+  the index with no base and says so on stderr, in text and JSON mode alike.
+- An index with unresolved merge conflicts is exit 2: `the index has unresolved merge conflicts`.
+
+It is made for a pre-commit hook, which catches a bad secret file before it is committed rather
+than in CI ([examples/integration/pre-commit](../../examples/integration/pre-commit)):
+
+```sh
+mintmark verify --staged --base HEAD --repository acme/infra
+```
 
 ## List mode (`--signed-by`)
 

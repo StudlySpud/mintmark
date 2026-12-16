@@ -121,5 +121,7 @@ Your operator key is trusted in three places: the repository, the minter and eac
 - Adopting it in your repository: [First setup](../operator-guide.md#first-setup).
 - The other places it runs: [CI](ci.md), [the minter](minter.md), [deploy hosts](deploy-host.md)
   and [agents](agent.md).
+- Catch a bad secret file before you commit it: the
+  [pre-commit hook](../../examples/integration/pre-commit) runs `mintmark verify --staged`.
 - Every command and its flags: [the command reference](../reference/README.md).
 - Something went wrong: [If this happens](../operator-guide.md#if-this-happens).

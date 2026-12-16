@@ -35,12 +35,25 @@ type policyFile struct {
 // loadPolicy reads the policy named with --policy (exit 2 when it is missing), or the default
 // when present; nil when there is none. It is read from the working tree: with --base, check 8
 // verifies it against the base's operator keys, so a change cannot vouch for it (F59).
-func loadPolicy(root, flag string) (*policyFile, error) {
+func loadPolicy(root string, staged *tree, flag string) (*policyFile, error) {
 	name, file := DefaultPolicy, filepath.Join(root, filepath.FromSlash(DefaultPolicy))
+	rel := DefaultPolicy
 	if flag != "" {
-		name, file = flag, flag
+		name, file, rel = flag, flag, ""
+		absRoot, err1 := filepath.Abs(root)
+		absFile, err2 := filepath.Abs(flag)
+		if r, err := filepath.Rel(absRoot, absFile); err1 == nil && err2 == nil && err == nil && filepath.IsLocal(r) {
+			rel = filepath.ToSlash(r)
+		}
 	}
-	data, err := readLimited(file, policy.MaxSize, name)
+	// With --staged, a policy inside the repository is read from the index, as every other file.
+	read := func(suffix string, limit int64) ([]byte, error) {
+		if staged != nil && rel != "" {
+			return readWorkFile(root, staged, rel+suffix, limit)
+		}
+		return readLimited(file+suffix, limit, name+suffix)
+	}
+	data, err := read("", policy.MaxSize)
 	if errors.Is(err, fs.ErrNotExist) {
 		if flag != "" {
 			return nil, fmt.Errorf("--policy %s: no such file", flag)
@@ -50,16 +63,8 @@ func loadPolicy(root, flag string) (*policyFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the policy %s: %v", name, err)
 	}
-	p := &policyFile{name: name, rel: DefaultPolicy, data: data}
-	if flag != "" {
-		p.rel = ""
-		absRoot, err1 := filepath.Abs(root)
-		absFile, err2 := filepath.Abs(flag)
-		if r, err := filepath.Rel(absRoot, absFile); err1 == nil && err2 == nil && err == nil && filepath.IsLocal(r) {
-			p.rel = filepath.ToSlash(r)
-		}
-	}
-	p.sig, p.sigError = readLimited(file+".sig", maxSigSize, name+".sig")
+	p := &policyFile{name: name, rel: rel, data: data}
+	p.sig, p.sigError = read(".sig", maxSigSize)
 	if errors.Is(p.sigError, fs.ErrNotExist) {
 		p.sig, p.sigError = nil, nil
 	}
@@ -82,12 +87,12 @@ func verifyArmored(data, armored []byte, ns string, signers []sshsig.Signer) (*s
 
 // signedWorking returns the working tree's file at rel when its rel+".sig" verifies against the
 // operator keys given (the base's, with --base).
-func signedWorking(root, rel, ns string, limit int64, signers []sshsig.Signer) ([]byte, bool) {
-	data, err := readTrustFile(root, rel, limit)
+func signedWorking(root string, staged *tree, rel, ns string, limit int64, signers []sshsig.Signer) ([]byte, bool) {
+	data, err := readWorkFile(root, staged, rel, limit)
 	if err != nil {
 		return nil, false
 	}
-	sig, err := readTrustFile(root, rel+".sig", maxSigSize)
+	sig, err := readWorkFile(root, staged, rel+".sig", maxSigSize)
 	if err != nil {
 		return nil, false
 	}

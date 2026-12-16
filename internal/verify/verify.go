@@ -84,6 +84,10 @@ type Options struct {
 	// OperatorSigners, both required and outside the repository; no Base. Verdict.Secrets then
 	// lists the verified secret files in scope.
 	Host bool
+	// Staged is --staged: check the files in Git's index, the next commit, rather than the
+	// working tree, reading their content from the object store (issue #11). With Base the
+	// change is base to index. Takes no Paths.
+	Staged bool
 }
 
 // DefaultPolicy is where the policy lives in an integrating repository (F38).
@@ -137,6 +141,9 @@ type Verdict struct {
 	// Deletions are every verified deletion approval in the repository, in host mode only: render
 	// retires the ledger entries they match (research R10).
 	Deletions []HostDeletion
+	// Notes are said on stderr, whatever the output format: today only that --base HEAD had no
+	// commit to compare with in staged mode.
+	Notes []string
 }
 
 // ExitCode is the process exit status for the verdict (FR-016).
@@ -195,6 +202,26 @@ func Run(opts Options) *Verdict {
 			}
 		}
 	}
+	var notes []string
+	if opts.Staged {
+		switch {
+		case opts.Host:
+			return usageError("host mode reads the checkout, not the index")
+		case len(opts.Paths) > 0:
+			return usageError("--staged checks the whole index: it takes no paths")
+		}
+		// A pre-commit hook runs --base HEAD, and a repository's first commit has no HEAD yet.
+		if opts.Base == "HEAD" {
+			unborn, err := gitread.Unborn(root)
+			if err != nil {
+				return gitError(err)
+			}
+			if unborn {
+				opts.Base = ""
+				notes = append(notes, "mintmark verify: no commits yet, so --base HEAD has nothing to compare with: checking the index with no base")
+			}
+		}
+	}
 	switch {
 	case opts.Base != "" && opts.Repository == "":
 		return usageError("--base needs --repository, the repository CI is checking, such as --repository \"$GITHUB_REPOSITORY\":\na signed policy names its repository, so one copied from another repository is refused")
@@ -213,14 +240,21 @@ func Run(opts Options) *Verdict {
 		}
 	}
 
-	sopsYAML, err := trustFile(root, baseTree, opts.Base, ".sops.yaml", sopsrules.MaxSize)
+	var staged *tree
+	if opts.Staged {
+		if staged, err = loadStagedTree(root); err != nil {
+			return gitError(err)
+		}
+	}
+
+	sopsYAML, err := trustFile(root, staged, baseTree, opts.Base, ".sops.yaml", sopsrules.MaxSize)
 	if err != nil {
 		return usageError("%v", err)
 	}
 
 	var signersData []byte
 	if opts.AllowedSigners == "" {
-		if signersData, err = trustFile(root, baseTree, opts.Base, DefaultAllowedSigners, sshsig.MaxAllowedSignersSize); err != nil {
+		if signersData, err = trustFile(root, staged, baseTree, opts.Base, DefaultAllowedSigners, sshsig.MaxAllowedSignersSize); err != nil {
 			return usageError("%v (or give --allowed-signers)", err)
 		}
 	} else {
@@ -241,7 +275,7 @@ func Run(opts Options) *Verdict {
 		if opData, err = readLimited(opts.OperatorSigners, sshsig.MaxAllowedSignersSize, opts.OperatorSigners); err != nil {
 			return usageError("reading --operator-signers: %v", err)
 		}
-	} else if opData, err = optionalTrustFile(root, baseTree, DefaultOperatorSigners, sshsig.MaxAllowedSignersSize); err != nil {
+	} else if opData, err = optionalTrustFile(root, staged, baseTree, DefaultOperatorSigners, sshsig.MaxAllowedSignersSize); err != nil {
 		return usageError("%v", err)
 	}
 	if opData != nil {
@@ -258,7 +292,7 @@ func Run(opts Options) *Verdict {
 	// uses it, and the base's is kept for F82's hint (FR-014).
 	var baseSops []byte
 	if baseTree != nil && opSigners != nil {
-		if now, ok := signedWorking(root, ".sops.yaml", NSSops, sopsrules.MaxSize, opSigners); ok && !bytes.Equal(now, sopsYAML) {
+		if now, ok := signedWorking(root, staged, ".sops.yaml", NSSops, sopsrules.MaxSize, opSigners); ok && !bytes.Equal(now, sopsYAML) {
 			baseSops, sopsYAML = sopsYAML, now
 		}
 	}
@@ -274,7 +308,7 @@ func Run(opts Options) *Verdict {
 		}
 	}
 
-	pol, err := loadPolicy(root, opts.Policy)
+	pol, err := loadPolicy(root, staged, opts.Policy)
 	if err != nil {
 		return usageError("%v", err)
 	}
@@ -288,15 +322,17 @@ func Run(opts Options) *Verdict {
 		scope = append(scope, p)
 	}
 
-	t, err := loadWorkingTree(root)
-	if err != nil {
-		return usageError("%v", err)
+	t := staged
+	if t == nil {
+		if t, err = loadWorkingTree(root); err != nil {
+			return usageError("%v", err)
+		}
 	}
 
 	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, opSigners: opSigners, opCheck: opCheck,
 		allowClassic: opts.AllowClassic, base: baseTree, baseCommit: base, baseRef: opts.Base,
 		policy: pol, baseRules: baseRules, repository: opts.Repository}
-	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped", OperatorCheck: opCheck}
+	v := &Verdict{Result: ResultVerified, RotationCheck: "skipped", OperatorCheck: opCheck, Notes: notes}
 	if base != nil {
 		v.Base = &Base{Ref: base.Ref(), Commit: base.ID()}
 	}
@@ -347,10 +383,13 @@ func insideDir(dir, p string) (bool, error) {
 }
 
 // trustFile reads a trust file: from the base commit with --base, so that a change cannot vouch
-// for itself (F59), otherwise from the working tree.
-func trustFile(root string, base *tree, ref, rel string, limit int64) ([]byte, error) {
+// for itself (F59), otherwise from the working tree, or the index with --staged.
+func trustFile(root string, staged, base *tree, ref, rel string, limit int64) ([]byte, error) {
 	if base == nil {
-		data, err := readTrustFile(root, rel, limit)
+		data, err := readWorkFile(root, staged, rel, limit)
+		if errors.Is(err, fs.ErrNotExist) && staged != nil {
+			return nil, fmt.Errorf("no %s in the index: stage it (git add %s), or give --repo", rel, rel)
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("no %s in %s: run verify from the repository root, or give --repo", rel, root)
 		}
@@ -373,9 +412,9 @@ func trustFile(root string, base *tree, ref, rel string, limit int64) ([]byte, e
 
 // optionalTrustFile reads a trust file that may be absent, from the base with one (F59): nil
 // when it does not exist there.
-func optionalTrustFile(root string, base *tree, rel string, limit int64) ([]byte, error) {
+func optionalTrustFile(root string, staged, base *tree, rel string, limit int64) ([]byte, error) {
 	if base == nil {
-		data, err := readTrustFile(root, rel, limit)
+		data, err := readWorkFile(root, staged, rel, limit)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
