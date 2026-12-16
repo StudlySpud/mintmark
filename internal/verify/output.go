@@ -129,7 +129,11 @@ func (v *Verdict) writeSummary(w io.Writer) {
 		case KindRotated:
 			switch {
 			case c.Approval != nil:
-				label = "ROTATED (rotation: forbidden, approved: " + c.Approval.Reason + ")"
+				rot := c.Rotation // the secret's own: an approved rollback of an allowed one says allowed (final M6 review L2)
+				if rot == "" {
+					rot = "forbidden"
+				}
+				label = "ROTATED (rotation: " + rot + ", approved: " + c.Approval.Reason + ")"
 			case c.Rotation == "forbidden": // only ever beside a rotation failure
 				label = "ROTATED (rotation: forbidden)"
 			}

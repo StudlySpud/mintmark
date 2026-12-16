@@ -79,4 +79,8 @@ Notable changes to Mintmark, the software. Format:
 - `mintmark verify`'s line-endings hint also names `*.delete`, `*.sops.yaml` and `*.sops.json`, and the repository's `.gitattributes` keeps those and `mintmark.index` byte for byte.
 - `scripts/install-tools.sh --sops-only [--prefix DIR]` installs only `sops`, checked against its pinned checksum, for a deploy host.
 - `mintmark accept` for a deleted forbidden secret also takes the file out of its folder's `mintmark.index`.
+- `mintmark token create` and `token rotate` without `--policy` read the first of `/config/policy.yaml` and `/repo/.mintmark/policy.yaml` that exists.
+- `mintmark accept` brings the folder's `mintmark.index` up to date for a rollback, and for a deleted forbidden secret removes an `.accept` or `.seal` left beside it.
+- `render`'s break-glass hint names `mintmark ledger accept` with the refused render's own `--dir`, `--service` and `--include`.
+- `verify --base` labels an approved rotation with the secret's own rotation (`rotation: allowed` for a rollback of an allowed secret).
 - `mintmark operator-key remove` warns when the key signed the policy the minter serves (`--policy`, or `/config/policy.yaml` and `/repo/.mintmark/policy.yaml`), since the minter then stops minting within 30 seconds.

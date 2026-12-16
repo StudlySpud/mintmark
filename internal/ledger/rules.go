@@ -227,14 +227,15 @@ func (l *Ledger) takePending(identity, from, to string) bool {
 	return true
 }
 
-// Hint says the ways through a refusal, for the operator.
-func (r *Refusal) Hint() string {
+// Hint says the ways through a refusal, for the operator. scope is the refused render's own
+// --dir, --service and --include, which ledger accept needs too.
+func (r *Refusal) Hint(scope string) string {
 	var ways []string
 	if r.Approvable {
 		ways = append(ways, "on the operator's workstation: mintmark accept "+r.Path+", and commit the approval beside the file")
 	}
 	if r.ByHand {
-		ways = append(ways, "break glass, on this host: mintmark ledger accept "+r.Identity+", then deploy again")
+		ways = append(ways, "break glass, on this host, as the deploy user: mintmark ledger accept "+scope+r.Identity+", then deploy again")
 	}
 	return "the ledger holds " + r.From + ", this deploy brings " + r.To + ".\nIf this is deliberate: " + strings.Join(ways, ";\nor ")
 }

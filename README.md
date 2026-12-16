@@ -167,7 +167,8 @@ grep -vE '^sops_age__list_[0-9]+__map_(recipient|enc)=' "${r%.mint}" | sha256sum
 ```
 
 Minted files are SOPS dotenv files named `*.env.sops`. SOPS guesses a file's format from its
-extension, so tell it: `sops decrypt --input-type dotenv FILE`, and the same for
+extension, so tell it: `sops decrypt --input-type dotenv --output-type dotenv FILE`, and
+`--input-type dotenv` for
 `sops updatekeys`. Re-keying with `sops updatekeys` keeps every receipt valid, because a
 receipt covers a file's values, not its recipients.
 

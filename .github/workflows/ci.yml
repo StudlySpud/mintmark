@@ -341,6 +341,20 @@ jobs:
             sleep 3
           done
           [ "$health" = healthy ] || { echo "the container is '$health', want healthy"; docker inspect -f '{{json .State.Health}}' "$id"; exit 1; }
+          # The operator guide's "Recovering an unreadable token store" commands, run as written
+          # against the hardened container (root inside it cannot chown, so they must not need to).
+          project=$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")
+          inside /usr/bin/cat /data/tokens.json > "$RUNNER_TEMP/tokens.json.backup"
+          inside mintmark token list >/dev/null
+          docker cp "$RUNNER_TEMP/tokens.json.backup" "$id:/data/tokens.json"   # leaves it owned by root
+          if inside mintmark token list >/dev/null 2>&1; then echo "a root-owned token store was readable"; exit 1; fi
+          docker run --rm -u root -v "${project}_data:/data" --entrypoint /bin/chown mintmark:kit -R 65532:65532 /data
+          inside mintmark token list >/dev/null || { echo "token list fails after the chown step"; exit 1; }
+          docker compose --project-directory "$kit" -f "$kit/compose.yaml" exec -T mintmark \
+            sh -c 'umask 077 && cat > /data/tokens.json.new && mv /data/tokens.json.new /data/tokens.json' < "$RUNNER_TEMP/tokens.json.backup"
+          [ "$(inside /usr/bin/stat -c %u:%a /data/tokens.json)" = 65532:600 ] || { echo "the restored store is not 65532, mode 600"; exit 1; }
+          inside mintmark token list >/dev/null || { echo "token list fails after the restore"; exit 1; }
+          rm -f "$RUNNER_TEMP/tokens.json.backup"
           "$kit/container.sh" down
           # setup.sh --fresh deletes the old kit's data volume, so a new kit never inherits it.
           project=$(sed -n 's/^name: "\(.*\)"$/\1/p' "$kit/compose.yaml")

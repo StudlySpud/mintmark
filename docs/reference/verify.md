@@ -237,7 +237,7 @@ Besides new, rotated, moved, re-keyed and deleted files, the change summary and 
 |---|---|---|
 | `APPROVED DELETION (rotation: forbidden, by <who>: <reason>)` | `deleted_approved` | a forbidden secret deleted with a matching deletion approval |
 | `VOUCHED FOR BY THE OPERATOR (receipt replaced, by <who>)` | `vouched` | a receipt replaced by the operator's minted-file seal |
-| rotated (approved) | `rotated` with `approval` | a forbidden rotation or a rollback with a matching `.accept` |
+| `ROTATED (rotation: <the secret's rotation>, approved: <reason>)` | `rotated` with `approval` | a forbidden rotation or a rollback with a matching `.accept` |
 
 Both of the first two are listed first. A consumer tells an approved change, an approved deletion
 and a vouch apart by `changes[].kind`, never by `approval` being non-null: all three carry one.

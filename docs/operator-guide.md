@@ -446,9 +446,13 @@ that, CI checks everything against the keys the base branch holds.
 
 9. **Issue a token** for each requester: [Issuing a token](#issuing-a-token).
 
-10. **Mint a test secret** with `"dry_run": true`, then for real, commit the files on a branch
-    and watch CI's `verify --base` pass. The test kit's `minter.sh start` and the quickstart's
-    `curl` show the request.
+10. **Mint a test secret** with `mintmark mint`, first with `--dry-run`, then for real, on a
+    branch of your repository, commit the files and watch CI's `verify --base` pass:
+
+    ```bash
+    MINTMARK_TOKEN=<token> mintmark mint --server https://mint.example.com --host app-host-01 \
+      --service myapp --secret MYAPP_TEST_SECRET:base64 --rotation allowed --dry-run
+    ```
 
 11. **Back up the minter's data directory** (`/data`), and again after every token you issue or
    revoke. It holds the token store `tokens.json`, the trusted operator keys, the minter's
@@ -563,13 +567,14 @@ mintmark <command> ...`, with `--dir ..` as in its pre-deploy command.
 2. **Pin your operator key**, from the public key you hold:
 
    ```bash
-   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers "$(cat ~/.ssh/mintmark_operator.pub)"
+   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers "$(cat ~/.ssh/mintmark-operator.pub)"
    ```
 
 3. **Start the ledger** with the first render, run once by hand with `--init-ledger`:
 
    ```bash
    sudo install -d -m 0700 -o deploy /var/lib/mintmark
+   sudo install -d -o deploy /srv/myapp        # the app's folder, where its .env goes
    cd /srv/infra   # the host's checkout of the repository
    sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
      mintmark render --dir hosts/app-host-03 --service myapp --out /srv/myapp/.env --init-ledger
@@ -911,7 +916,9 @@ sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name ali
 mintmark trust add-operator --out .mintmark/operator_signers --name alice "<public key line>"            # the repository
 ```
 
-Each shows the fingerprint and asks; adding a key that is already there changes nothing. Commit
+Each prints the key's fingerprint: compare it with `ssh-keygen -lf <public key file>`. The
+host and repository commands also ask before writing; the minter's adds at once. Adding a key
+that is already there changes nothing. Commit
 `.mintmark/operator_signers` alone: CI fails it as a trust-file change by design, and you merge
 it deliberately after review.
 
@@ -1034,7 +1041,8 @@ if your everyday age identity is lost (F68).
 4. Commit the result alone.
 
 **How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
-<file>` decrypts a file, and `mintmark verify --base refs/heads/main --repository <owner>/<name>` lists every file as
+--output-type dotenv <file> > /dev/null && echo decrypts` prints `decrypts` (without showing the
+values), and `mintmark verify --base refs/heads/main --repository <owner>/<name>` lists every file as
 `re-keyed`.
 
 ## Issuing a token
@@ -1190,12 +1198,15 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      earlier that day.
    - **May have been copied:** a `valid-before` date does **not** protect you. Whoever has a
      copy can sign a receipt with any `minted_at`, before your cutoff, for a file holding a
-     value they chose. Remove the old line instead. Every file the old key minted then fails
-     `verify`, so mint each `rotation: allowed` one again (the same request with the same
-     service and names) and merge the new files with the line's removal. A
-     `rotation: forbidden` file the old key minted cannot be re-minted without losing its
-     data: vouch for it with your operator key instead, **before** the change removing the
-     line is merged (removing it in your working tree first is fine):
+     value they chose. Remove the old line instead, in **two changes, merged in this order**
+     (CI takes a trust-file change only as a change of its own):
+
+     **Change A, while the old line is still on `main`:** replace every file the old key
+     minted, so nothing depends on it.
+     - Each `rotation: allowed` one: mint it again with the same request, service and names,
+       adding `--replace` (`mintmark mint ... --replace`). The new key signs the new receipts.
+     - Each `rotation: forbidden` one cannot be re-minted without losing its data: vouch for it
+       with your operator key instead:
 
      ```bash
      mintmark seal --minted --since 2026-12-14 hosts/app-host-01/secrets/myapp/MYAPP_DATA_KEY.env.sops
@@ -1250,6 +1261,12 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
      3. Last resort: rotate the secret for real with `mintmark mint --replace` (a forbidden one
         needs an approval), and update whatever it protects.
 
+     Merge change A: CI passes, listing the vouched files as "VOUCHED FOR BY THE OPERATOR".
+
+     **Change B, alone:** remove the old line from `.mintmark/allowed_signers` and nothing else,
+     and merge it. Every file left that the old key minted now fails `verify`; after change A
+     there are none.
+
    Delete `signing_key.old` from the data directory once you are done.
 4. **Re-pin it on each deploy host** with `mintmark trust add`, checking the fingerprint
    `signing-key show` printed ([On the host itself](#on-the-host-itself)); for a copied key, remove the old line there too.
@@ -1285,16 +1302,23 @@ so nothing is lost until you act.
      can write the file could add a token of their own, so check nobody did:
      `docker exec mintmark mintmark token list`, and revoke any token you did not issue.
    - "permission denied": the file belongs to another user, usually because it was restored or
-     edited as root. Give the token files back to the minter's user:
-     `docker exec -u root mintmark chown 65532:65532 /data/tokens.json /data/tokens.lock /data/token-usage.json`.
+     edited as root. Give the data directory back to the minter's user with a one-off container
+     on the same volume (root inside the hardened minter itself has no right to change
+     ownership, so `docker exec -u root` does not work), then check it:
+
+     ```bash
+     docker run --rm -u root -v <data volume>:/data --entrypoint /bin/chown <image> -R 65532:65532 /data
+     docker exec mintmark mintmark token list
+     ```
    - Anything else (not valid, a duplicate, a field out of bounds): the file is damaged. Go on.
-2. **Restore `tokens.json` from your backup** of the data directory. The minter reads it on the
-   next request; no restart. A file copied in from the host belongs to whoever copied it, so give
-   it to the minter's user and mode 0600:
+2. **Restore `tokens.json` from your backup** of the data directory. Copy it in through the
+   minter itself, so the file belongs to the minter's user with mode 0600 (`docker cp` would
+   leave it owned by root, which the minter cannot read). The minter reads it on the next
+   request; no restart:
 
    ```bash
-   docker exec -u root mintmark chown 65532:65532 /data/tokens.json
-   docker exec mintmark chmod 600 /data/tokens.json
+   docker exec -i mintmark sh -c 'umask 077 && cat > /data/tokens.json.new && mv /data/tokens.json.new /data/tokens.json' < tokens.json.backup
+   docker exec mintmark mintmark token list
    ```
 3. **Revoke again everything revoked since the backup was taken.** A backup is a copy from the
    past: a token revoked after it, including every token an emergency stop revoked, is active
@@ -1368,11 +1392,12 @@ repository's history looks exactly like a rollback (F46).
 
    It compares the file with the base branch (`--base`, default `refs/heads/main`: your local
    `main`, by its full name, which no tag can stand in for), shows the secret, both content hashes
-   and times, and writes `<file>.accept`, signed by you. It refuses when there is nothing to
-   approve. If it warns that the base is not the same commit as `refs/remotes/origin/main`, run
+   and times, writes `<file>.accept`, signed by you, and brings the folder's `mintmark.index` up
+   to date (a restored older file is not listed yet), ending with `verify` passing. It refuses
+   when there is nothing to approve. If it warns that the base is not the same commit as `refs/remotes/origin/main`, run
    `git fetch` and `git status` and bring `main` up to date, or pass `--base
    refs/remotes/origin/main`, as in "Replacing the minter's signing key".
-3. Commit the `.accept` file with the change.
+3. Commit the `.accept` file and the index with the change (`git add -A`).
 
 **How CI reacts:** the change is listed first, as `ROTATED (rotation: forbidden, approved:
 <reason>)` (or `rotation: allowed` for a rollback of an allowed secret). An approval matches only its exact old and new content, so it cannot be reused. **How
@@ -1388,7 +1413,8 @@ mismatch names the field that differs.
 Deleting a forbidden secret makes whatever it protected unreadable, so CI refuses the deletion
 without your signed approval. Secrets marked `rotation: allowed` need nothing: delete them.
 
-1. On a branch, delete the secret file and its receipt (and the service, if it is going).
+1. On a branch, delete the secret file and its receipt (and the service, if it is going). An
+   `.accept` or `.seal` left beside the file from its past is removed by the next step.
 2. Approve the deletion:
 
    ```bash
@@ -1396,8 +1422,9 @@ without your signed approval. Secrets marked `rotation: allowed` need nothing: d
    ```
 
    It sees the file is gone here but present on `main`, shows the secret and its content hash,
-   writes `.mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete`, signed by you, takes the file out
-   of its folder's `mintmark.index` (`updated ...`), and ends with `verify` passing. Without
+   writes `.mintmark/deleted/app-host-01/MYAPP_DATA_KEY.delete`, signed by you, removes any
+   approval or seal left beside the file (`removed ...`), takes the file out of its folder's
+   `mintmark.index` (`updated ...`), and ends with `verify` passing. Without
    `--reason` on a terminal it asks for one, and it asks before writing (`--yes` skips that).
 3. Commit the deletion, the `.delete` file and the index together (`git add -A`), and merge.
 4. **Let every host that held the secret deploy the change.** Each one marks the secret retired
@@ -1411,7 +1438,10 @@ without your signed approval. Secrets marked `rotation: allowed` need nothing: d
 
 **Pruning `.mintmark/deleted/`:** a `.delete` file may be removed once every host that held the
 secret has deployed it. A new or rebuilt host never needs one. A host that missed it fails safe:
-it refuses a later reuse of the name, naming the approval and `mintmark ledger accept`.
+it refuses a later reuse of the name, naming the approval and `mintmark ledger accept`. The
+path names the host the secret was first minted for, not where it lived last, so deleting a
+secret that had moved replaces any earlier approval for the same name there; a host that had
+not yet deployed the earlier one fails safe in the same way.
 
 **If it fails halfway:** run `mintmark accept` again. It writes a fresh approval in place of the
 old one; commit the latest.

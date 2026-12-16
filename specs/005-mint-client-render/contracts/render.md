@@ -44,7 +44,8 @@ mintmark render --dir <folder> --out <file>
    `--include` (which must be a sealed dotenv secret file).
 5. Ledger rules (research R9, R10) for the secrets in scope. Refusal: exit 1, naming the secret,
    the rule, both content hashes, and the ways through (an approval: `mintmark accept <file>` on
-   the operator's workstation; break glass: `mintmark ledger accept <name>` on this host).
+   the operator's workstation; break glass: `mintmark ledger accept` with the refused render's
+   own `--dir`, `--service` and `--include`, then the name, on this host, as the deploy user).
 6. Decrypt each file in scope (research R12): the bytes step 3 verified go to `sops` on standard
    input (the path only as `--filename-override=<path>`), so a file changed on disk after verify
    never reaches the `.env`. `sops` failure: exit 2 with the file and `sops`'s filtered message.

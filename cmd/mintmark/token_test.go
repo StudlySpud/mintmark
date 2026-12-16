@@ -508,3 +508,20 @@ func asJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// TestToken_FinalReview_R7_PolicyAtRepo: without --policy, token create and rotate find the
+// policy where the reference deployment mounts the repository (/repo/.mintmark/policy.yaml),
+// not only at serve's own default.
+func TestToken_FinalReview_R7_PolicyAtRepo(t *testing.T) {
+	e := newTokenEnv(t)
+	saved := policyCandidates
+	t.Cleanup(func() { policyCandidates = saved })
+	policyCandidates = []string{filepath.Join(t.TempDir(), "absent", "policy.yaml"), e.repo.Path(".mintmark/policy.yaml")}
+	base := []string{"--config", e.config, "--sops-config", e.repo.Path(".sops.yaml"), "--data-dir", e.data}
+	r := mm(t, append(append([]string{"token", "create"}, base...), "--name", "agent", "--hosts", "app-host-01")...)
+	wantCode(t, r, exitOK, "token create without --policy")
+	testkit.RegisterValue(t, strings.TrimSpace(r.stdout))
+	r = mm(t, append(append([]string{"token", "rotate"}, base...), "agent")...)
+	wantCode(t, r, exitOK, "token rotate without --policy")
+	testkit.RegisterValue(t, strings.TrimSpace(r.stdout))
+}

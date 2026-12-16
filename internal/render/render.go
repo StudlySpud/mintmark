@@ -50,6 +50,9 @@ type Options struct {
 	LockTimeout     time.Duration
 	InitLedger      bool
 	Now             func() time.Time // nil: time.Now
+	// Scope is the render's --dir, --service and --include as the operator gave them, so the
+	// break-glass hint is a command that runs from the same folder (final M6 review L1).
+	Scope string
 }
 
 // File is one secret file rendered.
@@ -169,7 +172,7 @@ func Render(ctx context.Context, o Options) *Result {
 				}
 			}
 		}
-		return r.fail(ExitRefused, "ledger", refusal.Path, refusal.Hint(), "%s", detail)
+		return r.fail(ExitRefused, "ledger", refusal.Path, refusal.Hint(o.Scope), "%s", detail)
 	}
 	r.Absent = markAbsent(&next, scope, o, r.at)
 	r.Retired = retire(&next, v.Deletions, o, r.at)

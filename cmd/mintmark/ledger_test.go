@@ -53,7 +53,7 @@ func TestLedger_US3_AC6_ByHand(t *testing.T) {
 	to := testkit.ContentHash(e.r.ReadFile(p))
 	res := e.render(t)
 	out := string(res.Stderr)
-	if res.Code != 1 || !strings.Contains(out, "rotation: forbidden") || !strings.Contains(out, "mintmark ledger accept "+name) ||
+	if res.Code != 1 || !strings.Contains(out, "rotation: forbidden") || !strings.Contains(out, "mintmark ledger accept --dir "+renderDir+" "+name) ||
 		!strings.Contains(out, "mintmark accept "+p) || !strings.Contains(out, before.ContentSHA256) || !strings.Contains(out, to) {
 		t.Fatalf("re-minted forbidden: exit %d\n%s", res.Code, res.Stderr)
 	}
@@ -255,7 +255,7 @@ func TestRender_US6_Retire(t *testing.T) {
 		d := testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: name, DeletedSHA256: hash})
 		e.mint(t, "myapp", name, "forbidden") // the next deploy it sees already has the new secret
 		res := e.render(t)
-		if out := string(res.Stderr); res.Code != 1 || !strings.Contains(out, d) || !strings.Contains(out, "mintmark ledger accept "+name) {
+		if out := string(res.Stderr); res.Code != 1 || !strings.Contains(out, d) || !strings.Contains(out, "mintmark ledger accept --dir "+renderDir+" "+name) {
 			t.Fatalf("missed deletion: exit %d\n%s", res.Code, res.Stderr)
 		}
 		if res := e.ledgerCmd(t, "accept", "--yes", name); res.Code != 0 {
@@ -337,4 +337,37 @@ func TestRender_US6_Retire(t *testing.T) {
 			t.Fatalf("entry %+v", en)
 		}
 	})
+}
+
+// TestLedger_FinalReview_L1_HintRunsAsGiven: the refusal's break-glass hint carries the refused
+// render's own --dir and --service, and that exact command, run from the same folder, accepts it.
+func TestLedger_FinalReview_L1_HintRunsAsGiven(t *testing.T) {
+	const name = "MYAPP_DATA_KEY"
+	e := newRenderHost(t)
+	e.mint(t, "myapp", name, "forbidden")
+	app := e.r.Path(renderDir + "/myapp")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rend := func() testkit.Result {
+		return e.h.Render(t, app, "--dir", "..", "--service", "myapp", "--out", e.out, "--init-ledger")
+	}
+	if res := rend(); res.Code != 0 {
+		t.Fatalf("first render: exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.mint(t, "myapp", name, "forbidden")
+	res := rend()
+	want := "mintmark ledger accept --dir .. --service myapp " + name
+	if res.Code != 1 || !strings.Contains(string(res.Stderr), want) {
+		t.Fatalf("refused render: exit %d, want 1 and %q\n%s", res.Code, want, res.Stderr)
+	}
+	acc := testkit.RunEnv(t, app, []string{"SOPS_AGE_KEY_FILE=" + e.h.AgeKeyFile}, "ledger", "accept", "--allowed-signers",
+		e.h.AllowedSigners, "--operator-signers", e.h.OperatorSigners, "--ledger", e.h.Ledger, "--yes",
+		"--dir", "..", "--service", "myapp", name)
+	if acc.Code != 0 {
+		t.Fatalf("the hinted command: exit %d\n%s%s", acc.Code, acc.Stdout, acc.Stderr)
+	}
+	if res := rend(); res.Code != 0 {
+		t.Errorf("render after the acceptance: exit %d\n%s", res.Code, res.Stderr)
+	}
 }

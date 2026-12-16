@@ -111,6 +111,7 @@ func runRender(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	o.Scope = renderScope(dir.value, service.value, include.values)
 	res := render.Render(context.Background(), o)
 	if jsonOut.value {
 		b, _ := json.Marshal(res)
@@ -189,4 +190,23 @@ func inCheckout(top, p string) (string, error) {
 		return "", fmt.Errorf("%s is outside the checkout %s", p, top)
 	}
 	return filepath.ToSlash(rel), nil
+}
+
+// renderScope is --dir, --service and --include as given, each quoted for a shell where needed,
+// ending in a space: the start of the matching ledger accept command.
+func renderScope(dir, service string, include []string) string {
+	q := func(v string) string {
+		if v != "" && strings.Trim(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-") == "" {
+			return v
+		}
+		return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+	}
+	s := "--dir " + q(dir) + " "
+	if service != "" {
+		s += "--service " + q(service) + " "
+		for _, inc := range include {
+			s += "--include " + q(inc) + " "
+		}
+	}
+	return s
 }

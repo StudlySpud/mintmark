@@ -105,7 +105,7 @@ func Accept(io *IO, o AcceptOptions) int {
 	}
 
 	var plan Plan
-	plan.Add("accept", rel, "writes "+rel+approvalSuffix)
+	plan.Add("accept", rel, "writes "+rel+approvalSuffix+"; brings its folder's mintmark.index up to date")
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
 		return code
 	}
@@ -120,6 +120,11 @@ func Accept(io *IO, o AcceptOptions) int {
 		return report(io, Failed("writing %s%s: %v", rel, approvalSuffix, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s%s\n", rel, approvalSuffix)
+	// A rollback restores an older file, which its folder's index does not list yet: the command
+	// that approves also keeps the index, as for a deletion (final M6 review R2).
+	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {
+		return report(io, Failed("%s%s was written, but the secrets index was not updated: %v; run mintmark index", rel, approvalSuffix, err))
+	}
 	return ClosingVerify(io, repo, true)
 }
 
@@ -495,7 +500,18 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	}
 	out := deletion.PathFor(rc.MintedFor, rc.Name)
 	var plan Plan
-	plan.Add("approve deletion", rel, "writes "+out)
+	// An approval or seal left beside the deleted file (from a past approved rotation) belongs
+	// to nothing once it is gone: it is removed with it (final M6 review R3).
+	var leftovers []string
+	for _, suf := range []string{approvalSuffix, ".seal"} {
+		if exists(repo, rel+suf) {
+			leftovers = append(leftovers, rel+suf)
+		}
+	}
+	plan.Add("approve deletion", rel, "writes "+out+"; takes "+rel+" out of its folder's mintmark.index")
+	for _, l := range leftovers {
+		plan.Add("remove", l, "left beside the deleted file")
+	}
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
 		return code
 	}
@@ -514,6 +530,12 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 		return report(io, Failed("writing %s: %v", out, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s\n", out)
+	for _, l := range leftovers {
+		if err := os.Remove(filepath.Join(repo, filepath.FromSlash(l))); err != nil {
+			return report(io, Failed("%s was written, but %s could not be removed: %v; remove it by hand", out, l, err))
+		}
+		fmt.Fprintf(io.Stdout, "removed %s\n", l)
+	}
 	// The deleted file's folder index still lists it: take it out, as every command that changes
 	// a folder keeps its index (F81; phase 9 review M1), so the runbook ends with verify passing.
 	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {

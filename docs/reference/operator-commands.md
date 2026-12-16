@@ -151,13 +151,15 @@ Compares `<file>` with the base (`--base`, default `refs/heads/main`, the local 
 `minted_for` and `name`; for a sealed file, by path. Refuses when no approval is needed (unchanged,
 or neither a forbidden change nor a rollback). Shows the identity, both content hashes and both
 receipt or seal times, asks for the reason on the terminal unless `--reason` is given, confirms,
-and writes `<file>.accept` ([approval-format.md](approval-format.md)).
+writes `<file>.accept` ([approval-format.md](approval-format.md)), and brings the file's folder
+`mintmark.index` up to date (a rollback restores a file the index does not list yet).
 
 Given a minted `rotation: forbidden` file that the working tree deletes (present at the base, gone
 here), it writes the deletion approval instead,
 `.mintmark/deleted/<minted_for>/<NAME>.delete`
-([deletion-approval-format.md](deletion-approval-format.md)), and takes the file out of its folder's
-`mintmark.index`. A short base name must name exactly one branch
+([deletion-approval-format.md](deletion-approval-format.md)), removes a `<file>.accept` or
+`<file>.seal` left beside the deleted file (listed in its plan), and takes the file out of its
+folder's `mintmark.index`. A short base name must name exactly one branch
 or remote-tracking branch; a tag is named in full. When the local base branch
 is not the same commit as its upstream (or `refs/remotes/origin/<branch>`) as last fetched, a
 warning names both and the command goes on.
