@@ -8,7 +8,8 @@ its content's SHA-256 is not `to_sha256`, the item is removed. The summary print
 `dropped an unused hand acceptance for <NAME> (accepted <time>)`; JSON adds
 `"dropped_acceptances": [{"identity": ..., "accepted_at": ...}]`. The ledger is saved as usual. Items
 outside the render's scope (`--service`/`--include`) are untouched. `ledger show` lists only what
-remains. `--dry-run` reports what would be dropped and changes nothing.
+remains. (As built: `render` has no dry run, and `ledger accept --dry-run` drops nothing, so no
+dry-run case exists.)
 
 ## #41: mint refuses an identity that already exists
 

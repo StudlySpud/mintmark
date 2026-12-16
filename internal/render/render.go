@@ -64,6 +64,13 @@ type File struct {
 	Status    string   `json:"status"` // new, unchanged, rotated, moved
 }
 
+// Dropped is an acceptance by hand that a render covering its secret found no use for: the
+// content it accepted is not what the repository holds, so it is removed (#40).
+type Dropped struct {
+	Identity   string `json:"identity"`
+	AcceptedAt string `json:"accepted_at"` // RFC 3339, UTC
+}
+
 // Failure is why a render stopped.
 type Failure struct {
 	Check  string `json:"check"`
@@ -74,10 +81,12 @@ type Failure struct {
 
 // Result is a render's outcome.
 type Result struct {
-	Result    string    `json:"result"` // rendered, refused or error
-	Out       string    `json:"out"`
-	Files     []File    `json:"files"`
-	Retired   []string  `json:"retired"`
+	Result  string   `json:"result"` // rendered, refused or error
+	Out     string   `json:"out"`
+	Files   []File   `json:"files"`
+	Retired []string `json:"retired"`
+	// Dropped are the acceptances by hand this render removed unused (#40).
+	Dropped   []Dropped `json:"dropped_acceptances"`
 	Failure   *Failure  `json:"failure"`
 	Notes     []string  `json:"-"`
 	Variables int       `json:"-"`
@@ -104,7 +113,7 @@ func Render(ctx context.Context, o Options) *Result {
 	if o.Now != nil {
 		now = o.Now
 	}
-	r := &Result{Result: "rendered", Out: o.Out, Files: []File{}, Retired: []string{}, at: now().UTC().Truncate(time.Second)}
+	r := &Result{Result: "rendered", Out: o.Out, Files: []File{}, Retired: []string{}, Dropped: []Dropped{}, at: now().UTC().Truncate(time.Second)}
 	if err := checkOut(o.Out); err != nil {
 		return r.fail(ExitCannotRun, "out", o.Out, "", "%v", err)
 	}
@@ -178,6 +187,7 @@ func Render(ctx context.Context, o Options) *Result {
 	}
 	r.Absent = markAbsent(&next, scope, o, r.at)
 	r.Retired = retire(&next, v.Deletions, o, r.at)
+	r.Dropped = dropUnused(&next, l, scope, o)
 
 	// 6. Decrypt, one file at a time.
 	var plain [][]byte
@@ -427,6 +437,49 @@ func covers(e *ledger.Entry, o Options) bool {
 		return false
 	}
 	return o.Service == "" || (e.Kind == ledger.KindMinted && e.Service == o.Service) || slices.Contains(o.Include, e.Path)
+}
+
+// dropUnused removes every acceptance by hand that this render covers and did not use (#40,
+// contract ledger-and-mint.md): its identity is in scope, by a secret in scope or a ledger entry
+// under the render's folder and service, and no secret in scope brings the content it accepted.
+// A matching one was already used up by the rules at step 5. One outside the scope is kept, for
+// the render that does cover it. There is no time-based expiry.
+func dropUnused(next, before *ledger.Ledger, scope []verify.HostSecret, o Options) []Dropped {
+	brings := map[string]bool{} // identity + content
+	present := map[string]bool{}
+	for _, s := range scope {
+		ls := LedgerSecret(s)
+		ids := []string{ls.Identity()}
+		if ls.Kind == ledger.KindSealed {
+			ids = append(ids, s.Variables...) // the forbidden-name rule accepts a name a sealed file defines
+		}
+		for _, id := range ids {
+			present[id] = true
+			brings[id+"\x00"+s.ContentSHA256] = true
+		}
+	}
+	covered := func(id string) bool {
+		if present[id] {
+			return true
+		}
+		for _, l := range []*ledger.Ledger{before, next} {
+			for _, e := range []*ledger.Entry{l.Minted(id), l.Sealed(id)} {
+				if e != nil && covers(e, o) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	out := []Dropped{}
+	next.AcceptedByHand = slices.DeleteFunc(next.AcceptedByHand, func(p ledger.Pending) bool {
+		if !covered(p.Identity) || brings[p.Identity+"\x00"+p.ToSHA256] {
+			return false
+		}
+		out = append(out, Dropped{Identity: p.Identity, AcceptedAt: p.AcceptedAt.UTC().Format(time.RFC3339)})
+		return true
+	})
+	return out
 }
 
 // markAbsent marks absent every present entry this render covers whose secret is gone: an entry

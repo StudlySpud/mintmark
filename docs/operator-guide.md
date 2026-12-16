@@ -404,7 +404,9 @@ Re-minting a forbidden secret under a **new name** is a new secret, not a rotati
 refused, and the app's configuration change to the new name shows in review.
 
 **If it fails halfway:** `ledger accept` changes nothing until you answer yes, and nothing after
-that but one pending acceptance. `mintmark ledger show` lists what is pending.
+that but one pending acceptance. `mintmark ledger show` lists what is pending. If the change is
+abandoned instead, the next deploy that covers the secret and does not bring the accepted content
+drops the acceptance and says so, so it can never pass that content later.
 
 ## Rebuilding a host
 

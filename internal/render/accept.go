@@ -31,7 +31,7 @@ func PrepareAccept(o Options, target string) (*Acceptance, *Result) {
 	if o.Now != nil {
 		now = o.Now
 	}
-	r := &Result{Result: "refused", Files: []File{}, Retired: []string{}, at: now().UTC().Truncate(time.Second)}
+	r := &Result{Result: "refused", Files: []File{}, Retired: []string{}, Dropped: []Dropped{}, at: now().UTC().Truncate(time.Second)}
 	timeout := o.LockTimeout
 	if timeout == 0 {
 		timeout = DefaultLockTimeout
