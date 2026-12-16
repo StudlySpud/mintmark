@@ -353,7 +353,7 @@ func TestSeal_Review8_J1_Since(t *testing.T) {
 }
 
 // TestSeal_Rereview8_R1_Base: seal --minted reads the minter keys and the history from the base
-// (--base, default main), never from the checked-out change, and dates a receipt by when it
+// (--base, default refs/heads/main), never from the checked-out change, and dates a receipt by when it
 // reached the base on its first-parent chain, not by the dates a side branch's commits claim.
 func TestSeal_Rereview8_R1_Base(t *testing.T) {
 	t.Run("backdated side branch merged after --since", func(t *testing.T) {
@@ -489,7 +489,7 @@ func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
 	res := r.sealMinted(t, "--base", "main", "--confirm-sha256", hash)
 	if res.code != 2 || r.exists(acceptSecret+".seal") ||
 		!strings.Contains(res.stderr, "--base main is ambiguous: it names refs/heads/main and refs/tags/main") ||
-		!strings.Contains(res.stderr, "Name the base in full, such as\nrefs/heads/main") {
+		!strings.Contains(res.stderr, "Name the base in full:\nrefs/heads/main\n") {
 		t.Errorf("seal --minted --base main: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 	if res := r.accept(t, "--base", "main", "--reason", "x", "--yes", acceptSecret); res.code != 2 || !strings.Contains(res.stderr, "--base main is ambiguous") {
@@ -518,7 +518,7 @@ func TestBase_Rereview8b_N1_TagNamedMain(t *testing.T) {
 	r.Git("update-ref", "refs/remotes/origin/main", "main")
 	r.Git("tag", "origin/main")
 	if v := testkit.Verify(t, r.Dir, "--base", "origin/main"); v.Code != 2 ||
-		!strings.Contains(string(v.Stderr), "Name the base in full, such as\nrefs/remotes/origin/main") ||
+		!strings.Contains(string(v.Stderr), "Name the base in full:\nrefs/remotes/origin/main\n") ||
 		strings.Contains(string(v.Stderr), "refs/remotes/origin/origin/main") {
 		t.Errorf("verify --base origin/main: exit %d\n%s%s", v.Code, v.Stdout, v.Stderr)
 	}

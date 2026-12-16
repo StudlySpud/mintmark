@@ -1407,7 +1407,7 @@ shell script would make the boundary only as good as the weakest script. So the 
   mintmark accept hosts/app-host-02/secrets/myapp/MYAPP_DATA_KEY.env.sops
   ```
 
-  It compares the file with its version on the base branch (`--base`, default `main`), shows
+  It compares the file with its version on the base branch (`--base`, default `refs/heads/main`), shows
   what will be approved, and writes `<file>.accept` beside the file, signed with the operator
   key, namespace `mintmark-accept/v1`:
 
@@ -2784,6 +2784,9 @@ own changes are in `CHANGELOG.md`.
   the index failed), listing them (F54). Found in milestone 6's phase 3 review. CI refuses a
   secret whose new receipt is older than the one it replaces unless the operator approved that
   rollback, as hosts already did (F46). Decided in milestone 6's phase 3 re-review.
+  A base ref named by a short name must be exactly one branch or remote-tracking branch by Git's own lookup, and `accept` and `seal --minted` default to
+  `refs/heads/main`, so a pushed tag cannot stand in for the base whose keys are trusted (F58,
+  F59; found while reviewing milestone 6).
 - **v0.4** (2026-12-06): one minted file per secret, so rotation is set per secret (F4); receipts
   record only `minted_for`, with a policy rule keeping hosts' recipients apart (F12, F74); a move
   is a `git mv` and a re-key (F69); operator seals for every hand-written SOPS file (F72);

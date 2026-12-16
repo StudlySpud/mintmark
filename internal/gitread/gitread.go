@@ -92,7 +92,8 @@ func unambiguous(dir, ref string) error {
 	if name == "" || strings.HasPrefix(name, "refs/") || objectID.MatchString(name) {
 		return nil
 	}
-	cmd := gitCmd(dir, nil, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--symbolic-full-name", name) // name never starts with "-": Open refuses that; --end-of-options is echoed back here
+	// LC_ALL=C: the "ambiguous" warning is a translated message (re-review 4, L3).
+	cmd := gitCmd(dir, []string{"LC_ALL=C", "LANGUAGE=C"}, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--symbolic-full-name", name) // name never starts with "-": Open refuses that; --end-of-options is echoed back here
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -103,15 +104,17 @@ func unambiguous(dir, ref string) error {
 		return nil // not a ref at all: Open's own lookup says so
 	}
 	full := strings.Fields(string(out))
-	if !strings.Contains(stderr.String(), "ambiguous") {
+	warned := strings.Contains(stderr.String(), "ambiguous")
+	if !warned {
 		switch {
-		case len(full) == 1 && (strings.HasPrefix(full[0], "refs/") || full[0] == "HEAD"):
-			return nil // one ref, by Git's own lookup
+		case len(full) == 1 && (strings.HasPrefix(full[0], "refs/heads/") || strings.HasPrefix(full[0], "refs/remotes/") || full[0] == "HEAD"):
+			return nil // one branch, by Git's own lookup; a tag must be named in full (re-review 4, L1)
 		case len(full) == 0 && abbrevID.MatchString(name):
 			return nil // an abbreviated commit ID, not a ref
 		}
 	}
-	// Name what is there, to suggest the full name to use.
+
+	// Say what is there, and suggest only full names that exist (re-review 4, L2).
 	var matches, suggest []string
 	if list, err := run(dir, nil, "for-each-ref", "--format=%(refname)"); err == nil {
 		for _, r := range strings.Split(string(list), "\n") {
@@ -125,16 +128,29 @@ func unambiguous(dir, ref string) error {
 			}
 		}
 	}
-	what := "more than one ref, or something other than a ref"
-	if len(matches) > 0 {
-		what = strings.Join(matches, " and ")
+	var what string
+	switch {
+	case len(matches) >= 2:
+		what = "is ambiguous: it names " + strings.Join(matches, " and ")
+	case !warned && len(full) == 1 && strings.HasPrefix(full[0], "refs/tags/"):
+		what = "names only the tag " + full[0] + ", not a branch: a tag as the base must be named in full"
+		suggest = []string{full[0]}
+	case len(matches) == 1:
+		what = "is ambiguous: Git finds more than one thing named " + name + ", " + matches[0] + " and something that is not a ref"
+	default:
+		what = "is ambiguous: Git finds more than one thing named " + name
 	}
-	such := "refs/heads/" + name + " or refs/remotes/origin/" + name
+	if abbrevID.MatchString(name) {
+		suggest = append(suggest, "the full commit ID (git rev-parse "+name+"^{commit})")
+	}
+	msg := fmt.Sprintf("--base %s %s.", ref, what)
 	if len(suggest) > 0 {
-		such = strings.Join(suggest, " or ")
+		msg += fmt.Sprintf(" Name the base in full:\n%s", strings.Join(suggest, " or "))
+	} else {
+		msg += " Name the base in full, under refs/heads/ or refs/remotes/"
 	}
 	return &Error{
-		Msg:  fmt.Sprintf("--base %s is ambiguous: it names %s. Name the base in full, such as\n%s", ref, what, such),
+		Msg:  msg,
 		Hint: "a tag or ref that shares a branch's name may have been pushed to change what is trusted: check where it came from",
 	}
 }
