@@ -554,7 +554,7 @@ func TestBase_Rereview8_J1_RemoteDrift(t *testing.T) {
 		t.Fatalf("the warning blocked: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 	for _, want := range []string{"warning: the base refs/heads/main is not the same commit as refs/remotes/origin/main",
-		"(1 commit(s)\nonly here, 0 only there)", "run git fetch, then git status", "--base refs/remotes/origin/main"} {
+		"(1 commit(s)\nonly here, 0 only there)", "run git fetch, then git status on main: if main only lacks", "--base refs/remotes/origin/main"} {
 		if !strings.Contains(res.stderr, want) {
 			t.Errorf("warning lacks %q:\n%s", want, res.stderr)
 		}
@@ -574,5 +574,27 @@ func TestBase_Rereview8_J1_RemoteDrift(t *testing.T) {
 	ac := r2.accept(t, "--reason", "test", "--yes", acceptSecret)
 	if ac.code != 0 || !strings.Contains(ac.stderr, "(0 commit(s)\nonly here, 1 only there)") {
 		t.Errorf("accept: exit %d\n%s%s", ac.code, ac.stdout, ac.stderr)
+	}
+}
+
+// TestBase_Rereview8_N2_DriftNamesTheBase: the warning names the branch actually used as the
+// base, and says "as last fetched" and "git fetch" only for a remote-tracking copy.
+func TestBase_Rereview8_N2_DriftNamesTheBase(t *testing.T) {
+	r := newSealRepo(t)
+	r.mintData(t, "forbidden", "2026-12-03T04:05:06Z")
+	r.Commit("base")
+	r.Git("branch", "release")
+	r.Git("branch", "upstream-copy")
+	r.Git("config", "branch.release.remote", ".")
+	r.Git("config", "branch.release.merge", "refs/heads/upstream-copy")
+	r.Git("checkout", "-q", "release")
+	r.WriteFile("notes.txt", []byte("release only\n"))
+	r.Commit("release only")
+	r.Git("checkout", "-q", "main")
+	res := r.sealMinted(t, "--base", "refs/heads/release", "--dry-run")
+	if res.code != 0 || !strings.Contains(res.stderr, "warning: the base refs/heads/release is not the same commit as refs/heads/upstream-copy (1 commit(s)") ||
+		!strings.Contains(res.stderr, "run git status on release: if release only lacks") ||
+		strings.Contains(res.stderr, "last fetched") || strings.Contains(res.stderr, "main") {
+		t.Errorf("exit %d\n%s", res.code, res.stderr)
 	}
 }

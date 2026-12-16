@@ -437,9 +437,8 @@ func (c *Commit) FirstWith(data []byte) (in Introduced, ok bool, err error) {
 
 // Drift is how a local branch stands against its last-fetched remote copy.
 type Drift struct {
-	Local, Remote   string // full ref names
-	Ahead, Behind   int    // commits only the local branch has, and only the remote copy has
-	RemoteCommitted time.Time
+	Local, Remote string // full ref names
+	Ahead, Behind int    // commits only the local branch has, and only the remote copy has
 }
 
 // RemoteDrift compares the commit, when it was opened by a local branch (refs/heads/<b>, or a
@@ -482,8 +481,5 @@ func (c *Commit) RemoteDrift() (d Drift, ok bool, err error) {
 	d = Drift{Local: local, Remote: remote}
 	fmt.Sscan(f[0], &d.Ahead)
 	fmt.Sscan(f[1], &d.Behind)
-	if out, err := run(c.dir, nil, "log", "-1", "--format=%cI", rid); err == nil {
-		d.RemoteCommitted, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(out)))
-	}
 	return d, true, nil
 }

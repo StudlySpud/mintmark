@@ -965,7 +965,7 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
 
      The command reads everything it trusts from your local branch `main` (by default
      `refs/heads/main`, its full name, which no tag can stand in for; `--base <ref>` names another,
-     such as `refs/remotes/origin/main`, and a short name that also names a tag is refused), never
+     such as `refs/remotes/origin/main`; a short name must be a branch, and a tag is named in full), never
      from the branch you have checked out, which someone else may have
      prepared. It checks that the receipt is signed by a minter key in `main`'s
      `.mintmark/allowed_signers`, then finds when this exact receipt **reached `main`**: the first

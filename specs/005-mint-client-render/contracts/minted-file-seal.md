@@ -42,27 +42,29 @@ minter key at the base signed is refused (exit 1), nothing written. The output n
 time with a zone; a time after now is a usage error, exit 2) is when the key may have been copied
 (phase 8 review J1, the operator's choice B; re-review R2, L1). The command finds the earliest
 commit on the base's first-parent chain that brought in a file with exactly the receipt's bytes
-(`git log --first-parent --diff-merges=first-parent --find-object`), so the date is when the
-receipt reached the base (the merge), not what a side branch's commits claim (re-review R1). It
-prints that commit's hash, committer date and committer name, labelled unverified (re-review L2),
-and refuses (exit 1, nothing written) a receipt that reached the base on or after `--since`, or is
-not in its history at all, since the copied key could have made it. This relies on the base taking
-changes only through merges and never being rewritten, which branch rules give; a shallow clone
-makes receipts look newer and so fails safe. A base given by a short name that more than one ref
-answers to (a tag `main` beside the branch `main`) is refused as ambiguous, exit 2, here as in
-`accept` and `verify --base` (re-review 2, N1/N2); a full name such as `refs/heads/main` is not. Git itself judges (`rev-parse --symbolic-full-name`
+(`git log --first-parent --diff-merges=first-parent --find-object`), so the date is when the receipt
+reached the base (the merge), not what a side branch's commits claim (re-review R1). It prints that
+commit's hash, committer date and committer name, labelled unverified (re-review L2), and refuses
+(exit 1, nothing written) a receipt that reached the base on or after `--since`, or is not in its
+history at all, since the copied key could have made it. This relies on the base taking changes only
+through merges and never being rewritten, which branch rules give; a shallow clone makes receipts
+look newer and so fails safe. The refusal lists the ways forward: restore a version from before
+`--since` with a rollback approval, merge, then vouch; check a host's ledger for the live content
+hash; as a last resort rotate for real. Shows the file's content hash, the receipt's
+`content_sha256` (they must be equal, else exit 1) and its details, and says "compare this hash with
+a record from before the key may have been copied: the receipt in Git history (`git log -p -- <file>.mint`) or a host's ledger (`mintmark ledger show`)". Writes only when `--confirm-sha256`
+equals the hash, or on a terminal after `Proceed? [y/N]`; without either, refuses. Then removes
+`<file>.mint`, writes `<file>.seal`, runs the closing `verify`.
+
+A base given by a short name that more than one ref answers to (a tag `main` beside the branch
+`main`) is refused as ambiguous, exit 2, here as in `accept` and `verify --base` (re-review 2,
+N1/N2); a full name such as `refs/heads/main` is not. Git itself judges (`rev-parse --symbolic-full-name`
 with `core.warnAmbiguousRefs`), so a case-only twin on a case-insensitive filesystem or a file
-`$GIT_DIR/main` is caught too; the default base is `refs/heads/main` (re-review 3, P1-P3). When a local branch base is not the
-same commit as its upstream (or `refs/remotes/origin/<branch>`) as last fetched, `seal --minted`
-and `accept` print a warning to stderr, naming both refs and the commits only on each side, and
-go on: offline, never blocking (re-review J1, the operator's choice). The refusal lists the ways forward:
-restore a version from before `--since` with a rollback approval, merge, then vouch; check a host's
-ledger for the live content hash; as a last resort rotate for real. Shows the file's content
-hash, the receipt's `content_sha256` (they must be equal, else exit 1) and its details, and says
-"compare this hash with a record from before the key may have been copied: the receipt in Git
-history (`git log -p -- <file>.mint`) or a host's ledger (`mintmark ledger show`)". Writes only
-when `--confirm-sha256` equals the hash, or on a terminal after `Proceed? [y/N]`; without either,
-refuses. Then removes `<file>.mint`, writes `<file>.seal`, runs the closing `verify`.
+`$GIT_DIR/main` is caught too; the default base is `refs/heads/main` (re-review 3, P1-P3). A short name must
+resolve to one branch or remote-tracking branch; a tag is named in full (re-review 4, L1). When a
+local branch base is not the same commit as its upstream (or `refs/remotes/origin/<branch>`) as last
+fetched, `seal --minted` and `accept` print a warning to stderr, naming both refs and the commits
+only on each side, and go on: offline, never blocking (re-review J1, the operator's choice).
 
 As built: the hash given with `--confirm-sha256` is the confirmation, so no prompt follows; a
 wrong hash is exit 1; `--yes` without `--confirm-sha256` is exit 2 (the hash is what is

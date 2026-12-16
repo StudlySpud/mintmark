@@ -530,11 +530,16 @@ func openBase(io *IO, repo, base string) (*gitread.Commit, error) {
 		return nil, CannotRun("%v", err)
 	}
 	if d, ok, err := commit.RemoteDrift(); err == nil && ok {
-		fmt.Fprintf(io.Stderr, "warning: the base %s is not the same commit as %s, as last fetched (%d commit(s)\n"+
+		fetched, fetch := "", ""
+		if strings.HasPrefix(d.Remote, "refs/remotes/") {
+			fetched, fetch = ", as last fetched", "git fetch, then "
+		}
+		branch := strings.TrimPrefix(d.Local, "refs/heads/")
+		fmt.Fprintf(io.Stderr, "warning: the base %s is not the same commit as %s%s (%d commit(s)\n"+
 			"only here, %d only there). This command trusts %s as it is here. Unless you meant that,\n"+
-			"run git fetch, then git status: if your main only lacks newer commits, git pull --ff-only; if it has\n"+
+			"run %sgit status on %s: if %s only lacks newer commits, git pull --ff-only; if it has\n"+
 			"commits of its own, find where they came from before going on, or pass --base %s.\n",
-			d.Local, d.Remote, d.Ahead, d.Behind, d.Local, d.Remote)
+			d.Local, d.Remote, fetched, d.Ahead, d.Behind, d.Local, fetch, branch, branch, d.Remote)
 	}
 	return commit, nil
 }

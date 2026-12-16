@@ -263,4 +263,13 @@ func TestOpen_Rereview4(t *testing.T) {
 	if _, err := Open(r.Dir, commits[1]); err != nil {
 		t.Errorf("full commit ID: %v", err)
 	}
+	r.Git("tag", "-d", short)
+
+	// A local branch named like an abbreviated commit ID: Git reads the branch, and only its
+	// "ambiguous" warning, in the C locale, shows the operator may have meant the commit.
+	r.Git("branch", short, commits[0])
+	if m := errOf(short); !strings.Contains(m, "--base "+short+" is ambiguous") ||
+		!strings.Contains(m, "the full commit ID") {
+		t.Errorf("branch %s: %s", short, m)
+	}
 }
