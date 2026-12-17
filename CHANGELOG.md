@@ -6,9 +6,15 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-16
+## [0.1.1] - 2026-12-17
 
-The first release, a private pre-release for trial.
+The first release, a private pre-release for trial. (The `v0.1.0` tag exists but was never
+released: the release workflow stopped before building anything, and a version is not reused.)
+
+### Fixed
+
+- The release workflow's first check no longer runs `git fetch`, which a private repository
+  refused without credentials, so `v0.1.0` stopped before building.
 
 ### Added
 
