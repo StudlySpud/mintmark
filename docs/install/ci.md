@@ -93,7 +93,7 @@ The same steps by hand: download the release, check it, run `verify --base`. You
 
 ```sh
 set -eu
-VERSION=0.1.0                                   # the release, pinned
+VERSION=0.1.1                                   # the release, pinned
 FILE="mintmark_${VERSION}_linux_amd64.tar.gz"   # or linux_arm64, darwin_amd64, darwin_arm64
 BASE=refs/remotes/origin/main                   # the branch being merged into, named in full
 REPO=owner/name                                 # as the policy's repository: field says

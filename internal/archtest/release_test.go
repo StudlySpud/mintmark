@@ -165,6 +165,11 @@ func TestRelease_Workflow_M7(t *testing.T) {
 		r = append(r, s.Run)
 	}
 	gs, rs := strings.Join(g, "\n"), strings.Join(r, "\n")
+	// The checkout keeps no credentials, so a fetch in the gate fails on a private repository
+	// (v0.1.0 stopped there): the gate reads origin/main from the full checkout instead.
+	if strings.Contains(gs, "git fetch") {
+		t.Error("gate runs git fetch: the checkout persists no credentials, so a private repository refuses it")
+	}
 	for _, want := range []string{`^v[0-9]+\.[0-9]+\.[0-9]+$`, "merge-base --is-ancestor", "scripts/release-notes.sh", "already exists",
 		`scripts/ci-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"`} {
 		if !strings.Contains(gs, want) {
