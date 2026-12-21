@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -515,5 +517,357 @@ func TestRender_FinalReview_J1_ComposeUnsafe(t *testing.T) {
 	}
 	if _, err := os.Stat(e.out); err == nil {
 		t.Error("a .env was written")
+	}
+}
+
+// before records the .env and the ledger; the function it returns fails the test if either changed.
+func (e *renderHost) before(t *testing.T) func(what string) {
+	t.Helper()
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "missing"
+		}
+		return string(b)
+	}
+	env, led := read(e.out), read(e.h.Ledger)
+	return func(what string) {
+		t.Helper()
+		if read(e.out) != env {
+			t.Errorf("%s: the .env changed", what)
+		}
+		if read(e.h.Ledger) != led {
+			t.Errorf("%s: the ledger changed", what)
+		}
+	}
+}
+
+// fillLedger adds absent entries to the host's ledger until it is exactly the largest one Mintmark
+// reads.
+func (e *renderHost) fillLedger(t *testing.T) {
+	t.Helper()
+	l, err := ledger.Load(e.h.Ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	add := func(n, pathLen int) {
+		path := fmt.Sprintf("old/%05d", n)
+		l.Entries = append(l.Entries, ledger.Entry{Kind: ledger.KindSealed, Path: path + strings.Repeat("a", pathLen-len(path)),
+			ContentSHA256: strings.Repeat("a", 64), SignedAt: at, NewestSignedAt: at, ChangedAt: at, Status: ledger.StatusAbsent, How: ledger.HowDeployed})
+	}
+	before := len(l.Marshal())
+	add(0, 1000)
+	entry := len(l.Marshal()) - before - 1000 // an entry's size but for its path
+	left := ledger.MaxSize - before - entry - 1000
+	for n := 1; left > 0; n++ {
+		size := entry + 3500
+		if left < 2*size {
+			size = left / 2
+			add(n, size-entry)
+			add(n+1, left-size-entry)
+			break
+		}
+		add(n, size-entry)
+		left -= size
+	}
+	if err := ledger.Write(e.h.Ledger, l); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(e.h.Ledger); err != nil || fi.Size() != ledger.MaxSize {
+		t.Fatalf("the ledger is not full: %v %v", fi, err)
+	}
+}
+
+// TestRender_FR001_AnyPath: a sealed file deploys again and again whatever it is called, and never
+// stops another service's deploy.
+func TestRender_FR001_AnyPath(t *testing.T) {
+	for _, name := range []string{"mail v2", "mail(v2)", "mail,v2", "mail~v2", "café"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newRenderHost(t)
+			e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+			e.sealed(t, renderDir+"/"+name+".env.sops", "SMTP_PASSWORD")
+			for i, args := range [][]string{{"--init-ledger"}, {}, {"--service", "myapp"}} {
+				res := e.render(t, args...)
+				if res.Code != 0 {
+					t.Fatalf("render %d: exit %d\n%s", i+1, res.Code, res.Stderr)
+				}
+				if i == 1 && strings.Count(string(res.Stdout), "unchanged") != 2 {
+					t.Errorf("second render:\n%s", res.Stdout)
+				}
+			}
+		})
+	}
+}
+
+// TestRender_FR001_OldLedger: a ledger the last release wrote and could not read back works again,
+// with every entry kept.
+func TestRender_FR001_OldLedger(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	old := `{"version":1,"entries":[{"kind":"sealed","path":"hosts/app-host-01/mail v2 (old).env.sops","content_sha256":"` + strings.Repeat("a", 64) +
+		`","signed_at":"2026-12-06T09:10:11Z","newest_signed_at":"2026-12-06T09:10:11Z","status":"absent","changed_at":"2026-12-15T10:00:00Z","how":"deployed"}],"accepted_by_hand":[]}`
+	os.WriteFile(e.h.Ledger, []byte(old), 0o600)
+	if res := e.render(t); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	l, err := ledger.Load(e.h.Ledger)
+	if err != nil || len(l.Entries) != 2 || l.Sealed("hosts/app-host-01/mail v2 (old).env.sops") == nil {
+		t.Errorf("entries lost: %v", err)
+	}
+}
+
+// TestRender_FR003_UnrecordablePath: a file whose path the ledger cannot hold is refused by name,
+// before anything is decrypted.
+func TestRender_FR003_UnrecordablePath(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.sealed(t, renderDir+"/mail\nv2.env.sops", "SMTP_PASSWORD")
+	unchanged := e.before(t)
+	e.h.AgeKeyFile, _ = testkit.NewAgeKey(t, true) // sops would fail: the refusal comes first
+	res := e.render(t)
+	if out := string(res.Stderr); res.Code != 2 || !strings.Contains(out, `mail\nv2.env.sops"`) || !strings.Contains(out, "U+000A") {
+		t.Errorf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	unchanged("refused")
+}
+
+// TestRender_FR004_FullLedger: a deploy whose ledger would be too large to read back is refused,
+// with the .env and ledger as they were.
+func TestRender_FR004_FullLedger(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.fillLedger(t)
+	if res := e.render(t); res.Code != 0 {
+		t.Fatalf("nothing new: exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.mint(t, "myapp", "MYAPP_NEW_KEY", "allowed")
+	unchanged := e.before(t)
+	if res := e.render(t); res.Code != 2 || !strings.Contains(string(res.Stderr), "larger than 8 MiB") {
+		t.Errorf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	unchanged("full")
+}
+
+// renderJSON is what the tests read of render --json.
+type renderJSON struct {
+	Result      string   `json:"result"`
+	Notes       []string `json:"notes"`
+	LedgerSaved *bool    `json:"ledger_saved"`
+	Failure     *struct{ Check, Hint string }
+}
+
+// renderJSON renders with --json.
+func (e *renderHost) renderJSON(t *testing.T, args ...string) (testkit.Result, renderJSON) {
+	t.Helper()
+	res := e.render(t, append(args, "--json")...)
+	var j renderJSON
+	if err := json.Unmarshal(res.Stdout, &j); err != nil {
+		t.Fatalf("%v\n%s%s", err, res.Stdout, res.Stderr)
+	}
+	return res, j
+}
+
+// TestRender_FR007_NothingInScope: a render that finds nothing for a service or folder this host
+// has never deployed is refused, and what the app runs with stays.
+func TestRender_FR007_NothingInScope(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	e.mint(t, "alpha", "ALPHA_KEY", "allowed")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	yaml := renderDir + "-yaml/config.sops.yaml"
+	e.r.WriteSopsYAML(testkit.Rule{PathRegex: `^hosts/`, Age: []string{e.h.Recipient}})
+	testkit.SignFile(t, e.r, ".sops.yaml", e.op.Signer(), testkit.NSSops)
+	testkit.EncryptAs(t, e.r, yaml, "yaml", []byte("password: "+testkit.Canary("yaml")+"\n"))
+	testkit.Seal(t, e.r, yaml, e.op.Signer(), testkit.SealFields{})
+	os.MkdirAll(e.r.Path("hosts/empty"), 0o755)
+	unchanged := e.before(t)
+	for name, c := range map[string]struct {
+		args []string
+		want []string
+	}{
+		"misspelled service": {[]string{"--dir", renderDir, "--service", "myap"},
+			[]string{"the service myap", "Services with minted files here: alpha, myapp.", "If the service has no secrets, remove render from its deploy"}},
+		"empty folder":     {[]string{"--dir", "hosts/empty"}, []string{"hosts/empty", "no dotenv secret file", "check --dir"}},
+		"only a YAML file": {[]string{"--dir", renderDir + "-yaml"}, []string{"no dotenv secret file"}},
+		"service in an empty folder": {[]string{"--dir", "hosts/empty", "--service", "myapp"},
+			[]string{"the service myapp", "No service has minted files here."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := e.h.Render(t, e.r.Dir, append(c.args, "--out", e.out)...)
+			out := string(res.Stderr)
+			if res.Code != 2 || !strings.Contains(out, "nothing was written: the previous .env and ledger are unchanged") {
+				t.Errorf("exit %d\n%s", res.Code, out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("does not say %q:\n%s", w, out)
+				}
+			}
+			unchanged(name)
+		})
+	}
+	if res, j := e.renderJSON(t, "--service", "myap"); res.Code != 2 || j.Failure == nil || j.Failure.Check != "scope" {
+		t.Errorf("--json: exit %d\n%s", res.Code, res.Stdout)
+	}
+	e.h.Ledger = filepath.Join(t.TempDir(), "new", "ledger.json")
+	if res := e.render(t, "--init-ledger", "--service", "myap"); res.Code != 2 {
+		t.Errorf("--init-ledger: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if _, err := os.Stat(e.h.Ledger); err == nil {
+		t.Error("--init-ledger: a ledger was created")
+	}
+}
+
+// TestRender_FR009_LastSecretGone: once a service was deployed here, removing its last secret still
+// deploys, again and again, whether its entry is absent or retired.
+func TestRender_FR009_LastSecretGone(t *testing.T) {
+	for _, retired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retired %v", retired), func(t *testing.T) {
+			e := newRenderHost(t)
+			p := e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+			e.mint(t, "other", "OTHER_KEY", "allowed")
+			if res := e.render(t, "--init-ledger", "--service", "myapp"); res.Code != 0 {
+				t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+			}
+			hash, want := e.deleteMinted(t, p), ledger.StatusAbsent
+			if retired {
+				testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: "MYAPP_JWT_SECRET", DeletedSHA256: hash})
+				want = ledger.StatusRetired
+			}
+			for i := range 2 {
+				if res := e.render(t, "--service", "myapp"); res.Code != 0 {
+					t.Fatalf("render %d: exit %d\n%s", i+1, res.Code, res.Stderr)
+				}
+				if b, err := os.ReadFile(e.out); err != nil || len(b) != 0 {
+					t.Errorf("render %d: the .env has %d bytes, %v", i+1, len(b), err)
+				}
+				if got := e.entry(t, "MYAPP_JWT_SECRET").Status; got != want {
+					t.Errorf("render %d: status %s, want %s", i+1, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestRender_FR010_HandWrittenOnly: a service whose secrets are all hand-written deploys with
+// --include alone, with a note that says no minted file belongs to it.
+func TestRender_FR010_HandWrittenOnly(t *testing.T) {
+	for _, others := range []bool{true, false} {
+		t.Run(fmt.Sprintf("other services %v", others), func(t *testing.T) {
+			e := newRenderHost(t)
+			want := "note: no minted file here belongs to the service mailer: only the included files were written. "
+			if others {
+				e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+				want += "Services with minted files here: myapp"
+			} else {
+				want += "No service has minted files here"
+			}
+			mail := renderDir + "/mail.env.sops"
+			e.sealed(t, mail, "SMTP_PASSWORD")
+			args := []string{"--init-ledger", "--service", "mailer", "--include", e.r.Path(mail)}
+			res := e.render(t, args...)
+			if res.Code != 0 || !strings.Contains(string(res.Stderr), want) {
+				t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+			}
+			if got := e.env(t); len(got) != 1 || got["SMTP_PASSWORD"] != e.vals["SMTP_PASSWORD"] {
+				t.Errorf(".env holds %v", keys(got))
+			}
+			if _, j := e.renderJSON(t, args...); !slices.ContainsFunc(j.Notes, func(n string) bool { return strings.Contains(n, "the service mailer") }) {
+				t.Errorf("--json notes: %q", j.Notes)
+			}
+		})
+	}
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	if res, j := e.renderJSON(t); res.Code != 0 || j.Notes == nil || len(j.Notes) != 0 || j.LedgerSaved == nil || !*j.LedgerSaved {
+		t.Errorf("an ordinary render: exit %d\n%s", res.Code, res.Stdout)
+	}
+}
+
+// TestRender_FR011_OutFails: when the .env cannot be written once the ledger is saved, render says
+// what was saved and what to do, and doing it works. The .env's name leaves no room for the
+// temporary file's, which stops root too.
+func TestRender_FR011_OutFails(t *testing.T) {
+	e := newRenderHost(t)
+	keep := e.mint(t, "myapp", "MYAPP_KEEP", "allowed")
+	gone := e.mint(t, "myapp", "MYAPP_GONE", "allowed")
+	old := e.mint(t, "myapp", "MYAPP_OLD", "allowed")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	// An acceptance by hand of an older MYAPP_KEEP that is then not brought: the next render drops it.
+	file, receipt := e.r.ReadFile(keep), e.r.ReadFile(keep+".mint")
+	e.mint(t, "myapp", "MYAPP_KEEP", "allowed")
+	if res := e.render(t); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	newFile, newReceipt := e.r.ReadFile(keep), e.r.ReadFile(keep+".mint")
+	e.r.WriteFile(keep, file)
+	e.r.WriteFile(keep+".mint", receipt)
+	if res := e.ledgerCmd(t, "accept", "--yes", "MYAPP_KEEP"); res.Code != 0 {
+		t.Fatalf("accept: exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.r.WriteFile(keep, newFile)
+	e.r.WriteFile(keep+".mint", newReceipt)
+	e.deleteMinted(t, gone)
+	testkit.ApproveDeletion(t, e.r, e.op.Signer(), testkit.DeletionFields{MintedFor: "app-host-01", Name: "MYAPP_OLD", DeletedSHA256: e.deleteMinted(t, old)})
+
+	good := e.out
+	e.out = filepath.Join(filepath.Dir(good), strings.Repeat("o", 250))
+	if err := os.WriteFile(e.out, []byte("PREVIOUS=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := e.render(t)
+	out := string(res.Stdout) + string(res.Stderr)
+	if res.Code != 2 || strings.Contains(out, "ledger are unchanged") {
+		t.Errorf("exit %d\n%s", res.Code, out)
+	}
+	for _, w := range []string{"the ledger was saved and records this deploy, but " + e.out + " was not written: any previous one is unchanged",
+		"render the same revision again", "MYAPP_GONE  gone from the repository", "MYAPP_OLD  retired", "dropped an unused hand acceptance for MYAPP_KEEP"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("does not say %q:\n%s", w, out)
+		}
+	}
+	if b, _ := os.ReadFile(e.out); string(b) != "PREVIOUS=1\n" {
+		t.Error("the previous .env changed")
+	}
+	if res, j := e.renderJSON(t); res.Code != 2 || j.LedgerSaved == nil || !*j.LedgerSaved || j.Failure == nil || !strings.Contains(j.Failure.Hint, "the same revision again") {
+		t.Errorf("--json: exit %d\n%s", res.Code, res.Stdout)
+	}
+	e.out = good
+	if res := e.render(t); res.Code != 0 {
+		t.Errorf("the same revision again: exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.r.WriteFile(keep, append(newFile, "# changed\n"...))
+	if res := e.render(t); res.Code == 0 || !strings.Contains(string(res.Stderr), "nothing was written: the previous .env and ledger are unchanged") {
+		t.Errorf("a failure before the ledger is saved: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if _, j := e.renderJSON(t); j.LedgerSaved == nil || *j.LedgerSaved {
+		t.Error("--json: ledger_saved is not false")
+	}
+}
+
+// TestRender_FR015_EditHint: the edit command render suggests for a file with a space in its name can
+// be pasted.
+func TestRender_FR015_EditHint(t *testing.T) {
+	e := newRenderHost(t)
+	p := renderDir + "/mail v2.env.sops"
+	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("SMTP_PASSWORD="+testkit.Canary("smtp")+"$word\n"))
+	testkit.Seal(t, e.r, p, e.op.Signer(), testkit.SealFields{})
+	if res := e.render(t, "--init-ledger"); res.Code != 1 || !strings.Contains(string(res.Stderr), "mintmark edit '"+p+"' on") {
+		t.Errorf("exit %d\n%s", res.Code, res.Stderr)
 	}
 }

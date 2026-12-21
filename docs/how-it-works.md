@@ -164,10 +164,13 @@ When the change is merged, the deploy tool pulls the repository on the host and 
 1. verifies every secret file the host will use, against the keys **pinned on the host**;
 2. checks each against the host's **ledger** of what it last deployed (below);
 3. has `sops` decrypt the files with the host's own key, reading the bytes it verified;
-4. writes `.env`, mode 0600, and only then records the deploy in the ledger.
+4. records the deploy in the ledger, then writes `.env`, mode 0600.
 
 Any failure stops the deploy and leaves the previous `.env` in place, so running services keep
-running. `render` never prints a value.
+running. The ledger goes first so that no value reaches an app without the ledger having seen it. If
+only the `.env` cannot be written, `render` says that the ledger was saved: fix the cause and render the
+same revision again. `render` also stops when it finds nothing for a service or folder the host has never
+deployed, which is most likely a misspelled name. `render` never prints a value.
 
 ## Rotation and the host ledger
 

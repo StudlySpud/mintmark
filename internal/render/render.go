@@ -22,6 +22,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/envsafe"
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/ledger"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/sopsrun"
 	"github.com/StudlySpud/mintmark/internal/verify"
 )
@@ -86,13 +87,16 @@ type Result struct {
 	Files   []File   `json:"files"`
 	Retired []string `json:"retired"`
 	// Dropped are the acceptances by hand this render removed unused (#40).
-	Dropped   []Dropped `json:"dropped_acceptances"`
-	Failure   *Failure  `json:"failure"`
-	Notes     []string  `json:"-"`
-	Variables int       `json:"-"`
-	Code      int       `json:"-"`
-	Absent    []string  `json:"-"` // ledger identities newly marked absent
-	at        time.Time // this run's time
+	Dropped []Dropped `json:"dropped_acceptances"`
+	Failure *Failure  `json:"failure"`
+	Notes   []string  `json:"notes"`
+	// LedgerSaved is whether this run saved the ledger: true for a render that failed only when
+	// the .env could not be written.
+	LedgerSaved bool      `json:"ledger_saved"`
+	Variables   int       `json:"-"`
+	Code        int       `json:"-"`
+	Absent      []string  `json:"-"` // ledger identities newly marked absent
+	at          time.Time // this run's time
 }
 
 func (r *Result) fail(code int, check, p, hint, format string, a ...any) *Result {
@@ -107,14 +111,15 @@ func (r *Result) fail(code int, check, p, hint, format string, a ...any) *Result
 	return r
 }
 
-// Render runs the steps of contract render.md. Nothing is written before the last step, so any
-// failure leaves the previous .env and ledger as they were.
+// Render runs the steps of contract render.md. Nothing is written before the last step, so a failure
+// in any other leaves the previous .env and ledger as they were. The last saves the ledger, then
+// writes the .env: when only the second fails, Result.LedgerSaved is true.
 func Render(ctx context.Context, o Options) *Result {
 	now := time.Now
 	if o.Now != nil {
 		now = o.Now
 	}
-	r := &Result{Result: "rendered", Out: o.Out, Files: []File{}, Retired: []string{}, Dropped: []Dropped{}, at: now().UTC().Truncate(time.Second)}
+	r := &Result{Result: "rendered", Out: o.Out, Files: []File{}, Retired: []string{}, Dropped: []Dropped{}, Notes: []string{}, at: now().UTC().Truncate(time.Second)}
 	if err := checkOut(o.Out); err != nil {
 		return r.fail(ExitCannotRun, "out", o.Out, "", "%v", err)
 	}
@@ -169,6 +174,15 @@ func Render(ctx context.Context, o Options) *Result {
 		r.Failure, r.Code, r.Result = f, ExitCannotRun, "error"
 		return r
 	}
+	if r.checkScope(v.Secrets, scope, l, o); r.Failure != nil {
+		return r
+	}
+	for _, s := range scope {
+		if err := repopath.Check(s.Path); err != nil {
+			return r.fail(ExitCannotRun, "ledger", fmt.Sprintf("%q", s.Path), "rename the file on the operator's workstation, seal it again and merge it",
+				"the host ledger cannot record this file's path: it %v", err)
+		}
+	}
 
 	// 5. The ledger's rules (research R9), on a copy written only at step 8.
 	next := ledger.Ledger{Entries: slices.Clone(l.Entries), AcceptedByHand: slices.Clone(l.AcceptedByHand)}
@@ -220,7 +234,7 @@ func Render(ctx context.Context, o Options) *Result {
 		// A hand-written value Docker Compose would change on its way to the container is
 		// refused, naming the variable, never the value (final M6 review J1).
 		if u := envsafe.Lines(b); u != nil {
-			return r.fail(ExitRefused, "compose-value", s.Path, "change the value with mintmark edit "+s.Path+" on the operator's workstation, and merge it",
+			return r.fail(ExitRefused, "compose-value", s.Path, "change the value with mintmark edit "+repopath.ShellQuote(s.Path)+" on the operator's workstation, and merge it",
 				"%s's value would not reach the app unchanged: %s", u.Name, u.Reason)
 		}
 		if !slices.Equal(names, s.Variables) {
@@ -251,10 +265,11 @@ func Render(ctx context.Context, o Options) *Result {
 	if err := ledger.Write(o.Ledger, &next); err != nil {
 		return r.fail(ExitCannotRun, "ledger", o.Ledger, "", "cannot write the ledger %s: %v (nothing was written)", o.Ledger, err)
 	}
+	r.LedgerSaved = true
 	if err := writeEnvFn(o.Out, env); err != nil {
 		// The ledger is saved: what it dropped and retired stands, and is still reported.
 		retired, dropped, absent := r.Retired, r.Dropped, r.Absent
-		r.fail(ExitCannotRun, "out", o.Out, "fix the cause and render again: the ledger already records this render, the .env is the previous one",
+		r.fail(ExitCannotRun, "out", o.Out, "fix the cause, then render the same revision again",
 			"cannot write %s: %v", o.Out, err)
 		r.Retired, r.Dropped, r.Absent = retired, dropped, absent
 		return r
@@ -378,6 +393,40 @@ func selectScope(all []verify.HostSecret, o Options) ([]verify.HostSecret, *Fail
 	}
 	slices.SortFunc(out, func(a, b verify.HostSecret) int { return strings.Compare(a.Path, b.Path) })
 	return out, nil
+}
+
+// checkScope refuses a render that found nothing to write for a service or folder this host's ledger
+// has never held: most likely a misspelled one, whose empty .env would take the app's secrets away.
+// Where the ledger has held it, its last secret was removed, and the render goes on. With only
+// included files in scope it adds a note: that is how a service with no minted secret deploys, and
+// also what a misspelled --service looks like.
+func (r *Result) checkScope(all, scope []verify.HostSecret, l *ledger.Ledger, o Options) {
+	var services []string
+	minted := false
+	for _, s := range all {
+		if s.Kind == verify.KindMintedSecret {
+			services = append(services, s.Service)
+			minted = minted || s.Service == o.Service
+		}
+	}
+	slices.Sort(services)
+	here := "No service has minted files here"
+	if services = slices.Compact(services); len(services) > 0 {
+		here = "Services with minted files here: " + strings.Join(services, ", ")
+	}
+	switch {
+	case len(scope) > 0:
+		if o.Service != "" && !minted {
+			r.Notes = append(r.Notes, "no minted file here belongs to the service "+o.Service+": only the included files were written. "+here)
+		}
+	case slices.ContainsFunc(l.Entries, func(e ledger.Entry) bool { return covers(&e, o) }):
+	case o.Service != "":
+		r.fail(ExitCannotRun, "scope", o.Dir, "check --service and --dir. "+here+". If the service has no secrets, remove render from its deploy",
+			"no secret file here belongs to the service %s, and this host has never deployed one for it", o.Service)
+	default:
+		r.fail(ExitCannotRun, "scope", o.Dir, "check --dir. If this host has no secrets, remove render from its deploy",
+			"this folder holds no dotenv secret file, and this host has never deployed one from it")
+	}
 }
 
 // Judge applies the ledger's rules to every secret in scope, in order, reporting each one's status

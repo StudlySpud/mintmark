@@ -239,3 +239,17 @@ func TestRules_US3(t *testing.T) {
 		}
 	})
 }
+
+// TestHint_FR015_Quoted: the commands a refusal suggests can be pasted whatever the file is called.
+func TestHint_FR015_Quoted(t *testing.T) {
+	r := &Refusal{Identity: "hosts/a/mail v2(x).env.sops", Path: "hosts/a/mail v2(x).env.sops", Approvable: true, ByHand: true}
+	for _, want := range []string{"mintmark accept 'hosts/a/mail v2(x).env.sops',", "mintmark ledger accept --dir hosts/a 'hosts/a/mail v2(x).env.sops',"} {
+		if h := r.Hint("--dir hosts/a "); !strings.Contains(h, want) {
+			t.Errorf("lacks %q:\n%s", want, h)
+		}
+	}
+	r = &Refusal{Identity: "MYAPP_DATA_KEY", Path: "hosts/a/.env.sops", Approvable: true, ByHand: true}
+	if h := r.Hint(""); strings.Contains(h, "accept '") {
+		t.Errorf("a plain path is quoted:\n%s", h)
+	}
+}

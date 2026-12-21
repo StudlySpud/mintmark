@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
@@ -180,10 +181,10 @@ func (m *managed) untrustedSeal(ss []sshsig.Signer, content bool) error {
 	}
 	if _, err := verifySeal(m.seal, ss); err != nil {
 		return fmt.Errorf("its seal's signature does not verify (%v): re-sealing it would vouch for a seal\n"+
-			"  no trusted key made. Inspect it; if it is right, seal it with mintmark seal %s", err, m.rel)
+			"  no trusted key made. Inspect it; if it is right, seal it with mintmark seal %s", err, repopath.ShellQuote(m.rel))
 	}
 	if content && m.hash() != m.seal.ContentSHA256 {
-		return fmt.Errorf("its seal does not match it: inspect it; if it is right, seal it again with mintmark seal %s", m.rel)
+		return fmt.Errorf("its seal does not match it: inspect it; if it is right, seal it again with mintmark seal %s", repopath.ShellQuote(m.rel))
 	}
 	return nil
 }

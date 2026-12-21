@@ -93,8 +93,10 @@ func TestParse_F83_FieldRules(t *testing.T) {
 		"path dot":              {path("hosts/./a"), "path"},
 		"path empty segment":    {path("hosts//a"), "path"},
 		"path trailing slash":   {path("hosts/a/"), "path"},
-		"path space":            {path("hosts/my file"), "path"},
-		"path too long":         {path(strings.Repeat("a", 513)), "path"},
+		"path leading space":    {path(" hosts/a"), "space"},
+		"path bidi":             {path("hosts/a\u202eb"), "U+202E"},
+		"path zero width":       {path("hosts/a\u200bb"), "U+200B"},
+		"path too long":         {path(strings.Repeat("a", 4097)), "path"},
 		"reason empty":          {r(minted, "reason: suspected leak; data re-encrypted with the new key first", "reason: "), "reason is not"},
 		"reason too long":       {r(minted, "suspected leak; data re-encrypted with the new key first", strings.Repeat("x", 201)), "1 to 200"},
 		"reason bidi":           {r(minted, "suspected leak", "suspected ‮leak"), "U+202E"},
@@ -124,9 +126,13 @@ func TestParse_F83_FieldRules(t *testing.T) {
 			}
 		})
 	}
-	// A path of exactly 512 bytes is fine.
-	if _, err := Parse(withSig(t, path(strings.Repeat("a", 512)))); err != nil {
-		t.Errorf("512-byte path: %v", err)
+	// Any other clean path is fine, up to the longest.
+	for _, p := range []string{"hosts/a/mail v2.env.sops", "mail(v2)", "a,b", "~a", "a+b@c", `a\b`, "café", "a: b", strings.Repeat("a", 4096)} {
+		if a, err := Parse(withSig(t, path(p))); err != nil {
+			t.Errorf("%.40q: %v", p, err)
+		} else if a.Path != p {
+			t.Errorf("%.40q read as %.40q", p, a.Path)
+		}
 	}
 }
 

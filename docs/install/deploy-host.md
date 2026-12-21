@@ -77,6 +77,9 @@ sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
   mintmark render --dir hosts/app-host-01 --service myapp --out /srv/myapp/.env --init-ledger
 ```
 
+The app's secrets must already be merged and pulled: with none for the service, `render` stops and starts
+no ledger.
+
 Never put `--init-ledger` in the deploy command: a ledger that goes missing later must stop the
 deploy, not start again silently. Back up `/var/lib/mintmark` with the host's other state; if it is
 lost, [Rebuilding a host](../operator-guide.md#rebuilding-a-host) restores it.

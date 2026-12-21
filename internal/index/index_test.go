@@ -3,7 +3,9 @@ package index
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -224,5 +226,29 @@ func TestWrite_Review_L1_NotRegular(t *testing.T) {
 	}
 	if d, err := readExisting(big); err != nil || len(d) != MaxSize+1 {
 		t.Errorf("bounded read: %d bytes, %v", len(d), err)
+	}
+}
+
+// TestRepo_FR016_TooLarge: an index that could not be read again is not written.
+func TestRepo_FR016_TooLarge(t *testing.T) {
+	r := &Repo{Root: t.TempDir()}
+	add := func(n int) {
+		for i := range n {
+			r.Files = append(r.Files, File{Path: fmt.Sprintf("myapp/%05d-%s.yaml", i, strings.Repeat("a", 100)), Data: []byte("x")})
+		}
+	}
+	add(1)
+	if ch, err := r.Write(FileName); err != nil || !ch {
+		t.Fatalf("%v %v", ch, err)
+	}
+	p := filepath.Join(r.Root, FileName)
+	before, _ := os.ReadFile(p)
+	r.Files = nil
+	add(7000)
+	if ch, err := r.Write(FileName); err == nil || ch || !strings.Contains(err.Error(), "larger than 1 MiB") {
+		t.Errorf("Write: %v %v", ch, err)
+	}
+	if after, _ := os.ReadFile(p); string(after) != string(before) {
+		t.Error("the index changed")
 	}
 }

@@ -6,6 +6,22 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+### Fixed
+
+- `mintmark move` refuses a move that would put two files on one path (one was lost, and `verify` passed), and never overwrites a file that appears at a destination while it runs.
+- The host ledger accepts any clean repository path, so a sealed file with a space, a parenthesis or an accent in its name no longer stops every later deploy on the host. A ledger already stopped by one works again without repair.
+- `render` and `ledger accept` no longer save a ledger they could not read back, such as one over 8 MiB: they fail and keep the previous one. The token store, its usage record and the secrets index are checked the same way.
+- `mintmark accept` can approve a change to any such file too; approvals had the same narrow path rule.
+- `render` refuses, with exit 2, when it finds nothing for a service or folder the host has never deployed (a misspelled `--service` replaced the app's `.env` with an empty one). Removing a service's last secret still deploys.
+- `render` says truthfully what was saved when only the `.env` could not be written, and what to do; its help and `docs/how-it-works.md` had the two writes in the wrong order.
+- `mintmark move`, interrupted after its last source is gone, names the commands that finish it instead of `move` again, which cannot.
+- Commands that messages suggest (`accept`, `ledger accept`, `edit`, `seal`, `index`) are quoted for a shell where a path needs it.
+
+### Added
+
+- `render` prints a note when only `--include` files were written and no minted file belongs to `--service`.
+- `render --json`: `notes` and `ledger_saved`.
+
 ## [0.1.1] - 2026-12-17
 
 The first release, a private pre-release for trial. (The `v0.1.0` tag exists but was never

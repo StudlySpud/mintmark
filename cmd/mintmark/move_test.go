@@ -256,3 +256,66 @@ func TestRekeyMove_Review_SealedSummary(t *testing.T) {
 		t.Errorf("after rekey: exit %d:\n%s", v.Code, out)
 	}
 }
+
+// tree is every file of the repository's working copy, by path.
+func (r *sealRepo) tree(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(r.Dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		out[p] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestMove_FR005_SharedDestination: two sealed files that would land on one path are refused, both
+// named, before anything changes, whatever they hold; files with paths of their own still move.
+func TestMove_FR005_SharedDestination(t *testing.T) {
+	first, second, dst := "hosts/app-host-01/hand/config.yaml", "hosts/app-host-02/hand/config.yaml", "hosts/lab-host/hand/config.yaml"
+	for name, same := range map[string]bool{"different content": false, "identical content": true} {
+		t.Run(name, func(t *testing.T) {
+			r := moveRepo(t)
+			if same {
+				r.WriteFile(second, r.ReadFile(first))
+				r.WriteFile(second+".seal", r.ReadFile(first+".seal"))
+			} else {
+				testkit.EncryptAs(t, r.Repo, second, "yaml", []byte("smtp_password: "+testkit.Canary("second")+"\n"))
+				testkit.Seal(t, r.Repo, second, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+			}
+			before := r.tree(t)
+			for _, flag := range []string{"--yes", "--dry-run"} {
+				res := r.move(t, flag, r.Path("hosts"), "--to", "lab-host")
+				if res.code != 1 || !strings.Contains(res.stderr, "Nothing was moved") || strings.Contains(res.stdout, "->") {
+					t.Errorf("%s: exit %d:\n%s%s", flag, res.code, res.stdout, res.stderr)
+				}
+				for _, p := range []string{first, second, dst} {
+					if !strings.Contains(res.stderr, p) {
+						t.Errorf("%s: %s is not named:\n%s", flag, p, res.stderr)
+					}
+				}
+				if !maps.Equal(r.tree(t), before) {
+					t.Fatalf("%s changed files", flag)
+				}
+			}
+		})
+	}
+	t.Run("separate destinations", func(t *testing.T) {
+		r := moveRepo(t)
+		if res := r.move(t, "--yes", r.Path("hosts"), "--to", "lab-host"); res.code != 0 || !r.exists(dst) || r.exists(first) {
+			t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+		}
+	})
+}

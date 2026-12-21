@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/StudlySpud/mintmark/internal/deletion"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"path"
 	"slices"
 	"strings"
@@ -274,7 +275,7 @@ func (c *checker) checkPairing() *Failure {
 			case minted && sealed:
 				return fail(CheckPairing, p, "has both a receipt and a seal. A file is either minted or written by hand, never\nboth: remove the one that does not apply.")
 			case !minted && !sealed:
-				return fail(CheckPairing, p, "is a SOPS-encrypted file with neither a receipt nor a seal. A minted file comes with\nits receipt; a file written by hand must be sealed by the operator: check it is meant to be\nhere, then run mintmark seal %s.", p)
+				return fail(CheckPairing, p, "is a SOPS-encrypted file with neither a receipt nor a seal. A minted file comes with\nits receipt; a file written by hand must be sealed by the operator: check it is meant to be\nhere, then run mintmark seal %s.", repopath.ShellQuote(p))
 			}
 		case strings.HasSuffix(base, ".sops"):
 			return fail(CheckPairing, p, "is named like a SOPS file but is not SOPS-encrypted")
@@ -406,7 +407,7 @@ func displayDir(d string) string {
 	if d == "" {
 		return "."
 	}
-	return d
+	return repopath.ShellQuote(d)
 }
 
 // seal: every seal parses strictly, and has names exactly when it seals a dotenv file (F72,

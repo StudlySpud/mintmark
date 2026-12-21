@@ -225,7 +225,10 @@ Steps, in an order a second run can finish (copy, re-key, re-seal, remove the so
 file or a directory of them. The destination host must be in the policy, and its sample path must
 match a `.sops.yaml` rule. Refuses: a hand-written `.env.sops` as source (or found in a source
 directory); a name that would appear twice on the destination host; a destination path that
-already holds a different file. Each file's receipt, seal and approval move with it unchanged;
+already holds a different file; two sources with the same destination, even if they hold the same
+content (move or rename one first). A refusal changes nothing, and `--dry-run` gives it too. A file
+that appears at a destination after the plan was made is never overwritten: the move stops, naming it
+and the files already moved; move or remove it, then run `move` again. Each file's receipt, seal and approval move with it unchanged;
 sealed non-dotenv files are re-sealed. Prints the secrets moved, which are `rotation: forbidden`,
 and each one's `minted_for`. Compose files are not touched.
 
@@ -240,3 +243,10 @@ re-sealed only if the saved copy shows it differs in nothing but its recipients;
 command stops, names the file, and asks the operator to check it and seal it with `mintmark seal`.
 The copy holds ciphertext only. Receipts and dotenv seals need no copy: their hash leaves out the
 recipient lines.
+
+A `move` interrupted once its last source is gone, before it updated the secrets indexes, cannot be
+run again: there is no source left. Its message then names the commands that finish it: `mintmark index`
+with the folder of each index the move would have updated or created (left out when there is none), then
+`mintmark verify`. If the message was lost, `move` run again exits 2, says the source does not exist or
+holds no SOPS-encrypted file, and names `mintmark index` (when the repository has an index) and
+`mintmark verify`.

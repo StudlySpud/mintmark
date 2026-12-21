@@ -45,7 +45,7 @@ new one on a rebuilt host.
 | `kind` | `minted` (a receipt or a minted-file seal) or `sealed` (a hand-written file's seal) |
 | identity | `name` for `minted` (unique among `minted` entries); `path` for `sealed` (unique among `sealed`) |
 | `minted_for`, `service`, `rotation` | `minted` only, as the receipt's rules |
-| `path` | repository path where it was last deployed |
+| `path` | repository path where it was last deployed: 1 to 4096 bytes of UTF-8 with no control character, relative, segments separated by `/`, no empty, `.` or `..` segment |
 | `content_sha256` | 64 lowercase hex |
 | `signed_at` | the receipt's `minted_at` (kept by a minted-file seal) or the seal's `sealed_at` |
 | `newest_signed_at` | the newest `signed_at` ever deployed for this identity, never before `signed_at`: anything older than it, other than the current content, is a rollback and needs an approval |
@@ -55,6 +55,8 @@ new one on a rebuilt host.
 | `how` | how the current content was accepted: `deployed` (new or unchanged), `approval` (a signed approval), `by_hand` (`ledger accept`) |
 
 Strict: unknown fields, duplicates, missing fields or values outside their rule fail the file
-(`render` exit 2). Written atomically with mode 0600; never holds a value. Entries are sorted by
-kind, then identity. A `minted` entry that becomes `retired` and later sees a new secret of the
+(`render` exit 2). At most 8 MiB. Written atomically with mode 0600, and only once Mintmark has read
+back the exact bytes: a new ledger that would be too large, or could not be read, is not written and
+the previous one stays. Never holds a value. Entries are never removed to save space, since an absent
+one still stops an older value coming back. Entries are sorted by kind, then identity. A `minted` entry that becomes `retired` and later sees a new secret of the
 same name is replaced by the new one.

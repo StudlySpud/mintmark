@@ -2,7 +2,9 @@ package operator
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/index"
 	"github.com/StudlySpud/mintmark/internal/policy"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 )
@@ -80,13 +83,23 @@ func Move(io *IO, o MoveOptions) int {
 		return report(io, Failed("%s has no .sops.yaml rule for its paths (%v): add one first. Nothing was moved.", o.To, err))
 	}
 
-	srcRel, err := repoRel(abs, o.Source)
-	if err != nil {
-		return report(io, err)
-	}
 	working, err := gitread.WorkingFiles(repo)
 	if err != nil {
 		return report(io, CannotRun("cannot list the repository's files: %v", err))
+	}
+	indexes := indexesIn(working)
+	// The source of a move interrupted at its very end is gone, or a folder left empty.
+	maybeMoved := "An interrupted mintmark move may already have moved it: run "
+	if len(indexes) > 0 {
+		maybeMoved += "mintmark index, then "
+	}
+	maybeMoved += "mintmark verify."
+	srcRel, err := repoRel(abs, o.Source)
+	if err != nil {
+		if _, serr := os.Stat(o.Source); os.IsNotExist(serr) {
+			err = CannotRun("%v\n%s", err, maybeMoved)
+		}
+		return report(io, err)
 	}
 	var srcs []string
 	for _, rel := range working {
@@ -95,7 +108,7 @@ func Move(io *IO, o MoveOptions) int {
 		}
 	}
 	if len(srcs) == 0 {
-		return report(io, CannotRun("%s holds no SOPS-encrypted file. Nothing was moved.", srcRel))
+		return report(io, CannotRun("%s holds no SOPS-encrypted file. Nothing was moved.\n%s", srcRel, maybeMoved))
 	}
 
 	pending, err := pendingRoot(io, abs)
@@ -156,10 +169,10 @@ func Move(io *IO, o MoveOptions) int {
 		}
 		items = append(items, it)
 	}
+	checkMoveDestinations(items, refuse)
 	checkMoveNames(repo, working, items, destSet, refuse)
 	// The secrets indexes after the move, checked before anything moves (F81): a destination
 	// index to create must not nest with another, and each index must be able to list its file.
-	indexes := indexesIn(working)
 	var touched, create []string
 	for _, it := range items {
 		touched = append(touched, it.src.rel, it.dstRel)
@@ -207,18 +220,84 @@ func Move(io *IO, o MoveOptions) int {
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
 		return code
 	}
+	finish := finishMove(touched, after)
+	var moved []string
 	for _, it := range items {
-		if err := moveOne(repo, pending, op, it); err != nil {
-			return report(io, Failed("%s: %v. Run mintmark move again to finish; it carries on from here.", it.src.rel, err))
+		err := moveOne(repo, pending, op, it)
+		var taken *destinationTaken
+		if errors.As(err, &taken) {
+			already := "No file was moved."
+			if len(moved) > 0 {
+				already = "Already moved: " + strings.Join(moved, ", ") + "."
+			}
+			return report(io, Failed("%s: %v, and it was left as it is. %s\nMove or remove %s, then run mintmark move again to finish.",
+				it.src.rel, err, already, it.dstRel))
 		}
-		if err := stepDone(it.src.rel); err != nil {
+		if err == nil {
+			moved = append(moved, it.src.rel)
+			err = stepDone(it.src.rel)
+		}
+		if err != nil {
+			if !slices.ContainsFunc(items, func(it *moveItem) bool { return exists(repo, it.src.rel) }) {
+				return report(io, Failed("%s: %v. Every file was moved; to finish, run %s.", it.src.rel, err, finish))
+			}
 			return report(io, Failed("%s: %v. Run mintmark move again to finish; it carries on from here.", it.src.rel, err))
 		}
 	}
 	if err := refreshIndexes(io, repo, touched, create); err != nil {
-		return report(io, Failed("the files were moved, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", err))
+		return report(io, Failed("the files were moved, but the secrets index was not updated: %v. To finish, run %s.", err, finish))
 	}
 	return ClosingVerify(io, repo, true)
+}
+
+// finishMove is the commands that finish a move once every file is at its destination: running move
+// again cannot, with no source left. touched are the paths moved from and to, indexes the ones
+// there are after the move.
+func finishMove(touched, indexes []string) string {
+	var folders []string
+	for _, p := range touched {
+		ix := index.Owner(p, indexes)
+		if ix == "" {
+			continue
+		}
+		dir := index.Dir(ix)
+		if dir == "" {
+			dir = "."
+		}
+		if dir = repopath.ShellQuote(dir); !slices.Contains(folders, dir) {
+			folders = append(folders, dir)
+		}
+	}
+	if len(folders) == 0 {
+		return "mintmark verify"
+	}
+	return "mintmark index " + strings.Join(folders, " ") + ", then mintmark verify"
+}
+
+// checkMoveDestinations refuses a file whose destination, or a companion's place beside it, is
+// another moved file's: the second would overwrite the first.
+func checkMoveDestinations(items []*moveItem, refuse func(string, string, ...any)) {
+	owner := map[string]*moveItem{}
+	for _, it := range items {
+		for _, suffix := range append([]string{""}, companions...) {
+			if prev, ok := owner[it.dstRel+suffix]; ok {
+				refuse(it.src.rel, "its destination %s is also the destination of %s: move or rename one of them first", it.dstRel, prev.src.rel)
+				break
+			}
+		}
+		for _, suffix := range append([]string{""}, companions...) {
+			if _, ok := owner[it.dstRel+suffix]; !ok {
+				owner[it.dstRel+suffix] = it
+			}
+		}
+	}
+}
+
+// destinationTaken is a file at a destination that was free when the move was planned.
+type destinationTaken struct{ rel string }
+
+func (e *destinationTaken) Error() string {
+	return "a file has appeared at its destination " + e.rel + " since the move was planned"
 }
 
 // moveOne copies, re-keys, re-seals and removes, in that order (research R10).
@@ -227,7 +306,11 @@ func moveOne(repo, pending string, op *operator, it *moveItem) error {
 	dst := filepath.Join(repo, filepath.FromSlash(it.dstRel))
 	// The companions go first and the secret file last, so a destination file found by a later
 	// run has its companions beside it. A later run (it.dst set) still copies any companion
-	// missing at the destination, and never overwrites one it already wrote or re-sealed.
+	// missing at the destination, and never overwrites one it already wrote or re-sealed. A
+	// destination that was free in the plan and is not now is somebody else's file.
+	if it.dst == nil && exists(repo, it.dstRel) {
+		return &destinationTaken{it.dstRel}
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -242,7 +325,11 @@ func moveOne(repo, pending string, op *operator, it *moveItem) error {
 		if err != nil {
 			return err
 		}
-		if err := writeLike(src+suffix, dst+suffix, data); err != nil {
+		err = writeLike(src+suffix, dst+suffix, data, suffix == "")
+		if suffix == "" && errors.Is(err, fs.ErrExist) {
+			return &destinationTaken{it.dstRel}
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -271,13 +358,27 @@ func moveOne(repo, pending string, op *operator, it *moveItem) error {
 	return nil
 }
 
-// writeLike writes data to dst with src's permissions.
-func writeLike(src, dst string, data []byte) error {
+// writeLike writes data to dst with src's permissions; with fresh, only where there is no file.
+func writeLike(src, dst string, data []byte, fresh bool) error {
 	mode := os.FileMode(0o644)
 	if fi, err := os.Stat(src); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	return os.WriteFile(dst, data, mode)
+	if !fresh {
+		return os.WriteFile(dst, data, mode)
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dst) // half a file here would stop the next run
+	}
+	return err
 }
 
 // present lists the companions rel has.

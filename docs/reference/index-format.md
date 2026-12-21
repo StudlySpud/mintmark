@@ -13,7 +13,8 @@ myapp/MYAPP_JWT_SECRET.env.sops 41d0...
   index's folder, at any depth: the path relative to that folder with `/` separators, one space,
   the content hash (for a dotenv file, as a receipt's [content hash](secret-file.md); SHA-256 of the whole file otherwise), LF.
 - Sorted bytewise by path. No header, comments, blank lines or trailing spaces. An empty folder
-  gives an empty file. UTF-8, at most 1 MiB.
+  gives an empty file. UTF-8, at most 1 MiB: a command that would write a larger one fails, says so
+  and leaves the previous index.
 - A file's index is the one in its nearest ancestor folder. An index inside the
   folder of another index fails check 11.
 - Not signed; derived. `mintmark index [<folder> ...]` rewrites it from the files; with no

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/runbook"
 	"path"
 	"slices"
@@ -415,7 +416,7 @@ func (c *checker) deletionFor(b *side) (*ApprovalRef, *Failure) {
 	head := fmt.Sprintf("deletes %s for %s, which is rotation: forbidden: the data it protects becomes unreadable.", b.rc.Name, b.rc.MintedFor)
 	d := c.deletions[p]
 	if d == nil {
-		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change.\n%s", head, b.secretPath(), c.baseRef, p, runbook.See(runbook.DeletingForbidden))
+		return nil, fail(CheckRotation, b.secretPath(), "%s\nIf this is deliberate, the operator approves the deletion: run mintmark accept %s\nagainst %s, and commit %s with this change.\n%s", head, repopath.ShellQuote(b.secretPath()), c.baseRef, p, runbook.See(runbook.DeletingForbidden))
 	}
 	var hash string
 	if b.file != nil {
@@ -423,7 +424,7 @@ func (c *checker) deletionFor(b *side) (*ApprovalRef, *Failure) {
 	}
 	if d.DeletedSHA256 != hash {
 		return nil, fail(CheckRotation, b.secretPath(), "%s\nIts deletion approval %s does not match: its deleted_sha256 is %s, the file's at %s is %s.\n"+
-			"Run mintmark accept %s against %s again, which replaces it.", head, p, d.DeletedSHA256, c.baseRef, orNone(hash), b.secretPath(), c.baseRef)
+			"Run mintmark accept %s against %s again, which replaces it.", head, p, d.DeletedSHA256, c.baseRef, orNone(hash), repopath.ShellQuote(b.secretPath()), c.baseRef)
 	}
 	return &ApprovalRef{Reason: d.Reason, AcceptedBy: d.AcceptedBy, AcceptedAt: d.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil
 }
@@ -458,7 +459,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 	a := c.approvals[n.secretPath()+acceptSuffix]
 	if a == nil {
 		return nil, fail(CheckRotation, n.secretPath(), "%s\nIf this is deliberate, the operator approves it: run mintmark accept %s against\n"+
-			"%s, and commit %s%s with this change.\n%s", head, n.secretPath(), c.baseRef, n.secretPath(), acceptSuffix, runbook.See(runbook.ApprovingRotation))
+			"%s, and commit %s%s with this change.\n%s", head, repopath.ShellQuote(n.secretPath()), c.baseRef, n.secretPath(), acceptSuffix, runbook.See(runbook.ApprovingRotation))
 	}
 	var from, to string
 	if b.file != nil {
@@ -476,7 +477,7 @@ func (c *checker) approvalFor(id [2]string, b, n *side, head string) (*ApprovalR
 		if m.got != m.want {
 			return nil, fail(CheckRotation, n.secretPath(), "%s\nIts approval %s%s does not match this change: its %s is %s, the change's is %s.\n"+
 				"An approval covers exactly one change. If this change is deliberate, run mintmark accept %s\n"+
-				"against %s again, which replaces it.\n%s", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), n.secretPath(), c.baseRef, runbook.See(runbook.ApprovingRotation))
+				"against %s again, which replaces it.\n%s", head, n.secretPath(), acceptSuffix, m.field, m.got, orNone(m.want), repopath.ShellQuote(n.secretPath()), c.baseRef, runbook.See(runbook.ApprovingRotation))
 		}
 	}
 	return &ApprovalRef{Reason: a.Reason, AcceptedBy: a.AcceptedBy, AcceptedAt: a.AcceptedAt.UTC().Format(receipt.TimeLayout)}, nil

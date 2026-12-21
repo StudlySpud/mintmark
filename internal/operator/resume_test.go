@@ -76,13 +76,21 @@ func (r *resumeRepo) mustVerify(t *testing.T) {
 // run runs a command with afterFile failing after the first file when interrupt is set.
 func (r *resumeRepo) run(t *testing.T, interrupt bool, cmd func(*IO) int) (int, string) {
 	t.Helper()
-	calls := 0
-	afterFile = func(string) error {
-		calls++
-		if interrupt && calls == 1 {
+	return r.runHook(t, func(call int) error {
+		if interrupt && call == 1 {
 			return errors.New("interrupted for the test")
 		}
 		return nil
+	}, cmd)
+}
+
+// runHook runs a command that calls after once each file is done, with the count of files so far.
+func (r *resumeRepo) runHook(t *testing.T, after func(call int) error, cmd func(*IO) int) (int, string) {
+	t.Helper()
+	calls := 0
+	afterFile = func(string) error {
+		calls++
+		return after(calls)
 	}
 	t.Cleanup(func() { afterFile = nil })
 	io, out, errb := testIO("", false)
@@ -246,4 +254,138 @@ func mustAbs(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return abs
+}
+
+// moveTo is a move of source to app-host-02.
+func (r *resumeRepo) moveTo(source string) func(*IO) int {
+	return func(io *IO) int {
+		return Move(io, MoveOptions{Repo: r.Dir, Key: r.op.Private, Confirm: ConfirmOptions{Yes: true}, Source: r.Path(source), To: "app-host-02"})
+	}
+}
+
+// indexed runs mintmark index for folders, or for every index there is when none is given.
+func (r *resumeRepo) indexed(t *testing.T, folders ...string) {
+	t.Helper()
+	var abs []string
+	for _, f := range folders {
+		abs = append(abs, r.Path(f))
+	}
+	if code, out := r.run(t, false, func(io *IO) int { return Index(io, IndexOptions{Repo: r.Dir, Folders: abs}) }); code != ExitOK {
+		t.Fatalf("index: exit %d\n%s", code, out)
+	}
+}
+
+// TestMove_FR005_Claims: a path is one item's only, its companions' paths included.
+func TestMove_FR005_Claims(t *testing.T) {
+	item := func(src, dst string) *moveItem { return &moveItem{src: &managed{rel: src}, dstRel: dst} }
+	for name, c := range map[string]struct {
+		items []*moveItem
+		want  int
+	}{
+		"apart":                  {[]*moveItem{item("a/x", "c/x"), item("b/y", "c/y")}, 0},
+		"same path":              {[]*moveItem{item("a/x", "c/x"), item("b/x", "c/x")}, 1},
+		"three on one path":      {[]*moveItem{item("a/x", "c/x"), item("b/x", "c/x"), item("d/x", "c/x")}, 2},
+		"another's seal":         {[]*moveItem{item("a/x", "c/x"), item("b/x.seal", "c/x.seal")}, 1},
+		"another's seal, before": {[]*moveItem{item("b/x.seal", "c/x.seal"), item("a/x", "c/x")}, 1},
+	} {
+		var got []string
+		checkMoveDestinations(c.items, func(rel, format string, a ...any) { got = append(got, rel) })
+		if len(got) != c.want {
+			t.Errorf("%s: refused %v, want %d", name, got, c.want)
+		}
+	}
+}
+
+// TestMove_FR005_DestinationTaken: a file that appears at a destination after the plan was made is
+// never overwritten: the move stops, naming it and the files already moved.
+func TestMove_FR005_DestinationTaken(t *testing.T) {
+	r := newResumeRepo(t)
+	dst := strings.Replace(r.yaml, "app-host-01", "app-host-02", 1)
+	src, seal := string(r.ReadFile(r.yaml)), string(r.ReadFile(r.yaml+".seal"))
+	code, out := r.runHook(t, func(call int) error {
+		if call == 1 {
+			r.WriteFile(dst, []byte("somebody else's\n"))
+			r.WriteFile(dst+".seal", []byte("their seal\n"))
+		}
+		return nil
+	}, r.moveTo("hosts/app-host-01"))
+	if code != ExitFailed || !strings.Contains(out, "Already moved: "+r.minted) || !strings.Contains(out, "Move or remove "+dst) {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	for p, want := range map[string]string{dst: "somebody else's\n", dst + ".seal": "their seal\n", r.yaml: src, r.yaml + ".seal": seal} {
+		if string(r.ReadFile(p)) != want {
+			t.Errorf("%s changed", p)
+		}
+	}
+	os.Remove(r.Path(dst))
+	os.Remove(r.Path(dst + ".seal"))
+	if code, out := r.run(t, false, r.moveTo("hosts/app-host-01")); code != ExitOK {
+		t.Errorf("after clearing it: exit %d\n%s", code, out)
+	}
+}
+
+// TestResume_FR006_NoSourceLeft: a move interrupted once its last source is gone names the commands
+// that finish it, and they do; run again, it says what may have happened.
+func TestResume_FR006_NoSourceLeft(t *testing.T) {
+	single := func(t *testing.T) *resumeRepo {
+		r := newResumeRepo(t)
+		os.Remove(r.Path(r.yaml))
+		os.Remove(r.Path(r.yaml + ".seal"))
+		return r
+	}
+	t.Run("with an index", func(t *testing.T) {
+		r := single(t)
+		r.indexed(t, "hosts/app-host-01/secrets")
+		code, out := r.run(t, true, r.moveTo(r.minted))
+		if code != ExitFailed || strings.Contains(out, "mintmark move again") ||
+			!strings.Contains(out, "mintmark index hosts/app-host-01/secrets hosts/app-host-02/secrets, then mintmark verify") {
+			t.Fatalf("interrupted: exit %d\n%s", code, out)
+		}
+		for _, source := range []string{r.minted, "hosts/app-host-01"} {
+			code, out = r.run(t, false, r.moveTo(source))
+			if code != ExitCannotRun || !strings.Contains(out, "may already have moved it: run mintmark index, then mintmark verify") {
+				t.Errorf("again from %s: exit %d\n%s", source, code, out)
+			}
+		}
+		if v := testkit.Verify(t, r.Dir); v.Code == 0 {
+			t.Error("verify passes before the index is rewritten: this test shows nothing")
+		}
+		r.indexed(t, "hosts/app-host-01/secrets", "hosts/app-host-02/secrets")
+		r.mustVerify(t)
+		if !strings.Contains(string(r.ReadFile("hosts/app-host-02/secrets/mintmark.index")), "myapp/MYAPP_DB_KEY.env.sops ") {
+			t.Error("the destination's index does not list the file")
+		}
+	})
+	t.Run("without an index", func(t *testing.T) {
+		r := single(t)
+		code, out := r.run(t, true, r.moveTo(r.minted))
+		if code != ExitFailed || strings.Contains(out, "mintmark index") || !strings.Contains(out, "mintmark verify") || strings.Contains(out, "mintmark move again") {
+			t.Fatalf("interrupted: exit %d\n%s", code, out)
+		}
+		code, out = r.run(t, false, r.moveTo(r.minted))
+		if code != ExitCannotRun || strings.Contains(out, "mintmark index") || !strings.Contains(out, "may already have moved it: run mintmark verify") {
+			t.Errorf("again: exit %d\n%s", code, out)
+		}
+		r.mustVerify(t)
+	})
+	t.Run("sources left", func(t *testing.T) {
+		r := newResumeRepo(t)
+		if code, out := r.run(t, true, r.moveTo("hosts/app-host-01")); code != ExitFailed || !strings.Contains(out, "Run mintmark move again") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+}
+
+// TestMove_FR005_WriteFresh: a secret file is only ever created at its destination, even if another
+// file appears there at the last moment.
+func TestMove_FR005_WriteFresh(t *testing.T) {
+	dir := t.TempDir()
+	dst := dir + "/there"
+	os.WriteFile(dst, []byte("theirs"), 0o600)
+	if err := writeLike(dir+"/src", dst, []byte("ours"), true); !errors.Is(err, os.ErrExist) {
+		t.Errorf("writeLike: %v", err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "theirs" {
+		t.Error("the file was overwritten")
+	}
 }

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,4 +118,67 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("round trip: %v", err)
 		}
 	})
+}
+
+// TestLedger_FR001_Paths: any clean repository path is read back, for an entry and for a hand
+// acceptance; any other still fails the file.
+func TestLedger_FR001_Paths(t *testing.T) {
+	with := func(p string) *Ledger {
+		l := sample()
+		l.Entries[0].Path = p
+		l.AcceptedByHand[0].Identity = p
+		return l
+	}
+	for _, p := range []string{"hosts/a/mail v2.env.sops", " a", "mail(v2).env.sops", "a,b", "~a", "a+b@c", `a\b`, "a<b>&c", "café/日本.env.sops", strings.Repeat("a", 4096)} {
+		l, err := Parse(with(p).Marshal())
+		if err != nil {
+			t.Errorf("%.40q: %v", p, err)
+		} else if l.Sealed(p) == nil || l.AcceptedByHand[0].Identity != p {
+			t.Errorf("%.40q was not read back as it was", p)
+		}
+	}
+	for _, p := range []string{"", "/a", "a/", "a//b", "a/./b", "a/../b", "a\nb", "a\x7f", strings.Repeat("a", 4097)} {
+		if _, err := Parse(with(p).Marshal()); err == nil {
+			t.Errorf("%.40q: parsed", p)
+		}
+	}
+}
+
+// TestLedger_FR003_WriteReadsBack: a ledger that could not be read back as asked for never
+// replaces the previous one.
+func TestLedger_FR003_WriteReadsBack(t *testing.T) {
+	big := &Ledger{}
+	for i := range 2200 {
+		big.Entries = append(big.Entries, Entry{Kind: KindSealed, Path: fmt.Sprintf("%04d", i) + strings.Repeat("a", 4000), ContentSHA256: h1,
+			SignedAt: t0, NewestSignedAt: t0, Status: StatusAbsent, ChangedAt: t1, How: HowDeployed})
+	}
+	pathed := func(p string) *Ledger { l := sample(); l.Entries[0].Path = p; return l }
+	pending := sample()
+	pending.AcceptedByHand[0].Identity = "a\xffb"
+	for name, c := range map[string]struct {
+		l    *Ledger
+		want string
+	}{
+		"too large":                     {big, "larger than 8 MiB"},
+		"path not UTF-8":                {pathed("a\xffb"), "UTF-8"},
+		"path with a control character": {pathed("a\nb"), "control character"},
+		"identity not UTF-8":            {pending, "UTF-8"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "ledger.json")
+			if err := Write(p, sample()); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(p)
+			if err := Write(p, c.l); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Write: %.200v", err)
+			}
+			if after, _ := os.ReadFile(p); string(after) != string(before) {
+				t.Error("the previous ledger changed")
+			}
+			if ents, _ := os.ReadDir(filepath.Dir(p)); len(ents) != 1 {
+				t.Errorf("left behind: %v", ents)
+			}
+		})
+	}
 }

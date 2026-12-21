@@ -145,7 +145,7 @@ func runLedgerAccept(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if err := a.Commit(); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
+		fmt.Fprintf(stderr, "%s: %v\nnothing was changed\n", fs.Name(), err)
 		return render.ExitCannotRun
 	}
 	fmt.Fprintf(stdout, "Accepted %s by hand at %s: run the deploy (mintmark render) again.\n", r.Identity, a.At().Format("2006-01-02T15:04:05Z"))

@@ -6,12 +6,14 @@ package approval
 
 import (
 	"errors"
-	"regexp"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/StudlySpud/mintmark/internal/manifest"
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 )
 
 // Version is the approval's first line, and Namespace its signature namespace.
@@ -22,9 +24,6 @@ const (
 
 // MaxSize bounds an approval.
 const MaxSize = 8 << 10
-
-// MaxPath bounds the path of a sealed file in an approval.
-const MaxPath = 512
 
 // Fields are an approval's fields (data-model.md Approval). Exactly one identity is set:
 // MintedFor and Name for a minted secret, or Path for a sealed file.
@@ -52,17 +51,19 @@ type Approval struct {
 // Error is a malformed approval.
 type Error = manifest.Error
 
-var pathChars = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-
-// checkPath: 1 to MaxPath bytes of [A-Za-z0-9._/-], segments separated by "/", none empty, "."
-// or "..", so no leading or trailing "/".
-func checkPath(v string) error {
-	if len(v) < 1 || len(v) > MaxPath || !pathChars.MatchString(v) {
-		return errors.New("is not 1 to 512 bytes of letters, digits, '.', '_', '-' and '/'")
+// CheckPath accepts any clean repository path (repopath.Check) but one that starts with a space,
+// which a manifest line cannot hold, or that has an invisible formatting character, such as one that
+// reverses the text after it: the operator reads the path before signing it.
+func CheckPath(v string) error {
+	if err := repopath.Check(v); err != nil {
+		return err
 	}
-	for _, seg := range strings.Split(v, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return errors.New("has an empty, '.' or '..' segment (or a leading or trailing '/')")
+	if v[0] == ' ' {
+		return errors.New("starts with a space")
+	}
+	for _, r := range v {
+		if unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return fmt.Errorf("contains the character U+%04X, which is not allowed", r)
 		}
 	}
 	return nil
@@ -76,7 +77,7 @@ var spec = manifest.Spec{
 	Fields: []manifest.Field{
 		{Key: "minted_for", Check: receipt.CheckHost},
 		{Key: "name", Check: receipt.CheckName},
-		{Key: "path", Check: checkPath},
+		{Key: "path", Check: CheckPath},
 		{Key: "from_sha256", Required: true, Check: receipt.CheckSHA256},
 		{Key: "to_sha256", Required: true, Check: receipt.CheckSHA256},
 		{Key: "reason", Required: true, Check: receipt.CheckComment},
