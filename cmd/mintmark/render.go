@@ -14,6 +14,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/ledger"
 	"github.com/StudlySpud/mintmark/internal/render"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 )
 
 func init() {
@@ -30,9 +31,12 @@ host (--allowed-signers, default /etc/mintmark/allowed_signers; --operator-signe
 /etc/mintmark/operator_signers; never files inside the repository), checks each against the host
 ledger (--ledger, default /var/lib/mintmark/ledger.json), decrypts the dotenv ones with sops,
 which finds the host's age key itself, and writes them as one .env to --out, mode 0600. With
---service, only that service's minted files, plus each --include. Anything wrong writes nothing:
-the previous .env and ledger stay. --init-ledger starts a ledger on a new or rebuilt host.
-Exit status: 0 rendered; 1 refused (a check, the ledger, or a name in two files); 2 could not run.
+--service, only that service's minted files, plus each --include. The ledger is saved first, then
+the .env: anything wrong before that writes nothing, and the previous .env and ledger stay. If only
+the .env cannot be written, the ledger already records the deploy: fix the cause and render the same
+revision again. --init-ledger starts a ledger on a new or rebuilt host.
+Exit status: 0 rendered; 1 refused (a check, the ledger, or a name in two files); 2 could not run,
+or nothing was found for a service or folder this host has never deployed.
 Never prints a value. Runbooks: docs/operator-guide.md, "Deploying with render" and "A deploy was
 refused".`
 
@@ -130,12 +134,24 @@ func runRender(args []string, stdout, stderr io.Writer) int {
 		if res.Failure.Hint != "" {
 			fmt.Fprintf(stderr, "  hint: %s\n", strings.ReplaceAll(res.Failure.Hint, "\n", "\n  "))
 		}
+		if res.LedgerSaved {
+			printLedgerChanges(stdout, res)
+			fmt.Fprintf(stderr, "the ledger was saved and records this deploy, but %s was not written: any previous one is unchanged\n", res.Out)
+			return res.Code
+		}
 		fmt.Fprintln(stderr, "nothing was written: the previous .env and ledger are unchanged")
 		return res.Code
 	}
 	for _, f := range res.Files {
 		fmt.Fprintf(stdout, "  %s  %s  %s\n", f.Path, strings.Join(f.Variables, ","), f.Status)
 	}
+	printLedgerChanges(stdout, res)
+	fmt.Fprintf(stdout, "wrote %s (%d variables)\n", res.Out, res.Variables)
+	return render.ExitOK
+}
+
+// printLedgerChanges prints what a saved ledger marked absent, retired and dropped.
+func printLedgerChanges(stdout io.Writer, res *render.Result) {
 	for _, a := range res.Absent {
 		fmt.Fprintf(stdout, "  %s  gone from the repository (kept in the ledger as absent)\n", a)
 	}
@@ -145,8 +161,6 @@ func runRender(args []string, stdout, stderr io.Writer) int {
 	for _, d := range res.Dropped {
 		fmt.Fprintf(stdout, "  dropped an unused hand acceptance for %s (accepted %s)\n", d.Identity, d.AcceptedAt)
 	}
-	fmt.Fprintf(stdout, "wrote %s (%d variables)\n", res.Out, res.Variables)
-	return render.ExitOK
 }
 
 // checkoutTop is --repo, which must be the top of a Git checkout, or the checkout holding the
@@ -198,12 +212,7 @@ func inCheckout(top, p string) (string, error) {
 // renderScope is --dir, --service and --include as given, each quoted for a shell where needed,
 // ending in a space: the start of the matching ledger accept command.
 func renderScope(dir, service string, include []string) string {
-	q := func(v string) string {
-		if v != "" && strings.Trim(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-") == "" {
-			return v
-		}
-		return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
-	}
+	q := repopath.ShellQuote
 	s := "--dir " + q(dir) + " "
 	if service != "" {
 		s += "--service " + q(service) + " "

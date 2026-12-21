@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/signers"
 )
 
@@ -99,8 +100,7 @@ func bad(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format,
 const timeLayout = "2006-01-02T15:04:05Z"
 
 var (
-	hexHash  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	repoPath = regexp.MustCompile(`^[A-Za-z0-9._+@-]+(/[A-Za-z0-9._+@-]+)*$`)
+	hexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type jsonEntry struct {
@@ -179,7 +179,7 @@ func Parse(data []byte) (*Ledger, error) {
 	}
 	for i, jp := range j.AcceptedByHand {
 		at, err := parseTime("accepted_at", jp.AcceptedAt)
-		if err != nil || jp.Identity == "" || len(jp.Identity) > 512 || !hexHash.MatchString(jp.FromSHA256) || !hexHash.MatchString(jp.ToSHA256) {
+		if err != nil || repopath.Check(jp.Identity) != nil || !hexHash.MatchString(jp.FromSHA256) || !hexHash.MatchString(jp.ToSHA256) {
 			return nil, bad("accepted_by_hand item %d is not an identity, a from_sha256, a to_sha256 and an accepted_at", i+1)
 		}
 		l.AcceptedByHand = append(l.AcceptedByHand, Pending{Identity: jp.Identity, FromSHA256: jp.FromSHA256, ToSHA256: jp.ToSHA256, AcceptedAt: at})
@@ -218,8 +218,8 @@ func parseEntry(je jsonEntry) (Entry, error) {
 	default:
 		return e, bad("has kind %q, not minted or sealed", je.Kind)
 	}
-	if !repoPath.MatchString(je.Path) || len(je.Path) > 1024 || strings.Contains("/"+je.Path+"/", "/../") || strings.Contains("/"+je.Path+"/", "/./") {
-		return e, bad("has a path that is not a clean repository path")
+	if err := repopath.Check(je.Path); err != nil {
+		return e, bad("has a path that is not a clean repository path: it %v", err)
 	}
 	if !hexHash.MatchString(je.ContentSHA256) {
 		return e, bad("has a content_sha256 that is not 64 lowercase hex digits")
@@ -305,9 +305,40 @@ func Load(path string) (*Ledger, error) {
 	return l, nil
 }
 
-// Write replaces the ledger at path atomically, mode 0600.
+// Write replaces the ledger at path atomically, mode 0600, once it has read back what it is about
+// to write: a ledger no render could read would stop every later deploy on the host.
 func Write(path string, l *Ledger) error {
-	return signers.WriteAtomic(path, l.Marshal(), 0o600)
+	data := l.Marshal()
+	if err := readsBack(l, data); err != nil {
+		return err
+	}
+	return signers.WriteAtomic(path, data, 0o600)
+}
+
+// readsBack checks that Parse reads data, l's own bytes, as l.
+func readsBack(l *Ledger, data []byte) error {
+	if len(data) > MaxSize {
+		return bad("would be larger than %d MiB, the most Mintmark reads back (%d entries)", MaxSize>>20, len(l.Entries))
+	}
+	// JSON replaces bytes that are not UTF-8, so a path is checked as it was given.
+	for i := range l.Entries {
+		if err := repopath.Check(l.Entries[i].Path); err != nil {
+			return bad("cannot record the path %q: it %v", l.Entries[i].Path, err)
+		}
+	}
+	for _, p := range l.AcceptedByHand {
+		if err := repopath.Check(p.Identity); err != nil {
+			return bad("cannot record the identity %q: it %v", p.Identity, err)
+		}
+	}
+	got, err := Parse(data)
+	if err != nil {
+		return fmt.Errorf("the new ledger could not be read back: %v", err)
+	}
+	if !bytes.Equal(got.Marshal(), data) {
+		return bad("would not read back as it was written")
+	}
+	return nil
 }
 
 // Minted returns the minted entry named name, or nil.

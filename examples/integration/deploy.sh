@@ -6,8 +6,8 @@
 # deploy user, the one that owns the checkout and runs Docker Compose
 # (docs/install/deploy-host.md). The host must have been set up once, ledger included.
 #
-# It stops at the first failure: if render refuses, nothing is written and the running
-# containers keep their old configuration. The message names what to read.
+# It stops at the first failure: if render fails, the previous .env stays and the running
+# containers keep their old configuration. The message names what to do.
 set -euo pipefail
 
 checkout=/srv/infra                  # the host's checkout of the repository

@@ -443,3 +443,81 @@ func TestAccept_FinalReview_R3_DeletionRemovesLeftover(t *testing.T) {
 		t.Errorf("verify --base: exit %d:\n%s%s", v.Code, v.Stdout, v.Stderr)
 	}
 }
+
+// sealedRollback commits p at the base, then brings an older sealed version of it.
+func (r *sealRepo) sealedRollback(t *testing.T, p string) {
+	t.Helper()
+	at := func(when string) {
+		r.handDotenv(t, p, "SMTP_PASSWORD")
+		testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice", SealedAt: when})
+	}
+	at("2026-12-06T09:10:11Z")
+	r.Commit("base")
+	r.Branch("change")
+	at("2026-12-05T09:10:11Z")
+}
+
+// TestAccept_FR015_AnyPath: a rollback of a sealed file is approved whatever the file is called,
+// and verify --base accepts the approval.
+func TestAccept_FR015_AnyPath(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail v2 (café).env.sops"
+	r.sealedRollback(t, p)
+	if res := r.accept(t, "--reason", "restoring the old password", "--yes", p); res.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if v := testkit.Verify(t, r.Dir, "--base", "main"); v.Code != 0 {
+		t.Errorf("verify --base: exit %d:\n%s", v.Code, v.Stdout)
+	}
+}
+
+// TestAccept_FR015_UnusablePath: a path an approval cannot hold is refused before anything is
+// signed or written.
+func TestAccept_FR015_UnusablePath(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail\u202ev2.env.sops"
+	r.sealedRollback(t, p)
+	res := r.accept(t, "--reason", "x", "--yes", p)
+	if res.code != 2 || !strings.Contains(res.stderr, "U+202E") || !strings.Contains(res.stderr, "Nothing was written") {
+		t.Errorf("exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	if strings.Contains(res.stdout, "Plan:") || r.exists(p+".accept") {
+		t.Errorf("it went on past the path:\n%s", res.stdout)
+	}
+}
+
+// TestHints_FR015_Quoted: every command verify suggests for a path with a space can be pasted.
+func TestHints_FR015_Quoted(t *testing.T) {
+	const dir = "hosts/app-host-01/my app"
+	want := func(t *testing.T, r *sealRepo, cmd string, args ...string) {
+		t.Helper()
+		if v := testkit.Verify(t, r.Dir, args...); v.Code != 1 || !strings.Contains(string(v.Stdout)+string(v.Stderr), cmd) {
+			t.Errorf("exit %d, want %q:\n%s%s", v.Code, cmd, v.Stdout, v.Stderr)
+		}
+	}
+	t.Run("seal", func(t *testing.T) {
+		r := newSealRepo(t)
+		r.handDotenv(t, dir+"/mail.env.sops", "SMTP_PASSWORD")
+		want(t, r, "mintmark seal '"+dir+"/mail.env.sops'")
+	})
+	t.Run("index", func(t *testing.T) {
+		r := newSealRepo(t)
+		r.handDotenv(t, dir+"/mail.env.sops", "SMTP_PASSWORD")
+		testkit.Seal(t, r.Repo, dir+"/mail.env.sops", r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+		r.WriteFile(dir+"/mintmark.index", nil)
+		want(t, r, "mintmark index '"+dir+"'")
+	})
+	t.Run("accept", func(t *testing.T) {
+		r := newSealRepo(t)
+		p := dir + "/MYAPP_DATA_KEY.env.sops"
+		mint := func(at string) {
+			testkit.Encrypt(t, r.Repo, p, "MYAPP_DATA_KEY", testkit.Canary("data"))
+			testkit.Mint(t, r.Repo, p, r.mintKey, testkit.Fields{Rotation: "forbidden", MintedAt: at})
+		}
+		mint("2026-12-03T04:05:06Z")
+		r.Commit("base")
+		r.Branch("change")
+		mint("2026-12-08T01:02:03Z")
+		want(t, r, "mintmark accept '"+p+"'", "--base", "main")
+	})
+}

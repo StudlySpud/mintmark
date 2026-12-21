@@ -30,7 +30,7 @@ followed by the common fields:
 
 | # | Key | Value |
 |---|---|---|
-| 1 | `path` | the file's path from the repository root: 1 to 512 bytes of `[A-Za-z0-9._/-]`, segments separated by `/`, no empty, `.` or `..` segment, no leading `/` |
+| 1 | `path` | the file's path from the repository root: 1 to 4096 bytes of UTF-8 with no control character, segments separated by `/`, no empty, `.` or `..` segment, no leading `/` or space, and no invisible format character (such as one that reverses the text after it). `mintmark accept` refuses any other path before signing |
 
 **Common, after the identity**
 

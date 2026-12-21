@@ -11,6 +11,7 @@ import (
 
 	"github.com/StudlySpud/mintmark/internal/envsafe"
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/seal"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
@@ -101,7 +102,7 @@ func Edit(io *IO, o EditOptions) int {
 		c.refusal = composeUnsafe(repo, rel)
 	}
 	if c.refusal != "" {
-		fmt.Fprintf(io.Stderr, "%s was written by sops but not sealed: %s.\nFix it (mintmark edit %s again), then it is sealed.\n", rel, c.refusal, rel)
+		fmt.Fprintf(io.Stderr, "%s was written by sops but not sealed: %s.\nFix it (mintmark edit %s again), then it is sealed.\n", rel, c.refusal, repopath.ShellQuote(rel))
 		return ExitFailed
 	}
 	if err := op.reseal(repo, rel); err != nil {

@@ -43,7 +43,19 @@ mintmark render --dir <folder> --out <file>
    approval beside a file in scope and every deletion approval in the repository. Failure: exit 1.
 4. Scope: without `--service`, every dotenv secret file under `--dir`; with it, the minted
    files under `--dir` whose receipt (or minted-file seal) names that service, plus each
-   `--include` (which must be a sealed dotenv secret file).
+   `--include` (which must be a sealed dotenv secret file). Then:
+   - Nothing in scope, and no ledger entry, whatever its status, for the folder (with `--service`, for
+     that service in it): exit 2, check `scope`. This is what a misspelled `--service` or a wrong
+     `--dir` looks like. The message names the service and those with minted files there. An app with no
+     secrets needs no `render` in its deploy.
+   - Nothing in scope, but the ledger has such an entry: the last secret was removed. Goes on, and
+     writes an empty `.env`.
+   - Only `--include` files in scope, and no minted file of the service: goes on, with a note that says
+     so and names the services that have minted files there. A service whose secrets are all
+     hand-written deploys this way every time. **A misspelled `--service` with `--include` looks the
+     same**: its `.env` lacks the service's minted secrets, and the note is the only sign.
+   - A file whose path the ledger cannot record ([ledger-format.md](ledger-format.md)): exit 2, check
+     `ledger`, naming the file.
 5. Ledger rules for the secrets in scope. Refusal: exit 1, naming the secret,
    the rule, both content hashes, and the ways through (an approval: `mintmark accept <file>` on
    the operator's workstation; break glass: `mintmark ledger accept` with the refused render's
@@ -55,11 +67,15 @@ mintmark render --dir <folder> --out <file>
    at either end, a space or tab before `#`): exit 1, check `compose-value`, naming the variable
    and the reason, never the value.
 7. Refuse a name defined in two files (exit 1, both files named).
-8. Write the ledger; then write `--out` atomically, mode 0600; release the lock; exit 0.
+8. Write the ledger, once it has been read back (one that would be too large or unreadable: exit 2,
+   check `ledger`, nothing written); then write `--out` atomically, mode 0600; release the lock; exit 0.
 
 Nothing is written before step 8; a failure before it leaves the previous `.env` and ledger as
 they were. The ledger goes first so that a failure between the two writes leaves the ledger ahead
 of the host (the worst case is an extra refusal later), never a change the ledger did not see.
+When only the `.env` cannot be written (exit 2, check `out`), the ledger already records the deploy and
+any previous `.env` is unchanged: fix the cause and render the **same revision** again. An earlier
+revision may be refused as a rollback, since the ledger has seen the newer one.
 The `.env` is owned by the user running `render`, so run it as the user that runs Compose.
 
 ## Exit status
@@ -68,7 +84,7 @@ The `.env` is owned by the user running `render`, so run it as the user that run
 |---|---|
 | 0 | Rendered |
 | 1 | Refused: something in the repository failed a check, the ledger, or the duplicate rule |
-| 2 | Could not run: arguments, tools, pinned files, ledger missing or unreadable, lock timeout, `sops` could not decrypt |
+| 2 | Could not run: arguments, tools, pinned files, ledger missing or unreadable, lock timeout, `sops` could not decrypt, nothing found for a service or folder this host has never deployed, the ledger or `.env` could not be written |
 
 ## Output
 
@@ -79,9 +95,15 @@ entry this run retired ("<NAME>  retired by its deletion approval: the name is f
 per unused acceptance by hand it dropped (see below), then
 `wrote <out> (<n> variables)`. `--json`: `{"result":"rendered"|"refused"|"error","out":...,
 "files":[...],"retired":[...],"dropped_acceptances":[{"identity":...,"accepted_at":...}],
-"failure":null|{"check":...,"path":...,"detail":...,"hint":...}}`. A render that fails saves
-nothing, so its `retired` and `dropped_acceptances` are empty, except when only the `.env` could
-not be written: the ledger is saved then, and they say what it records.
+"failure":null|{"check":...,"path":...,"detail":...,"hint":...},"notes":[...],"ledger_saved":true|false}`.
+`notes` are the notes text output prints on standard error, `[]` when there are none. `ledger_saved` is
+whether this run saved the ledger.
+
+A render that fails saves nothing, so its `retired` and `dropped_acceptances` are empty, and text ends
+with "nothing was written: the previous .env and ledger are unchanged". The one exception is when only
+the `.env` could not be written: the ledger is saved then (`"result":"error","ledger_saved":true`),
+`retired` and `dropped_acceptances` say what it records, and text prints those lines and ends with "the
+ledger was saved and records this deploy, but `<out>` was not written: any previous one is unchanged".
 
 ### Unused acceptances by hand are dropped
 

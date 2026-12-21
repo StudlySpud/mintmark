@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/StudlySpud/mintmark/internal/receipt"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 )
 
 // Secret is one verified secret file as the ledger rules see it (research R9).
@@ -233,10 +234,10 @@ func (l *Ledger) takePending(identity, from, to string) bool {
 func (r *Refusal) Hint(scope string) string {
 	var ways []string
 	if r.Approvable {
-		ways = append(ways, "on the operator's workstation: mintmark accept "+r.Path+", and commit the approval beside the file")
+		ways = append(ways, "on the operator's workstation: mintmark accept "+repopath.ShellQuote(r.Path)+", and commit the approval beside the file")
 	}
 	if r.ByHand {
-		ways = append(ways, "break glass, on this host, as the deploy user: mintmark ledger accept "+scope+r.Identity+", then deploy again")
+		ways = append(ways, "break glass, on this host, as the deploy user: mintmark ledger accept "+scope+repopath.ShellQuote(r.Identity)+", then deploy again")
 	}
 	return "the ledger holds " + r.From + ", this deploy brings " + r.To + ".\nIf this is deliberate: " + strings.Join(ways, ";\nor ") + ".\n" + runbook.See(runbook.ADeployWasRefused)
 }

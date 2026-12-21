@@ -69,7 +69,8 @@ mintmark token revoke <id> | --all [--yes] [--data-dir <dir>]
 `expires` is `null` for `--no-expiry`; `revoked` a time or `null`. Parsed strictly (unknown
 fields, duplicate keys or ids or names fail: the minter is then not ready and the commands refuse,
 never rewriting a file they cannot read). A `tokens.json` or `token-usage.json` writable by group
-or others is refused the same way. Recovery: operator guide, "Recovering an unreadable token
+or others is refused the same way. A change that would make `tokens.json` larger than 8 MiB, or
+`token-usage.json` larger than 4 MiB, fails and leaves the file as it was. Recovery: operator guide, "Recovering an unreadable token
 store".
 
 Id: `tok_` + 22 characters from `[A-Za-z0-9]` (131 random bits, so no id ever repeats, even after a token store is lost and started again), unique. Secret: 32 bytes from `crypto/rand`,

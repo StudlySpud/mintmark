@@ -311,6 +311,9 @@ func (r *Repo) Write(indexPath string) (bool, error) {
 	if old != nil && bytes.Equal(old, data) {
 		return false, nil
 	}
+	if _, err := Parse(data); err != nil { // an index nothing could read would fail every verify
+		return false, fmt.Errorf("%s was not written: the new index %v", indexPath, err)
+	}
 	return true, writeAtomic(abs, data)
 }
 

@@ -68,6 +68,12 @@ func Accept(io *IO, o AcceptOptions) int {
 		return report(io, err)
 	}
 
+	if fields.Sealed() {
+		if err := approval.CheckPath(fields.Path); err != nil {
+			return report(io, CannotRun("an approval cannot name %q: its path %v. Rename the file first. Nothing was written.", fields.Path, err))
+		}
+	}
+
 	op, err := loadOperator(io, repo, o.Key, o.OperatorSigners)
 	if err != nil {
 		return report(io, err)
@@ -116,7 +122,11 @@ func Accept(io *IO, o AcceptOptions) int {
 	if err != nil {
 		return report(io, Failed("%s: %v; the approval was not written", rel, err))
 	}
-	if err := signers.WriteAtomic(filepath.Join(repo, filepath.FromSlash(rel))+approvalSuffix, approval.Assemble(m, sig), 0o644); err != nil {
+	signed := approval.Assemble(m, sig)
+	if _, err := approval.Parse(signed); err != nil {
+		return report(io, Failed("%s: the approval could not be read back (%v); it was not written", rel, err))
+	}
+	if err := signers.WriteAtomic(filepath.Join(repo, filepath.FromSlash(rel))+approvalSuffix, signed, 0o644); err != nil {
 		return report(io, Failed("writing %s%s: %v", rel, approvalSuffix, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s%s\n", rel, approvalSuffix)

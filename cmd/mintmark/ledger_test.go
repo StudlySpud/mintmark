@@ -503,3 +503,48 @@ func TestRender_Issue40_UnusedHandAcceptanceDropped(t *testing.T) {
 		}
 	})
 }
+
+// TestLedger_FR004_AcceptFull: an acceptance that would make the ledger too large to read back is
+// refused, and the ledger stays as it was.
+func TestLedger_FR004_AcceptFull(t *testing.T) {
+	const name = "MYAPP_DATA_KEY"
+	e := newRenderHost(t)
+	e.mint(t, "myapp", name, "forbidden")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	e.fillLedger(t)
+	e.mint(t, "myapp", name, "forbidden")
+	unchanged := e.before(t)
+	res := e.ledgerCmd(t, "accept", "--yes", name)
+	if res.Code != 2 || !strings.Contains(string(res.Stderr), "larger than 8 MiB") || !strings.Contains(string(res.Stderr), "nothing was changed") {
+		t.Errorf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	unchanged("full")
+}
+
+// TestLedger_FR015_HintPasted: the command a refusal suggests for a sealed file with a space in its
+// name is quoted, and it works.
+func TestLedger_FR015_HintPasted(t *testing.T) {
+	e := newRenderHost(t)
+	p := renderDir + "/mail v2.env.sops"
+	seal := func(at string) {
+		testkit.EncryptLines(t, e.r, p, "SMTP_PASSWORD="+testkit.Canary("smtp"))
+		testkit.Seal(t, e.r, p, e.op.Signer(), testkit.SealFields{SealedAt: at})
+	}
+	seal("2026-12-06T09:10:11Z")
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	seal("2026-12-05T09:10:11Z")
+	res := e.render(t)
+	if out := string(res.Stderr); res.Code != 1 || !strings.Contains(out, "mintmark accept '"+p+"'") || !strings.Contains(out, "mintmark ledger accept --dir "+renderDir+" '"+p+"'") {
+		t.Fatalf("exit %d\n%s", res.Code, res.Stderr)
+	}
+	if res := e.ledgerCmd(t, "accept", "--yes", p); res.Code != 0 {
+		t.Fatalf("accept: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if res := e.render(t); res.Code != 0 {
+		t.Errorf("after accept: exit %d\n%s", res.Code, res.Stderr)
+	}
+}

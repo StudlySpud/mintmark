@@ -11,6 +11,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/policy"
 	"github.com/StudlySpud/mintmark/internal/recipient"
+	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/status"
@@ -128,7 +129,7 @@ func Rekey(io *IO, o RekeyOptions) int {
 			copy, err := loadPending(pending, rel)
 			if err != nil || copy == nil || sha256Hex(copy) != m.seal.ContentSHA256 || !sopsfile.SameExceptRecipients(rel, copy, m.data) {
 				refusals = append(refusals, fmt.Sprintf("%s: its seal does not match it, and there is no pending re-key copy showing it is the\n"+
-					"  sealed file with new recipients. Inspect it; if it is right, seal it again with mintmark seal %s", rel, rel))
+					"  sealed file with new recipients. Inspect it; if it is right, seal it again with mintmark seal %s", rel, repopath.ShellQuote(rel)))
 				continue
 			}
 			t.resume = true

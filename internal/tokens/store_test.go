@@ -1,6 +1,8 @@
 package tokens
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -294,5 +296,58 @@ func TestCache_RereadsOnChange(t *testing.T) {
 	}
 	if s, err = c.Get(); err != nil || len(s.Tokens) != 2 {
 		t.Fatalf("after the store was fixed: %v; want it read again", err)
+	}
+}
+
+// TestStore_FR016_TooLarge: a store or usage record that could not be read again is not written.
+func TestStore_FR016_TooLarge(t *testing.T) {
+	dir := t.TempDir()
+	id := func(i int) string { return fmt.Sprintf("tok_%022d", i) }
+	hosts := make([]string, 60)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("app-host-%02d-%s", i, strings.Repeat("a", 40))
+	}
+	add := func(from, n int) error {
+		return Update(dir, func(s *Store) error {
+			for i := from; i < from+n; i++ {
+				sum := sha256.Sum256([]byte(id(i)))
+				s.Tokens = append(s.Tokens, Token{ID: id(i), Name: fmt.Sprintf("t%d", i), SHA256: hex.EncodeToString(sum[:]), Hosts: hosts, Created: Time(time.Now())})
+			}
+			return nil
+		})
+	}
+	if err := add(0, 1); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, StoreFile))
+	if err := add(1, 3000); err == nil || !strings.Contains(err.Error(), "larger than 8 MiB") {
+		t.Errorf("Update: %v", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, StoreFile)); string(after) != string(before) {
+		t.Error("the store changed")
+	}
+	if s, err := Read(dir); err != nil || len(s.Tokens) != 1 {
+		t.Errorf("the store cannot be read: %v", err)
+	}
+
+	at := time.Date(2026, 12, 14, 2, 0, 0, 0, time.UTC)
+	if err := RecordUsage(dir, Usage{id(0): at}); err != nil {
+		t.Fatal(err)
+	}
+	seen := Usage{}
+	for i := range 85000 {
+		seen[id(i)] = at.Add(time.Hour)
+	}
+	if err := RecordUsage(dir, seen); err == nil || !strings.Contains(err.Error(), "larger than 4 MiB") {
+		t.Errorf("RecordUsage: %v", err)
+	}
+	if u, err := ReadUsage(dir); err != nil || len(u) != 1 || !u[id(0)].Equal(at) {
+		t.Errorf("the usage record changed or cannot be read: %d, %v", len(u), err)
+	}
+	if err := RecordUsage(dir, Usage{"not an id": at}); err == nil {
+		t.Error("RecordUsage wrote an id it cannot read back")
+	}
+	if _, err := ReadUsage(dir); err != nil {
+		t.Errorf("the usage record cannot be read: %v", err)
 	}
 }

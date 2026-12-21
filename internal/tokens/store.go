@@ -441,7 +441,7 @@ func Update(dir string, change func(*Store) error) error {
 	if err := change(s); err != nil {
 		return err
 	}
-	return signers.WriteAtomic(filepath.Join(dir, StoreFile), s.Marshal(), 0o600)
+	return replace(filepath.Join(dir, StoreFile), s.Marshal(), maxStoreSize, func(b []byte) error { _, err := Parse(b); return err })
 }
 
 // Usage is token-usage.json: the last time each token id authenticated (data-model.md
@@ -532,7 +532,19 @@ func RecordUsage(dir string, seen Usage) error {
 			u[id] = t
 		}
 	}
-	return signers.WriteAtomic(filepath.Join(dir, UsageFile), u.marshal(), 0o600)
+	return replace(filepath.Join(dir, UsageFile), u.marshal(), maxUsageSize, func(b []byte) error { _, err := parseUsage(b); return err })
+}
+
+// replace writes data to path atomically, mode 0600, once it is known to be readable again: at most
+// max bytes, and accepted by parse.
+func replace(path string, data []byte, max int, parse func([]byte) error) error {
+	if len(data) > max {
+		return fmt.Errorf("%s would be larger than %d MiB, the most Mintmark reads back; it was not changed", path, max>>20)
+	}
+	if err := parse(data); err != nil {
+		return fmt.Errorf("%s would not read back (%v); it was not changed", path, err)
+	}
+	return signers.WriteAtomic(path, data, 0o600)
 }
 
 // Cache is the minter's view of tokens.json: reread whenever the file's size, modification

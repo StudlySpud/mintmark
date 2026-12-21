@@ -53,6 +53,10 @@ its own message (`docs/operator-guide.md, "<runbook>"`).
 - `compose-value`, a hand-written value Docker Compose would change:
   [Editing a hand-written secret](#editing-a-hand-written-secret).
 - An `--out` or temporary file Git would commit: [Deploying with render](#deploying-with-render).
+- "no secret file here belongs to the service", or "this folder holds no dotenv secret file": check the
+  spelling of `--service` and `--dir`: [Deploying with render](#deploying-with-render).
+- "the ledger was saved and records this deploy, but": the `.env` could not be written. Fix the cause (a
+  full disk, the folder's permissions), then deploy the same revision again, not an earlier one.
 - The host has a new age key: [Rebuilding a host](#rebuilding-a-host).
 
 **Minting failed (`mintmark mint`, or the API)**
@@ -330,6 +334,10 @@ minted files go in; add a hand-written file with `--include hosts/app-host-01/.e
 anything is wrong it writes nothing, exits non-zero, and the running containers keep their old
 configuration: see [A deploy was refused](#a-deploy-was-refused).
 
+- **Check the service's name.** `render` stops when it finds nothing for a service this host has never
+  deployed. With `--include` it goes on and prints "note: no minted file here belongs to the service":
+  normal when all of that app's secrets are hand-written, otherwise a misspelled `--service`, and the
+  `.env` lacks its minted secrets. An app with no secrets needs no `render` in its deploy.
 - **One folder per app.** Give each app its own `--out`, so each `.env` holds only that app's
   secrets.
 - **Run `render` as the same user as Compose.** The `.env` belongs to whoever runs `render`, with
@@ -1091,12 +1099,13 @@ mintmark move hosts/app-host-01/secrets/myapp --to app-host-02
 Each file goes to the path the policy's path template gives for the new host, with its receipt,
 seal or approval unchanged, re-keyed for the new host; sealed files that are not dotenv are
 re-sealed. It lists every file and its `rotation: forbidden` secrets. It refuses, changing
-nothing, a name the target host already has, a host missing from the policy or `.sops.yaml`, or a
-target path that already holds a different file.
+nothing, a name the target host already has, a host missing from the policy or `.sops.yaml`, a
+target path that already holds a different file, or two files that would land on the same path.
 
 Commit the moved files together with the compose changes, in one commit. **CI** lists
 them as `moved`. **If it fails halfway:** run the same command again; it copies, re-keys,
-re-seals and only then removes each source.
+re-seals and only then removes each source. If every source is already gone, the message names the
+commands that finish it instead: `mintmark index`, then `mintmark verify`.
 
 ## Approving a forbidden rotation
 
