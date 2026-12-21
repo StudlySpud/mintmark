@@ -6,6 +6,8 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
 ### Fixed
 
 - `mintmark move` refuses a move that would put two files on one path (one was lost, and `verify` passed), and never overwrites a file that appears at a destination while it runs.
