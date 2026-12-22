@@ -501,22 +501,42 @@ func TestRender_Rereview9b_M1_RelativeOut(t *testing.T) {
 }
 
 // TestRender_FinalReview_J1_ComposeUnsafe: a sealed file whose value Docker Compose would change
-// (here a $) is refused by render as a backstop, writing nothing, naming the variable and why,
+// (here $$) is refused by render as a backstop, writing nothing, naming the variable and why,
 // never the value.
 func TestRender_FinalReview_J1_ComposeUnsafe(t *testing.T) {
 	e := newRenderHost(t)
 	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
 	p := renderDir + "/.env.sops"
 	// EncryptAs takes any plaintext; the value still holds a canary for the leak checks.
-	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("SMTP_PASSWORD="+testkit.Canary("dollar")+"$word\n"))
+	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("SMTP_PASSWORD="+testkit.Canary("dollar")+"$$word\n"))
 	testkit.Seal(t, e.r, p, e.op.Signer(), testkit.SealFields{})
 	res := e.render(t, "--init-ledger")
 	out := string(res.Stderr)
-	if res.Code != 1 || !strings.Contains(out, "SMTP_PASSWORD") || !strings.Contains(out, "has a $") || !strings.Contains(out, "mintmark edit") {
-		t.Fatalf("exit %d, want 1 naming SMTP_PASSWORD and the $\n%s", res.Code, out)
+	if res.Code != 1 || !strings.Contains(out, "SMTP_PASSWORD") || !strings.Contains(out, "has $$") || !strings.Contains(out, "mintmark edit") {
+		t.Fatalf("exit %d, want 1 naming SMTP_PASSWORD and the $$\n%s", res.Code, out)
 	}
 	if _, err := os.Stat(e.out); err == nil {
 		t.Error("a .env was written")
+	}
+}
+
+// TestRender_DollarQuoted: a value with a $, such as a password hash, is written in single quotes,
+// which Docker Compose reads back unchanged; the other values are written as they are.
+func TestRender_DollarQuoted(t *testing.T) {
+	e := newRenderHost(t)
+	p := renderDir + "/.env.sops"
+	hash, plain := "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$"+testkit.Canary("hash"), testkit.Canary("plain")
+	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("APP_HASH="+hash+"\nAPP_KEY="+plain+"\n"))
+	testkit.Seal(t, e.r, p, e.op.Signer(), testkit.SealFields{})
+	if res := e.render(t, "--init-ledger"); res.Code != 0 {
+		t.Fatalf("exit %d, want 0\n%s", res.Code, res.Stderr)
+	}
+	b, err := os.ReadFile(e.out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "APP_HASH='"+hash+"'\nAPP_KEY="+plain+"\n" {
+		t.Error("the .env does not hold the hash in single quotes and the other value as it is")
 	}
 }
 
@@ -865,7 +885,7 @@ func TestRender_FR011_OutFails(t *testing.T) {
 func TestRender_FR015_EditHint(t *testing.T) {
 	e := newRenderHost(t)
 	p := renderDir + "/mail v2.env.sops"
-	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("SMTP_PASSWORD="+testkit.Canary("smtp")+"$word\n"))
+	testkit.EncryptAs(t, e.r, p, "dotenv", []byte("SMTP_PASSWORD="+testkit.Canary("smtp")+"$$word\n"))
 	testkit.Seal(t, e.r, p, e.op.Signer(), testkit.SealFields{})
 	if res := e.render(t, "--init-ledger"); res.Code != 1 || !strings.Contains(string(res.Stderr), "mintmark edit '"+p+"' on") {
 		t.Errorf("exit %d\n%s", res.Code, res.Stderr)

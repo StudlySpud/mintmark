@@ -259,7 +259,7 @@ func Render(ctx context.Context, o Options) *Result {
 	// host, which can only cause an extra refusal later, never let a change past the ledger.
 	var env []byte
 	for _, l := range lines {
-		env = append(append(env, l...), '\n')
+		env = envsafe.AppendLine(env, l)
 	}
 	defer clear(env)
 	if err := ledger.Write(o.Ledger, &next); err != nil {

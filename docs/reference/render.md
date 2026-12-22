@@ -63,8 +63,9 @@ mintmark render --dir <folder> --out <file>
 6. Decrypt each file in scope: the bytes step 3 verified go to `sops` on standard
    input (the path only as `--filename-override=<path>`), so a file changed on disk after verify
    never reaches the `.env`. `sops` failure: exit 2 with the file and `sops`'s filtered message.
-   A value Docker Compose would change (a `$`, a `\n` (stored by `sops` as a line break), a quote at its start, a space or tab
-   at either end, a space or tab before `#`): exit 1, check `compose-value`, naming the variable
+   A value Docker Compose would change, even in the form step 8 writes (a `\n` (stored by `sops` as a
+   line break), a quote at its start, a space or tab at either end, a space or tab before `#`, a `$` in
+   a value that also holds `'` or ends with `\`), or whose meaning is ambiguous (`$$`, `${`): exit 1, check `compose-value`, naming the variable
    and the reason, never the value.
 7. Refuse a name defined in two files (exit 1, both files named).
 8. Write the ledger, once it has been read back (one that would be too large or unreadable: exit 2,
@@ -76,6 +77,12 @@ of the host (the worst case is an extra refusal later), never a change the ledge
 When only the `.env` cannot be written (exit 2, check `out`), the ledger already records the deploy and
 any previous `.env` is unchanged: fix the cause and render the **same revision** again. An earlier
 revision may be refused as a rollback, since the ledger has seen the newer one.
+
+Each line of the `.env` is `NAME=value`, the value exactly as `sops` prints it, except that a value
+holding a `$` is written in single quotes, `NAME='value'`, where Docker Compose takes the `$`
+literally. The `.env` is for Compose: a reader that keeps the quotes, such as `docker run --env-file`,
+would pass them to the app.
+
 The `.env` is owned by the user running `render`, so run it as the user that runs Compose.
 
 ## Exit status

@@ -6,6 +6,12 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
+### Fixed
+
+- A hand-written value may hold a `$`, as every Argon2 or bcrypt password hash does: `render` writes it in single quotes, so Docker Compose passes it on unchanged, and `edit` seals it. Still refused: `$$` and `${`, whose meaning would be ambiguous, and a `$` in a value that also holds a single quote or ends with a backslash. Update every deploy host before sealing such a value: an older `render` refuses it.
+
 ## [0.1.3] - 2026-12-22
 
 ### Security

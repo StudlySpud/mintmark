@@ -172,12 +172,13 @@ that, CI checks everything against the keys the base branch holds.
 
    ```bash
    sops decrypt --input-type dotenv --output-type dotenv hosts/app-host-01/.env.sops \
-     | grep -E '\$|\\n|=["'\'']|=[[:space:]]|[[:space:]]$|[[:space:]]#' | cut -d= -f1
+     | grep -E '\$[${]|\$.*'\''|'\''.*\$|\$.*\\$|\\n|=["'\'']|=[[:space:]]|[[:space:]]$|[[:space:]]#' | cut -d= -f1
    ```
 
    No output means the file is fine. For each name printed, change the value with
-   `mintmark edit` (which checks it again) before sealing. A value written as `$$` today, to
-   mean one `$`, is printed too: give that secret a new value without `$`.
+   `mintmark edit` (which checks it again) before sealing. A value written for
+   Compose today, in quotes or with `$$` to mean one `$`, is printed too: write it plainly,
+   without the quotes and with one `$`, and `render` adds the quotes it needs.
 
 5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
    (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
@@ -582,8 +583,8 @@ mintmark edit hosts/app-host-01/.env.sops
 It runs `sops edit` on your terminal (only `sops` shows you the plaintext), then checks the file
 as `seal` would and seals it again. For a dotenv file it also has `sops` decrypt it once, in
 memory, to check that Docker Compose will pass each value on unchanged, and refuses to seal a
-value that holds a `$`, a `\n`, a quote at its start, a space or tab at either end, or a
-space or tab before `#`. The message names the variable and the reason, never the value: change
+value that Compose would change even so, such as one with a quote at its start or a space at
+either end. A `$` is fine, as in a password hash: `render` writes that value in single quotes. The message names the variable and the reason, never the value: change
 the password, or pick one without those characters (see
 [Choosing a hand-written value](#choosing-a-hand-written-value)). Closing the editor without changes
 changes nothing. A new path is created with the recipients `.sops.yaml` gives it. Minted files
@@ -598,16 +599,19 @@ a plaintext value, a value Docker Compose would change), fix the file with `mint
 ### Choosing a hand-written value
 
 Docker Compose reads the `.env` that `render` writes and changes some values on the way to the
-app: it reads `$` as the start of another variable's name (and `$$` as one `$`), removes a quote
-at the start of a value and spaces at either end, and ends the value at a space followed by `#`.
-The app would then get a different password from the one you typed, with no error. So `edit`
-refuses to seal such a value, and `render` refuses to deploy one. Two more are refused to be
-safe, though Compose leaves them alone: a tab before `#`, and `\n` typed as a backslash then
-`n`, which `sops` stores as a line break.
+app: it reads `$` as the start of another variable's name, removes a quote at the start of a value
+and spaces at either end, and ends the value at a space followed by `#`. The app would then get a
+different password from the one you typed, with no error.
+
+A `$` is handled for you: `render` writes that value in single quotes, so Compose passes it on
+unchanged. Type the value plainly, with no quotes and no doubled `$`. The rest, `edit` refuses to
+seal and `render` refuses to deploy. Two more are refused to be safe, though Compose leaves them
+alone: a tab before `#`, and `\n` typed as a backslash then `n`, which `sops` stores as a line break.
 
 | Accepted anywhere in the value | Refused |
 |---|---|
-| Letters, digits | `$`, anywhere |
+| Letters, digits | `$$` or `${`, which a plain `.env` gives another meaning |
+| `$`, except as on the right | `$` in a value that also holds `'`, or that ends with `\` |
 | `- _ . , : ; ! ? @ % ^ & * + = ~ / \ \| < > ( ) [ ] { } ` and backticks | `\n` (a backslash then `n`), or a line break |
 | `'` and `"` after the first character | `'` or `"` as the first character |
 | `#`, unless a space or tab comes just before it | A space or tab before `#` |
@@ -616,12 +620,16 @@ safe, though Compose leaves them alone: a tab before `#`, and `\n` typed as a ba
 **Passwords from a password manager.** Most generators cannot leave out one symbol, so the
 simplest safe setting is **letters and digits only, 32 characters long**. That is about 190 bits,
 far more than any attacker can guess, and longer than a 20-character password with symbols. If
-a service insists on a symbol, keep symbols on and generate again whenever the result contains a
-`$`, starts with a quote, or contains a space. A passphrase (several random words) is fine,
-with spaces or `-` between the words, as long as no word starts with `#`.
+a service insists on a symbol, keep symbols on and generate again whenever the result is
+refused. A passphrase (several random words) is fine, with spaces or `-` between the words, as
+long as no word starts with `#`.
 
-**A value you cannot choose** (a vendor's API key that contains `$`): ask the vendor for a new
-one. There is no escape that both Compose and the app read the same way.
+**A password hash** (Argon2, bcrypt) always holds `$`: paste it as the tool printed it, for example
+`APP_PASSWORD_HASH=$argon2id$v=19$...`. If the app's own instructions say to quote it or double each `$`
+for Docker Compose, do not: `render` does that part.
+
+**A value you cannot choose** that is refused (a vendor's API key that starts with a quote, say): ask
+the vendor for a new one.
 
 ## Adding or retiring an operator key
 
