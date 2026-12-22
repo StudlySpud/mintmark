@@ -47,7 +47,7 @@ and refuses it unless both checks pass:
 ```bash
 #!/bin/bash
 set -euo pipefail
-VERSION=0.1.2                                   # pinned: change it on purpose
+VERSION=0.1.3                                   # pinned: change it on purpose
 ARCH=$(dpkg --print-architecture)               # amd64 or arm64
 FILE="mintmark_${VERSION}_linux_${ARCH}.tar.gz"
 BASE="https://github.com/StudlySpud/mintmark/releases/download/v$VERSION"

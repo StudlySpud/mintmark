@@ -12,7 +12,7 @@ Mintmark runs on Linux and macOS, on amd64 and arm64. On Windows, use the Linux 
 Pick the release on the repository's *Releases* page and set it once:
 
 ```sh
-VERSION=0.1.2                 # the release, without the v
+VERSION=0.1.3                 # the release, without the v
 OS=linux                      # or darwin for macOS
 ARCH=amd64                    # or arm64 (Apple silicon, Raspberry Pi and other ARM machines)
 ```
@@ -89,7 +89,7 @@ mintmark version
 sops --version --disable-version-check
 ```
 
-Expected: `mintmark v0.1.2` (your version), with the commit and build date it was built from,
+Expected: `mintmark v0.1.3` (your version), with the commit and build date it was built from,
 then `sops 3.13.3`. Then, in any checkout of a repository that uses Mintmark, `mintmark verify`
 checks its secret files and needs no key at all.
 

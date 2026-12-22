@@ -102,6 +102,10 @@ func TestSecurityIssue_FR009_Trivy(t *testing.T) {
 		strings.Count(out, "CVE-2099-1111") != 1 || !strings.Contains(out, "2 finding(s)") {
 		t.Errorf("findings, no open issue: exit %d\n%s", code, out)
 	}
+	// Most of the image's packages come with the digest-pinned base: a release alone keeps them.
+	if !strings.Contains(out, "Update the Debian base image's digest in the Dockerfile, then release") {
+		t.Errorf("the issue does not say to update the base image first:\n%s", out)
+	}
 	out, code = runSecurityIssue(t, trivyFindings, existing, "trivy", "v0.1.1")
 	if code != 0 || !strings.Contains(out, "commenting on issue #8") || strings.Contains(out, "#7") ||
 		!strings.Contains(out, "would: PATCH issues/8 title=Image scan: fixable High/Critical in v0.1.1") {
