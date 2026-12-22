@@ -126,8 +126,8 @@ func TestEdit_US5_9_DryRun(t *testing.T) {
 	}
 }
 
-// TestEdit_FinalReview_J1_ComposeUnsafe: a hand-written value Docker Compose would change ($,
-// a leading quote, a space at either end, a space before #, a line break) is refused when edit
+// TestEdit_FinalReview_J1_ComposeUnsafe: a hand-written value Docker Compose would change ($$,
+// a $ beside a single quote, a leading quote, a space at either end, a space before #, a line break) is refused when edit
 // saves it: the file is left written by sops but not sealed, the message names the variable and
 // the reason, never the value; a safe value then seals.
 func TestEdit_FinalReview_J1_ComposeUnsafe(t *testing.T) {
@@ -137,7 +137,8 @@ func TestEdit_FinalReview_J1_ComposeUnsafe(t *testing.T) {
 	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
 	sealBytes := string(r.ReadFile(p + ".seal"))
 	for _, c := range []struct{ value, why string }{
-		{testkit.Canary("dollar") + "$word", "has a $"},
+		{testkit.Canary("dollars") + "$$word", "has $$"},
+		{testkit.Canary("dollar") + "$it's", "both a $ and a single quote"},
 		{"'" + testkit.Canary("quoted") + "'", "starts with a quote"},
 		{testkit.Canary("trail") + " ", "ends with a space"},
 		{testkit.Canary("hash") + " #x", "space or tab before #"},
@@ -154,5 +155,10 @@ func TestEdit_FinalReview_J1_ComposeUnsafe(t *testing.T) {
 	res := r.editPTY(t, []byte("SMTP_PASSWORD="+testkit.Canary("safe")+"\n"), true, p)
 	if res.ExitCode != 0 || !strings.Contains(string(res.Transcript), "sealed "+p) {
 		t.Fatalf("safe value: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+	// A password hash: its $ is safe, since render writes it in single quotes.
+	res = r.editPTY(t, []byte("SMTP_PASSWORD=$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$"+testkit.Canary("hash")+"\n"), true, p)
+	if res.ExitCode != 0 || !strings.Contains(string(res.Transcript), "sealed "+p) {
+		t.Fatalf("password hash: exit %d\n%s", res.ExitCode, res.Transcript)
 	}
 }
