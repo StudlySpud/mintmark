@@ -60,7 +60,7 @@ trivy)
 		die "cannot read the Trivy report"
 	header='| ID | Package | Installed | Fixed in | Severity |
 |---|---|---|---|---|'
-	intro="The published image \`$tag\` has High or Critical vulnerabilities with a fix available. Rebuild and release (docs/releasing.md, *When to release*)."
+	intro="The published image \`$tag\` has High or Critical vulnerabilities with a fix available. Update the Debian base image's digest in the Dockerfile, then release (docs/releasing.md, *When to release*)."
 	;;
 *) usage ;;
 esac

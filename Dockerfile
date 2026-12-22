@@ -30,7 +30,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mintmark ./cmd/mintmark
 
-FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 # ssh-keygen looks its user up (getpwuid), so the minter's uid has an entry; no home, no login.
 # No file keeps a setuid or setgid bit (su, mount, passwd, ...), and ssh-keysign, which only
 # host-based ssh logins use, is removed: the image stays safe even when run without

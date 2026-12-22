@@ -156,9 +156,14 @@ Releases happen when the maintainer chooses, with two exceptions that mean **rel
   CI's `vulncheck` job fails. Reachable: merge the fix and release the next patch version. Not
   reachable: merge it with the next ordinary release.
 - **A fixable High or Critical vulnerability in the published image's Debian packages.** The
-  weekly image scan (Debian packages only; the Go code is govulncheck's job) opens an issue titled *Image scan: fixable High/Critical in vX.Y.Z*. The image's Debian packages
-  are installed at their current version when the image is built, so releasing the next patch
-  version is the fix, even with no code change. The issue closes itself after a clean scan.
+  weekly image scan (Debian packages only; the Go code is govulncheck's job) opens an issue titled *Image scan: fixable High/Critical in vX.Y.Z*. Most of the image's
+  packages come with the Debian base image, which the `Dockerfile` pins by digest; only
+  `openssh-client`, and what it adds, is installed at its current version when the image is built. So
+  releasing again is not enough by itself: first update the `debian:` digest in the `Dockerfile`
+  to the tag's current one (`docker buildx imagetools inspect debian:<tag>` shows it), then
+  release the next patch version, even with no code change. Renovate raises the digest too, but
+  only once a month. If Debian has the fix and the base image does not yet, wait for the base
+  image to be rebuilt. The issue closes itself after a clean scan.
 
 Both issues carry the `security` label and close themselves once a later run finds nothing.
 

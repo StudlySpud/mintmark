@@ -6,6 +6,12 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
+### Security
+
+- The minter's image is built on the current Debian 13.8 base image, which fixes five High vulnerabilities in its Debian packages (glibc, OpenSSL, zstd, shadow). The binaries' code is unchanged.
+
 ## [0.1.2] - 2026-12-21
 
 ### Fixed

@@ -2,9 +2,9 @@
 # vulnerabilities that have a fix (only Debian's: govulncheck judges the Go code, by whether it
 # can reach a flaw, so Trivy's version-only Go findings would be false alarms), and reports
 # them as a GitHub issue labelled "security" (scripts/security-issue.sh); the issue is closed once a scan comes back clean. The image's
-# Debian packages are installed at Debian's current version when it is built (product spec N10),
-# so a published image goes stale: this is what says a rebuild and release is due
-# (docs/releasing.md, *When to release*).
+# Debian packages are those of its digest-pinned base image and of the day it is built (product
+# spec N10), so a published image goes stale: this is what says a new base image digest and a
+# release are due (docs/releasing.md, *When to release*).
 #
 # Trivy is installed by scripts/install-tools.sh at a pinned version and SHA-256, never through
 # its GitHub Action. Before any release is published the run touches no issue; it checks instead
