@@ -138,7 +138,9 @@ ssh-keygen -Y verify -f .mintmark/operator_signers \
 
 ## Example
 
-As the operator writes it; `mintmark sign` adds `serial` and `sops_config_sha256` when it signs.
+Every key, as the operator writes it. [First setup](../operator-guide.md#first-setup) has a shorter
+one to copy, with the lines to change marked. `mintmark sign` adds `serial` and
+`sops_config_sha256` when it signs: do not write them yourself.
 
 ```yaml
 repository: acme/infra                     # this repository, as its Git host names it
@@ -152,7 +154,7 @@ sops_config_file: /repo/.sops.yaml         # needed only by hosts using sops_con
 
 allow_classic_recipients: false            # classic X25519 keys refused
 
-operator_recipients:                       # the operator's own age public keys
+operator_recipients:                       # your age public keys, as in .sops.yaml; never your SSH operator key
   - age1pq1examplepcxxxxxxxx...            # workstation
   - age1pq1examplemasterxxxx...            # offline master key
 operator_recipient_check: error            # or warn
@@ -162,7 +164,7 @@ hosts:                                     # no two may have identical recipient
     recipients: sops_config
   app-host-02:
     recipients: sops_config
-  lab-host:
+  lab-host:                                # only if a host's keys are not in .sops.yaml: most need none
     recipients:
       - age1pq1examplepublickeyxxxxxxxx...  # a real one is about 1,960 characters
       - age1pq1examplepcxxxxxxxx...

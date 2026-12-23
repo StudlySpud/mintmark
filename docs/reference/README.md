@@ -24,7 +24,7 @@ added beside them instead, so a file written today can still be checked by any l
 | [audit-log.md](audit-log.md) | The log, `audit.jsonl` and `attempts.jsonl`: which event goes where, their shapes, rotation and write failures. | Milestone 5 |
 | [token-commands.md](token-commands.md) | `mintmark token create`, `list`, `rotate`, `revoke` and the token store. | Milestone 4 |
 | [mint-client.md](mint-client.md) | The agent's client, `mintmark mint`: flags, environment, checks before writing, exit codes, text and JSON output. | Milestone 6 |
-| [render.md](render.md) | The deploy step, `mintmark render`, and the break glass `ledger accept` and `ledger show`. | Milestone 6 |
+| [render.md](render.md) | The deploy step, `mintmark render`, the break glass `ledger accept`, and `ledger init` and `ledger show`. | Milestone 6 |
 | [ledger-format.md](ledger-format.md) | The host ledger, `ledger.json`: entries, pending acceptances, lock, `--init-ledger`. | Milestone 6 |
 | [index-format.md](index-format.md) | The secrets index, `mintmark.index`, and check 11. | Milestone 6 |
 | [deletion-approval-format.md](deletion-approval-format.md) | The `mintmark-delete/v1` approval to delete a forbidden secret. *Permanent.* | Milestone 6 |

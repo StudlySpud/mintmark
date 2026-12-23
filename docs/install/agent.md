@@ -47,17 +47,17 @@ and refuses it unless both checks pass:
 ```bash
 #!/bin/bash
 set -euo pipefail
-VERSION=0.1.4                                   # pinned: change it on purpose
+VERSION=1.0.0                                   # pinned: change it on purpose
 ARCH=$(dpkg --print-architecture)               # amd64 or arm64
 FILE="mintmark_${VERSION}_linux_${ARCH}.tar.gz"
 BASE="https://github.com/StudlySpud/mintmark/releases/download/v$VERSION"
-COSIGN=3.1.6
+COSIGN=3.1.7
 
 work=$(mktemp -d) && cd "$work"
 curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN/cosign-linux-$ARCH"
 case "$ARCH" in                                 # cosign's own checksums, from its release page
-amd64) sum=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
-arm64) sum=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+amd64) sum=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe ;;
+arm64) sum=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977 ;;
 esac
 echo "$sum  cosign-linux-$ARCH" | sha256sum --check
 install -m 0755 "cosign-linux-$ARCH" /usr/local/bin/cosign
@@ -74,26 +74,6 @@ mintmark version
 The script checks cosign's own download against its pinned checksum first, so the tool that
 checks Mintmark is itself the one you meant. When you change `COSIGN`, take the new sums from
 `cosign_checksums.txt` on cosign's release page.
-
-**While the Mintmark repository is private,** `curl` cannot download its releases. The setup
-script also runs before the environment's variables and secrets are set, so the token must be in
-the script itself: a fine-grained, read-only token (repository access: Mintmark only; permission:
-*Contents*, read). Download the three files through GitHub's API with it:
-
-```bash
-TOKEN=<read-only token>   # readable by anyone who can use this environment, and possibly the agent; delete it at go-public
-for f in "$FILE" checksums.txt checksums.txt.sigstore.json; do
-  id=$(curl -fsSL -H "Authorization: Bearer $TOKEN" \
-    "https://api.github.com/repos/StudlySpud/mintmark/releases/tags/v$VERSION" \
-    | jq -r --arg f "$f" '.assets[] | select(.name == $f) | .id')
-  curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" \
-    -o "$f" "https://api.github.com/repos/StudlySpud/mintmark/releases/assets/$id"
-done
-```
-
-in place of the `for` line above (it needs `jq`). The token can read Mintmark's code and
-releases and nothing else, and none of your secrets. Anyone who can use the environment, and
-possibly the agent through its tools, can read it: delete it once Mintmark is public.
 
 ### 2. The token, so the agent never holds it
 

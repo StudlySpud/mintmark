@@ -73,7 +73,7 @@ its own message (`docs/operator-guide.md, "<runbook>"`).
 
 **The minter**
 
-- Not ready after a first start, or unhealthy in Docker: [First setup](#first-setup), step 7.
+- Not ready after a first start, or unhealthy in Docker: [First setup](#first-setup), step 6.
 - `token_store_unreadable`: [Recovering an unreadable token store](#recovering-an-unreadable-token-store).
 - `mintmark minter-status` or `rekey --server` says "out of date":
   [Updating the minter after a re-key](#updating-the-minter-after-a-re-key).
@@ -119,106 +119,157 @@ its own message (`docs/operator-guide.md, "<runbook>"`).
 your key on each host.
 
 **You need:** your operator key; an age identity that is (or will be) an operator recipient;
-push access to the repository and the ability to merge a change that fails CI.
+push access to the repository.
 
-**Why the order matters:** nothing on the base branch can vouch for the first operator key, so
-the first change of trust files fails CI by design and you merge it deliberately. After
-that, CI checks everything against the keys the base branch holds.
+**Why the order matters:** nothing on the base branch can vouch for the first operator key, so you
+review and merge the first trust files yourself. The CI check comes only once the minter's key is
+recorded (step 8): `verify --base` cannot run without it. From then on, CI checks everything against
+the keys the base branch holds.
 
-1. **Write the trust files**, in a change of their own:
+**Two kinds of key are easily confused here.** Your *operator key* is the SSH key you made on your
+workstation: it approves. *Operator recipients* are age public keys (`age1pq1...`): they open secret
+files, and are most likely in your `.sops.yaml` already. The SSH key or its fingerprint never goes
+in a list of recipients.
+
+1. **Write the trust files**, in a change of their own. Work at the top of your own repository's
+   checkout: `.mintmark/` belongs there, beside `.sops.yaml`.
+
+   Add these lines first, so that Git never alters a byte of what you are about to sign, and never commits a
+   rendered `.env`: [gitattributes](../examples/integration/gitattributes) to `.gitattributes`, and
+   [gitignore](../examples/integration/gitignore) to `.gitignore`.
+
+   Then trust your key, with your own name in place of `YOURNAME`, in lower case:
 
    ```bash
-   mintmark trust add-operator --out .mintmark/operator_signers --name alice "$(cat ~/.ssh/mintmark-operator.pub)"
+   mintmark trust add-operator --out .mintmark/operator_signers --name YOURNAME "$(cat ~/.ssh/mintmark-operator.pub)"
    ```
 
-   Shows the key's type and fingerprint and asks. The entry is for the operator namespaces
-   only, so it can never sign a receipt. Then write `.mintmark/policy.yaml` (see
-   [docs/reference/policy-format.md](reference/policy-format.md)), starting with
-   `repository: <owner>/<name>`, this repository's name (`mintmark sign` adds `serial` and
-   `sops_config_sha256`). Copy the name exactly as GitHub shows it, upper and lower case
-   included: it is compared exactly. After renaming or moving the repository, update
-   `repository:` and sign the policy again. Then make `.sops.yaml`'s rules
-   cover each host's whole directory (`^hosts/app-host-01/.*`), listing the host's key and every
-   operator recipient.
+   It shows the key's type and fingerprint and asks, then makes `.mintmark/` if it is missing. The
+   entry is for the operator namespaces only, so the key can never sign a receipt.
 
-2. **Check and sign the policy and `.sops.yaml`:**
+   Write `.mintmark/policy.yaml`. Change the lines marked `CHANGE` and leave the rest:
+
+   ```yaml
+   repository: acme/infra                     # CHANGE: this repository, exactly as GitHub shows it
+   output:
+     path_template: "hosts/{host}/secrets/{service}/{name}.env.sops"
+   sops_config_file: /repo/.sops.yaml         # inside the minter's container: leave it
+   operator_recipients:                       # CHANGE: your own age public keys, from .sops.yaml
+     - age1pq1...
+   hosts:                                     # CHANGE: each deploy host, by its folder's name
+     app-host-01:
+       recipients: sops_config                # its keys come from .sops.yaml
+   ```
+
+   `mintmark sign` adds two more lines, `serial` and `sops_config_sha256`: do not write them. The
+   name is compared exactly, upper and lower case included; after renaming or moving the repository,
+   update `repository:` and sign again. Every other key is in
+   [the policy format](reference/policy-format.md).
+
+   Last, make each rule in `.sops.yaml` cover its host's **whole folder**, so that minted files match it
+   too, and list the host's key and every operator recipient:
+
+   ```yaml
+   # before: only the one file
+   - path_regex: ^hosts/app-host-01/\.env\.sops$
+   # after: everything below the host's folder
+   - path_regex: ^hosts/app-host-01/.*
+     age: >-
+       age1pq1<the host's key>,
+       age1pq1<your key>
+   ```
+
+2. **Check, then sign, the policy and `.sops.yaml`:**
+
+   ```bash
+   mintmark policy check
+   ```
+
+   Expected: 0 errors, 0 warnings, and for each host the number of recipients you meant. It also says
+   the two signatures are missing, which is right: you have not signed yet. Then:
 
    ```bash
    mintmark sign .mintmark/policy.yaml .sops.yaml
    ```
 
-   Runs `policy check` first and signs nothing if it fails; on success writes
-   `.mintmark/policy.yaml.sig` and `.sops.yaml.sig`. One touch per file with a security key.
+   It runs the same check first and signs nothing if it fails; on success it writes
+   `.mintmark/policy.yaml.sig` and `.sops.yaml.sig`. One touch per file with a security key. From now
+   on, changing even a comment in either file means signing again.
 
-3. **Commit and merge step 1 and 2 alone.** CI's `verify --base` fails with "trust file changed:
-   needs operator review": review the diff yourself and merge it deliberately (override the
-   required check if it is already required).
+3. **Commit and merge steps 1 and 2 alone.** Review the diff yourself: nothing else can vouch for it
+   yet. (Only if CI already runs Mintmark does `verify --base` fail here, with "trust file changed:
+   needs operator review": merge it deliberately.)
 
-4. **Seal the existing hand-written files**, in a second change:
+4. **Seal the existing hand-written files**, in a second change.
+
+   `seal` decrypts nothing, so it cannot see a value Docker Compose would change
+   ([Choosing a hand-written value](#choosing-a-hand-written-value)); `render` would then refuse
+   that file at its first deploy. So check each dotenv file first. This prints only the names of
+   the variables to change, never a value:
+
+   ```bash
+   sops decrypt --input-type dotenv --output-type dotenv hosts/app-host-01/.env.sops | grep -v '^#' \
+     | grep -E '\$[${]|\$.*'\''|'\''.*\$|\$.*\\$|\\n|=["'\'']|=[[:space:]]|[[:space:]]$|[[:space:]]#' | cut -d= -f1
+   ```
+
+   No output means the file is fine. For each name printed, change the value with
+   `mintmark edit <file>`, which checks it again, says which rule it breaks, and seals the file when you
+   save. A value written for Compose today, in quotes or with `$$` to mean one `$`, is printed
+   too: write it plainly, without the quotes and with one `$`, and `render` adds the quotes it needs.
+   Then seal the rest:
 
    ```bash
    mintmark seal --all
    ```
 
-   Checks each SOPS file that has neither a receipt nor a seal as `verify` would (recipients,
+   It checks each SOPS file that has neither a receipt nor a seal as `verify` would (recipients,
    names, no plaintext value) and refuses all of them if any is wrong, then writes a
-   `<file>.seal` beside each, signed by you. It decrypts nothing. Commit the seals: CI now checks
-   them against the operator key on the base branch, and passes.
+   `<file>.seal` beside each, signed by you. `edit` and `seal` end by running `mintmark verify`,
+   which passes, and notes that there is no `.mintmark/allowed_signers` yet: that comes in step 7.
+   Commit the files and their seals, and merge.
 
-   Because `seal` decrypts nothing, it cannot see a value Docker Compose would change (see
-   [Choosing a hand-written value](#choosing-a-hand-written-value)); `render` would then refuse
-   that file at its first deploy. Check each dotenv file first. This prints only the names of
-   the variables to change, never a value:
-
-   ```bash
-   sops decrypt --input-type dotenv --output-type dotenv hosts/app-host-01/.env.sops \
-     | grep -E '\$[${]|\$.*'\''|'\''.*\$|\$.*\\$|\\n|=["'\'']|=[[:space:]]|[[:space:]]$|[[:space:]]#' | cut -d= -f1
-   ```
-
-   No output means the file is fine. For each name printed, change the value with
-   `mintmark edit` (which checks it again) before sealing. A value written for
-   Compose today, in quotes or with `$$` to mean one `$`, is printed too: write it plainly,
-   without the quotes and with one `$`, and `render` adds the quotes it needs.
-
-5. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
-   (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
-   naming you for `.sops.yaml`, `.mintmark/` and `.github/` (the workflows and `CODEOWNERS`
-   itself), and the branch rule's *Require review from Code Owners* on.
-   [The CI guide](install/ci.md) has the workflow (Mintmark's Action on GitHub, or a recipe for any
-   other CI) and the settings.
-
-6. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
+5. **Pin your key on each deploy host**, by hand, from the key you hold, never from the
    repository:
 
    ```bash
-   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name alice "<public key line>"
+   sudo mkdir -p /etc/mintmark
+   sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name YOURNAME "<public key line>"
    ```
 
-   Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`.
+   Check the fingerprint it shows against `ssh-keygen -lf ~/.ssh/mintmark-operator.pub`. (This can
+   wait until you [set up the host](install/deploy-host.md), which also shows doing it from your
+   workstation.)
 
-7. **Start the minter and trust your key on it.** Deploy the container as in
+6. **Start the minter and trust your key on it.** Deploy the container as in
    [install/minter.md](install/minter.md), with an empty `/data`. Its `healthcheck:` runs `mintmark healthcheck`, so
    Docker and Komodo show the container unhealthy until the minter is ready (warnings do not
    count). The test kit's `compose.yaml` is a working example. It starts, generates its signing key, and stays **not ready** until it trusts an operator key:
 
    ```bash
-   docker exec mintmark mintmark operator-key add --name alice "<public key line>"
+   docker exec mintmark mintmark operator-key add --name YOURNAME "<public key line>"
    docker kill --signal HUP mintmark   # load now rather than at the next check; the log says "ready"
    ```
 
    `docker logs mintmark` says why it is not ready, if it still is not (a missing signature, a
    policy check failure, a serial lower than the last it loaded).
 
-8. **Record the minter's signing key** in the repository, so CI can check receipts:
+7. **Record the minter's signing key** in the repository, so CI can check receipts:
 
    ```bash
    docker exec mintmark mintmark signing-key show
    ```
 
    prints its name, public key, fingerprint and the `allowed_signers` line. Note the fingerprint.
-   Add the line to `.mintmark/allowed_signers` and merge it before any minted file (it is a
-   trust file, so CI asks for your review). Deploy hosts pin the same key with `mintmark
-   trust add`, checking this fingerprint ([deploy hosts](install/deploy-host.md#3-pin-the-minters-key-and-yours)).
+   Add the line to `.mintmark/allowed_signers` and merge it, before any minted file. Deploy hosts
+   pin the same key with `mintmark trust add`, checking this fingerprint
+   ([deploy hosts](install/deploy-host.md#3-pin-the-minters-key-and-yours)).
+
+8. **Make `mintmark verify --base "refs/remotes/origin/<target branch>" --repository "$GITHUB_REPOSITORY"` a required check**
+   (the base named in full: a short name must be a branch, and a tag is named in full), with a `CODEOWNERS` rule
+   naming you for `.sops.yaml`, `.mintmark/` and `.github/` (the workflows and `CODEOWNERS`
+   itself), and the branch rule's *Require review from Code Owners* on.
+   [The CI guide](install/ci.md) has the workflow (Mintmark's Action on GitHub, or a recipe for any
+   other CI) and the settings.
 
 9. **Issue a token** for each requester: [Issuing a token](#issuing-a-token).
 
@@ -240,7 +291,7 @@ that, CI checks everything against the keys the base branch holds.
    as the minter itself; it can also bring revoked tokens back if restored carelessly.
 
 **How to tell it worked:** `mintmark policy check --data-dir <minter data dir>` reports both
-signatures valid; `mintmark verify` passes; the CI run of step 4 passes.
+signatures valid; `mintmark verify` passes; the CI run of step 10 passes.
 
 **If it fails halfway:** every step can be run again. `seal --all` leaves a seal that still
 matches alone; `sign` replaces a signature. If `policy check` fails, fix the policy or
@@ -444,8 +495,8 @@ it leaked, rotate the secrets it could read.
 **On the host:** a rebuilt host has no ledger. Set it up again as in
 [deploy hosts](install/deploy-host.md) (with Komodo, its *With Komodo* steps): pin the keys,
 make `/var/lib/mintmark` owned by the deploy user, and run the first render as the deploy user
-with `--init-ledger`. If you restored
-`/var/lib/mintmark` from a backup, render without `--init-ledger`: secrets rotated since the backup show as
+after `mintmark ledger init`. If you restored
+`/var/lib/mintmark` from a backup, skip `ledger init`: secrets rotated since the backup show as
 rotated, and a forbidden one that changed is refused as usual.
 
 **If it fails halfway:** run `mintmark rekey` again. For a sealed YAML, JSON or INI file
@@ -639,9 +690,9 @@ password manager), or retiring a healthy key you no longer use.
 **Adding a key**, in all three places:
 
 ```bash
-docker exec mintmark mintmark operator-key add --name alice "<public key line>"        # the minter
-sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name alice "<public key line>"   # each host
-mintmark trust add-operator --out .mintmark/operator_signers --name alice "<public key line>"            # the repository
+docker exec mintmark mintmark operator-key add --name YOURNAME "<public key line>"        # the minter
+sudo mintmark trust add-operator --out /etc/mintmark/operator_signers --name YOURNAME "<public key line>"   # each host
+mintmark trust add-operator --out .mintmark/operator_signers --name YOURNAME "<public key line>"            # the repository
 ```
 
 Each prints the key's fingerprint: compare it with `ssh-keygen -lf <public key file>`. The

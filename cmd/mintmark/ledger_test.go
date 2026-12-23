@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -546,5 +547,36 @@ func TestLedger_FR015_HintPasted(t *testing.T) {
 	}
 	if res := e.render(t); res.Code != 0 {
 		t.Errorf("after accept: exit %d\n%s", res.Code, res.Stderr)
+	}
+}
+
+// TestLedger_Init: ledger init starts an empty ledger and its folder, mode 0700, once; the next
+// render needs no --init-ledger; a ledger already there is never replaced.
+func TestLedger_Init(t *testing.T) {
+	e := newRenderHost(t)
+	e.mint(t, "myapp", "MYAPP_JWT_SECRET", "allowed")
+	dir := filepath.Join(e.h.Dir, "var", "lib", "mintmark")
+	e.h.Ledger = filepath.Join(dir, "ledger.json")
+	if res := e.ledgerCmd(t, "init", "--ledger", e.h.Ledger); res.Code != 0 {
+		t.Fatalf("init: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("ledger folder: %v %v", fi, err)
+	}
+	if fi, err := os.Stat(e.h.Ledger); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("ledger: %v %v", fi, err)
+	}
+	if res := e.render(t); res.Code != 0 {
+		t.Fatalf("render after init: exit %d\n%s", res.Code, res.Stderr)
+	}
+	before, err := os.ReadFile(e.h.Ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := e.ledgerCmd(t, "init", "--ledger", e.h.Ledger); res.Code != 1 || !strings.Contains(string(res.Stderr), "already a ledger") {
+		t.Errorf("second init: exit %d\n%s", res.Code, res.Stderr)
+	}
+	if after, _ := os.ReadFile(e.h.Ledger); string(after) != string(before) {
+		t.Error("a second init changed the ledger")
 	}
 }

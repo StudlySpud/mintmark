@@ -12,30 +12,27 @@ Mintmark runs on Linux and macOS, on amd64 and arm64. On Windows, use the Linux 
 Pick the release on the repository's *Releases* page and set it once:
 
 ```sh
-VERSION=0.1.4                 # the release, without the v
+VERSION=1.0.0                 # the release, without the v
 OS=linux                      # or darwin for macOS
 ARCH=amd64                    # or arm64 (Apple silicon, Raspberry Pi and other ARM machines)
 ```
 
-While the Mintmark repository is private, downloading needs a GitHub account or token that can
-read it. The GitHub CLI handles that: sign in once with `gh auth login`, or set `GH_TOKEN` to a
-read-only token the maintainer gave you.
-
 ```sh
 mkdir mintmark-download && cd mintmark-download
-gh release download "v$VERSION" --repo StudlySpud/mintmark \
-  -p "mintmark_${VERSION}_${OS}_${ARCH}.tar.gz" -p checksums.txt -p checksums.txt.sigstore.json
+BASE="https://github.com/StudlySpud/mintmark/releases/download/v$VERSION"
+curl -fL --remote-name-all "$BASE/mintmark_${VERSION}_${OS}_${ARCH}.tar.gz" \
+  "$BASE/checksums.txt" "$BASE/checksums.txt.sigstore.json"
 ```
 
-Expected: three files in the folder. (Once the repository is public, a browser or `curl -fLO` on
-each file's link works too.)
+Expected: three files in the folder.
 
 ## 2. Check it is the real release
 
 Two checks, and both must pass. The first proves `checksums.txt` was signed by Mintmark's own
 release workflow, for exactly this version; the second proves the archive matches it. You need
 [cosign](https://github.com/sigstore/cosign) v3 or later (`brew install cosign` on macOS, or its
-release page).
+release page). Check yours first with `cosign version`: some Linux distributions still package 2.x, which
+reports a good signature as missing.
 
 ```sh
 cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
@@ -63,8 +60,8 @@ Without root, install it into a folder of your own on `PATH` instead:
 `install -m 0755 mintmark ~/.local/bin/mintmark`.
 
 On Debian or Ubuntu, or Fedora and other RPM systems, the release also has packages. Download the
-package with `gh release download` as above (`-p "mintmark_${VERSION}_${ARCH}.deb"`, or for RPM
-`-p "mintmark-${VERSION}-1.x86_64.rpm"` or `.aarch64.rpm`), check it the same way, then
+package from the same `$BASE` (`mintmark_${VERSION}_${ARCH}.deb`, or for RPM
+`mintmark-${VERSION}-1.x86_64.rpm` or `.aarch64.rpm`), check it the same way, then
 `sudo apt install ./<file>.deb` or `sudo dnf install ./<file>.rpm`.
 
 ## 4. Install the tools it runs
@@ -89,7 +86,7 @@ mintmark version
 sops --version --disable-version-check
 ```
 
-Expected: `mintmark v0.1.4` (your version), with the commit and build date it was built from,
+Expected: `mintmark v1.0.0` (your version), with the commit and build date it was built from,
 then `sops 3.13.3`. Then, in any checkout of a repository that uses Mintmark, `mintmark verify`
 checks its secret files and needs no key at all.
 
@@ -101,13 +98,23 @@ A security key is best, because every signature then needs a touch and the key c
 
 ```sh
 ssh-keygen -t ed25519-sk -f ~/.ssh/mintmark-operator     # or -t ecdsa-sk, or plain -t ed25519
-export MINTMARK_OPERATOR_KEY=~/.ssh/mintmark-operator      # or pass --key to each command
+echo 'export MINTMARK_OPERATOR_KEY=~/.ssh/mintmark-operator' >> ~/.bashrc   # or your shell's file
+export MINTMARK_OPERATOR_KEY=~/.ssh/mintmark-operator      # for this terminal
 ```
+
+(Or pass `--key` to each command instead of setting the variable.) With a security key, making the
+key asks for a touch too: the private part is made inside the security key and never leaves it, so
+the file on disk is only a handle, useless without that device. It also means the key cannot be
+backed up. If the device is lost, you make a new operator key and trust it everywhere
+([Replacing an operator key](../operator-guide.md#replacing-an-operator-key)).
 
 It is never the minter's signing key: Mintmark refuses a key listed as both.
 
-To re-key, move or edit secret files you also need an age identity that can decrypt them, one of
-the policy's operator recipients. Make it with `age-keygen -o <file>` (age 1.4 makes a
+**An age identity** is a different kind of key: the operator key *approves*, an age identity
+*opens*. You need one that can decrypt your secret files, one of the policy's operator recipients,
+to re-key, move or edit them. **If you already decrypt this repository's files with SOPS, you have
+it: skip this.** One kept on a hardware key works too, through its age plugin; it then asks for its
+PIN or a touch at each decryption. Otherwise make one with `age-keygen -o <file>` (age 1.4 makes a
 post-quantum key, as every recipient is by default) and keep it as safe as any key that can open
 every secret. Point `SOPS_AGE_KEY_FILE` at it, and `sops` finds it itself.
 

@@ -87,7 +87,8 @@ startup problem; 2 on bad flags. `SIGHUP` reloads (below) and does not stop the 
 ## Reload
 
 The minter checks its files every 30 seconds and at once on `SIGHUP`, by content (SHA-256), so
-a file replaced by rename or through a Docker single-file mount is seen too. Unchanged files are
+a file replaced by rename is seen too, except through a Docker single-file mount: there the
+container keeps the old file until it restarts. Unchanged files are
 neither parsed nor logged; a failure is logged once per distinct content.
 
 1. **`mintmark.yaml`**: parsed as at startup. A change to a field that needs a restart (above) →

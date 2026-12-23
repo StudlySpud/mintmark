@@ -253,19 +253,24 @@ func Run(opts Options) *Verdict {
 	}
 
 	var signersData []byte
-	if opts.AllowedSigners == "" {
+	noMinter := opts.AllowedSigners == "" && base == nil && beforeMinter(root, staged)
+	switch {
+	case noMinter: // no key is trusted for receipts; refused below if there is one
+	case opts.AllowedSigners == "":
 		if signersData, err = trustFile(root, staged, baseTree, opts.Base, DefaultAllowedSigners, sshsig.MaxAllowedSignersSize); err != nil {
 			return usageError("%v (or give --allowed-signers)", err)
 		}
-	} else {
+	default:
 		signersData, err = readLimited(opts.AllowedSigners, sshsig.MaxAllowedSignersSize, opts.AllowedSigners)
 		if err != nil {
 			return usageError("reading --allowed-signers: %v", err)
 		}
 	}
-	signers, err := sshsig.ParseAllowedSigners(signersData)
-	if err != nil {
-		return usageError("%v", err)
+	var signers []sshsig.Signer
+	if !noMinter {
+		if signers, err = sshsig.ParseAllowedSigners(signersData); err != nil {
+			return usageError("%v", err)
+		}
 	}
 
 	var opSigners []sshsig.Signer
@@ -329,6 +334,15 @@ func Run(opts Options) *Verdict {
 		}
 	}
 
+	if noMinter {
+		for p := range t.files {
+			if strings.HasSuffix(p, receiptSuffix) {
+				return usageError("no %s in %s, and there are receipts to check: add the line\nmintmark signing-key show prints on the minter's host (or give --allowed-signers)", DefaultAllowedSigners, root)
+			}
+		}
+		notes = append(notes, "no "+DefaultAllowedSigners+" yet, and no receipts to check: add the minter's key once it runs")
+	}
+
 	c := &checker{tree: t, scope: scope, rules: rules, signers: signers, opSigners: opSigners, opCheck: opCheck,
 		allowClassic: opts.AllowClassic, base: baseTree, baseCommit: base, baseRef: opts.Base,
 		policy: pol, baseRules: baseRules, repository: opts.Repository}
@@ -380,6 +394,18 @@ func insideDir(dir, p string) (bool, error) {
 		return false, nil
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))), nil
+}
+
+// beforeMinter reports whether the repository is between the operator's first signature and the
+// minter's first start: it holds operator signers and has no allowed_signers. Verify then trusts
+// no minter key at all, and runs only while there is no receipt.
+func beforeMinter(root string, staged *tree) bool {
+	_, err := readWorkFile(root, staged, DefaultAllowedSigners, sshsig.MaxAllowedSignersSize)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	_, err = readWorkFile(root, staged, DefaultOperatorSigners, sshsig.MaxAllowedSignersSize)
+	return err == nil
 }
 
 // trustFile reads a trust file: from the base commit with --base, so that a change cannot vouch

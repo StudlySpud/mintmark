@@ -25,7 +25,7 @@ steps 1 to 4. Expected: `mintmark version` prints the release.
 **2. Get the kit.** The test kit is in Mintmark's source, at the same release:
 
 ```sh
-gh repo clone StudlySpud/mintmark ~/mintmark-src -- --branch v0.1.4 --depth 1
+git clone --branch v1.0.0 --depth 1 https://github.com/StudlySpud/mintmark ~/mintmark-src
 ```
 
 (Once the repository is public, `git clone` works too.)
@@ -111,14 +111,13 @@ The same loop, for real, in this order. Each guide ends with a check that it wor
 
 1. **Your workstation and operator key:** [workstation](install/workstation.md), including
    *If you are the operator*.
-2. **Your repository's trust files:** [First setup](operator-guide.md#first-setup), steps 1 to 5:
-   the policy, `.sops.yaml`, your key, seals for existing hand-written secrets, and the CI
-   check.
-3. **CI:** [the CI guide](install/ci.md). Expected: a pull request runs `verify` and passes.
-4. **The minter:** [the minter guide](install/minter.md). Expected: healthy, ready, and its key in
+2. **Your repository's trust files:** [First setup](operator-guide.md#first-setup), steps 1 to 4:
+   the policy, `.sops.yaml`, your key, and seals for existing hand-written secrets.
+3. **The minter:** [the minter guide](install/minter.md). Expected: healthy, ready, and its key in
    `.mintmark/allowed_signers`.
-5. **The host:** [deploy hosts](install/deploy-host.md). Expected: the first render runs with
-   `--init-ledger` and lists the host's secrets.
+4. **CI:** [the CI guide](install/ci.md). Expected: a pull request runs `verify` and passes.
+5. **The host:** [deploy hosts](install/deploy-host.md). Expected: the first render lists
+   the host's secrets as `new`.
 6. **An agent:** a token from [Issuing a token](operator-guide.md#issuing-a-token), then
    [the agent guide](install/agent.md). Expected: a dry run, then a real mint in a pull request
    that CI passes, merged and deployed by the host's next render.

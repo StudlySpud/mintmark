@@ -6,6 +6,22 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-23
+
+The first stable release, after a first real deployment. Commands, the API and file formats now
+follow Semantic Versioning.
+
+### Added
+
+- `mintmark ledger init` starts a deploy host's ledger as a step of its own, before the first render. `render --init-ledger` still works.
+
+### Changed
+
+- `trust add-operator` and `trust add` make `.mintmark/` at the top of a repository when it is missing, and for any other missing folder say how to make it.
+- `verify`, and the check that ends `edit` and `seal`, run before the first minter exists: with operator signers, no `.mintmark/allowed_signers` and no receipts, they check the seals and say so. With `--base`, or with any receipt, the file is still required.
+- The GitHub Action checks releases with cosign 3.1.7.
+- The guides are corrected from the first real deployment: First setup's order, a policy to copy, one Komodo stack per host, a minter deployed from Git, and hosts that cannot reach the minter.
+
 ## [0.1.4] - 2026-12-23
 
 ### Fixed

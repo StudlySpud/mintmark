@@ -10,22 +10,12 @@ by you. This guide takes it from the published image to a running, ready minter.
 The image is `ghcr.io/studlyspud/mintmark:vX.Y.Z`, for amd64 and arm64. There is no `latest`
 tag: name the exact version, and change it on purpose.
 
-While the Mintmark repository is private, pulling needs a login with a GitHub token that can read
-packages: a classic personal access token with only `read:packages`. That scope reads every
-package your account can see, not just Mintmark's, so give it an expiry date. Read it without
-echoing, so it stays out of your shell history:
-
 ```sh
-read -rs T && printf %s "$T" | docker login ghcr.io -u <your GitHub user> --password-stdin; unset T
 docker pull ghcr.io/studlyspud/mintmark:vX.Y.Z
 ```
 
-Docker keeps the login in `~/.docker/config.json`, unencrypted unless a credential helper is set
-up: `docker logout ghcr.io` once Mintmark is public.
-
-If a deploy tool pulls for you (Komodo, say), give it that login instead. Then check the image was
-built and signed by Mintmark's release workflow for that version, with
-[cosign](https://github.com/sigstore/cosign) v3 or later:
+Then check the image was built and signed by Mintmark's release workflow for that version, with
+[cosign](https://github.com/sigstore/cosign) v3 or later (`cosign version` says which you have):
 
 ```sh
 cosign verify ghcr.io/studlyspud/mintmark:vX.Y.Z \
@@ -33,22 +23,40 @@ cosign verify ghcr.io/studlyspud/mintmark:vX.Y.Z \
   --certificate-identity https://github.com/StudlySpud/mintmark/.github/workflows/release.yml@refs/tags/vX.Y.Z
 ```
 
-Expected: a JSON list of the verified signatures, and exit 0. Anything else: stop and do not run
-it. [Releasing](../releasing.md#checking-a-release) also shows how to check the image's SBOM.
+Expected: a JSON list of the verified signatures, and exit 0. **"no signatures found"** most often
+means cosign 2.x, which some Linux distributions still package and which does not look for this kind of signature:
+install v3, or add `--new-bundle-format` to 2.6. Anything else: stop and do not run it. [Releasing](../releasing.md#checking-a-release) also shows how to check the image's SBOM.
 
 ## 2. Prepare its host
 
-The minter needs three folders on its host:
+It helps to know which key does what. Three kinds are involved, and the minter holds only the last:
+
+| Key | What it does | Who holds it |
+|---|---|---|
+| age keys | open secret files | each deploy host, and you |
+| your operator key (SSH) | approves: signs the policy, `.sops.yaml` and seals | you |
+| the minter's signing key | signs a receipt for each secret it makes | the minter, which makes it at first start |
+
+The minter never needs a deploy host's private key. It learns each host's age **public** key from
+your signed `.sops.yaml`, through the hosts listed in the policy, and encrypts to those.
+
+The minter needs three folders on its host. The paths here are examples:
 
 - **`/srv/mintmark/config/`**, holding `mintmark.yaml` (below), and the TLS pair if it serves
-  HTTPS itself. Mounted read-only.
+  HTTPS itself. Mounted read-only. The file holds no secret, so it can live in your repository
+  and be mounted from a checkout instead: then there is nothing to copy here.
 - **`/srv/mintmark/repo/`**, a checkout of your repository, from which it reads the signed policy
   and `.sops.yaml`. Mounted read-only. Keep it current with a `git pull` after each merge that
   changes them ([Updating the minter after a re-key](../operator-guide.md#updating-the-minter-after-a-re-key)).
   The minter can read everything in it, which by design is ciphertext and public files: keep it
-  clean, with no rendered `.env` or other plaintext in it.
+  clean, with no rendered `.env` or other plaintext in it. It reads only `.mintmark/`, `.sops.yaml`
+  and `.sops.yaml.sig`; see [Deploying it from Git](#deploying-it-from-git) to use a deploy tool's
+  checkout.
 - **A data volume** at `/data`: the token store, the trusted operator keys, the minter's own
-  signing key and the audit record. Back it up (step 5).
+  signing key and the audit record. Back it up (step 5). The entry below uses a named volume,
+  which needs no preparation. To use a folder on the host instead, make it first, owned by the
+  minter's user, or the minter refuses to start:
+  `sudo install -d -o 65532 -g 65532 -m 0700 /srv/mintmark/data`.
 
 **Mount folders, not single files,** for anything that changes while the minter runs. Git,
 editors and certificate renewers replace a file with a new one, and under a single-file mount the
@@ -102,7 +110,7 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
     ports:
-      - "127.0.0.1:8080:8080"          # or a private network shared with your reverse proxy
+      - "127.0.0.1:8787:8080"          # host port 8787; or a private network shared with your reverse proxy
     volumes:
       - /srv/mintmark/config:/config:ro
       - /srv/mintmark/repo:/repo:ro
@@ -126,10 +134,11 @@ command line): turn swap off on the host instead.
 
 ## 5. Trust your key, pin its key, back it up
 
-These are steps 7, 8 and 11 of [First setup](../operator-guide.md#first-setup), in short:
+These are steps 6, 7 and 11 of [First setup](../operator-guide.md#first-setup), in short. `YOURNAME`
+is the name you gave your key in the repository, in lower case:
 
 ```sh
-docker exec mintmark mintmark operator-key add --name alice "<your operator public key line>"
+docker exec mintmark mintmark operator-key add --name YOURNAME "<your operator public key line>"
 docker kill --signal HUP mintmark         # load now; the log says "ready"
 docker exec mintmark mintmark signing-key show
 ```
@@ -141,6 +150,32 @@ the same key ([deploy hosts](deploy-host.md)).
 Back up `/data` now, and again after every token you issue or revoke. A lost token store cannot
 be rebuilt. The backup holds the minter's **private signing key**: whoever reads it can sign
 receipts as the minter, so encrypt it and keep it as private as the minter itself.
+
+### Deploying it from Git
+
+If a deploy tool (Komodo, say) starts the minter from your repository, the same steps fall either
+side of the first deploy:
+
+1. **Before it:** merge the signed trust files (First setup, steps 1 to 3), and make the data
+   folder if you use one. Put `mintmark.yaml` in the repository.
+2. **Mount from the tool's own checkout,** relative to the compose file, in place of
+   `/srv/mintmark/config` and `/srv/mintmark/repo`:
+
+   ```yaml
+   volumes:
+     - ./config/mintmark:/config:ro
+     - ../../.mintmark:/repo/.mintmark:ro
+     - ../../.sops.yaml:/repo/.sops.yaml:ro
+     - ../../.sops.yaml.sig:/repo/.sops.yaml.sig:ro
+   ```
+
+   The last two are single files, which a running container does not see replaced, so have the tool
+   restart the minter when any of these files changes (in Komodo, list them as config files that
+   restart the service).
+3. **Deploy.** The container shows **unhealthy**, and a monitor will say so: that is normal until it
+   trusts your key.
+4. **After it:** the three commands above. It turns healthy, and its `allowed_signers` line goes to
+   the repository.
 
 ## 6. Reach it over HTTPS
 
@@ -173,6 +208,12 @@ address the minter records and limits by, and a whole Docker network includes it
 which Docker uses for connections to a published port. Give the proxy a fixed address on a
 network of its own with the minter (Compose `ipv4_address`). A range wider than /8 (IPv4) or /16
 (IPv6) is refused.
+
+**A proxy that uses the host's own network** (`network_mode: host`) has no address on the minter's
+network: it connects through the published port, so the minter sees the network's gateway. List the
+gateway only when the port is published on `127.0.0.1`, as above. Every process on the host can then
+connect the same way and choose the client address that is recorded, though each still needs a token.
+Give the network a fixed `subnet`, so the gateway's address does not change.
 
 The minter always serves at `/`. To serve it under a prefix such as `/mintmark/`, have the proxy
 strip it:
@@ -255,12 +296,12 @@ every request counts as one address, and one agent's failed logins can block eve
   ```yaml
   endpoints:
     - name: mintmark ready
-      url: "https://<minter's LAN address>:8080/readyz"
+      url: "https://<minter's LAN address>:8787/readyz"
       interval: 1m
       conditions:
         - "[STATUS] == 200"
     - name: mintmark warnings
-      url: "https://<minter's LAN address>:8080/readyz"
+      url: "https://<minter's LAN address>:8787/readyz"
       interval: 1m
       conditions:
         - "len([BODY].warnings) == 0"
@@ -294,7 +335,7 @@ The same events are on the minter's log. Every field is in
 
 ```sh
 docker ps --filter name=mintmark --format '{{.Status}}'
-curl -s http://127.0.0.1:8080/readyz
+curl -s http://127.0.0.1:8787/readyz
 ```
 
 Expected: `Up ... (healthy)`, and `/readyz` answers with `"ready": true`, the policy and
