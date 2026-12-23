@@ -81,6 +81,49 @@ func TestRenovate_FR023(t *testing.T) {
 	}
 }
 
+// TestRenovate_MonthlyBatch: ordinary updates come in one monthly pull request, in the first rule
+// so that every later one wins over it; major versions are not in it, nothing in the file schedules
+// security fixes, and the maintainer is asked to review every pull request.
+func TestRenovate_MonthlyBatch(t *testing.T) {
+	var cfg struct {
+		Reviewers       []string `json:"reviewers"`
+		AssignAutomerge bool     `json:"assignAutomerge"`
+		VulnAlerts      struct {
+			Schedule  []string `json:"schedule"`
+			GroupName string   `json:"groupName"`
+		} `json:"vulnerabilityAlerts"`
+		PackageRules []struct {
+			MatchUpdateTypes []string `json:"matchUpdateTypes"`
+			GroupName        string   `json:"groupName"`
+			Schedule         []string `json:"schedule"`
+		} `json:"packageRules"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, "renovate.json")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Reviewers) == 0 || !cfg.AssignAutomerge {
+		t.Error("renovate.json does not ask for a review on every pull request")
+	}
+	if len(cfg.VulnAlerts.Schedule) != 0 || cfg.VulnAlerts.GroupName != "" {
+		t.Error("renovate.json holds back or groups security fixes")
+	}
+	if len(cfg.PackageRules) == 0 {
+		t.Fatal("renovate.json has no package rules")
+	}
+	first := cfg.PackageRules[0]
+	if first.GroupName == "" || !slices.Equal(first.Schedule, []string{"* 0-3 1 * *"}) {
+		t.Error("the first package rule does not group ordinary updates once a month")
+	}
+	for _, u := range []string{"minor", "patch", "digest"} {
+		if !slices.Contains(first.MatchUpdateTypes, u) {
+			t.Errorf("the monthly pull request leaves out %s updates", u)
+		}
+	}
+	if len(first.MatchUpdateTypes) == 0 || slices.Contains(first.MatchUpdateTypes, "major") {
+		t.Error("the monthly pull request takes in major versions")
+	}
+}
+
 // TestRenovate_InstallScriptAnnotated: every version in the install script carries the
 // annotation Renovate's custom manager reads, or Renovate would never raise it.
 func TestRenovate_InstallScriptAnnotated(t *testing.T) {
