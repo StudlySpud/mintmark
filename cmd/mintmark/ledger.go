@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/StudlySpud/mintmark/internal/ledger"
@@ -21,6 +24,7 @@ const ledgerUsage = `usage: mintmark ledger accept --dir <folder> [--service <se
                               [--allowed-signers <file>] [--operator-signers <file>]
                               [--yes | --dry-run] <NAME | path of a sealed file>
        mintmark ledger show [--ledger <file>] [--json]
+       mintmark ledger init [--ledger <file>]
 
 ledger accept is the break glass on a deploy host: when render refused a secret because
 the host ledger forbids the change (a rotation of a rotation: forbidden secret, a rollback, a
@@ -35,7 +39,11 @@ workstation) when there is time: it is reviewed in the repository.
 
 ledger show prints the host ledger: each secret's identity, status, rotation, content hash and
 times, and pending acceptances. Never a value.
-Exit status: 0 done; 1 refused (nothing to accept, or declined); 2 could not run.
+
+ledger init starts an empty ledger on a new or rebuilt host, and its folder, mode 0700. Run it once,
+by hand, as the deploy user, never in a deploy command: the next render records every secret as
+new. A ledger already there is left alone and refused; one restored from backup needs no init.
+Exit status: 0 done; 1 refused (nothing to accept, declined, or a ledger exists); 2 could not run.
 Runbook: docs/operator-guide.md, "A deploy was refused".`
 
 func runLedger(args []string, stdout, stderr io.Writer) int {
@@ -45,12 +53,14 @@ func runLedger(args []string, stdout, stderr io.Writer) int {
 			return runLedgerAccept(args[1:], stdout, stderr)
 		case "show":
 			return runLedgerShow(args[1:], stdout, stderr)
+		case "init":
+			return runLedgerInit(args[1:], stdout, stderr)
 		case "-h", "--help", "-help":
 			fmt.Fprintln(stdout, ledgerUsage)
 			return render.ExitCannotRun
 		}
 	}
-	return usageError(stderr, "mintmark ledger", ledgerUsage, "name the subcommand: accept or show")
+	return usageError(stderr, "mintmark ledger", ledgerUsage, "name the subcommand: accept, show or init")
 }
 
 func runLedgerAccept(args []string, stdout, stderr io.Writer) int {
@@ -149,6 +159,42 @@ func runLedgerAccept(args []string, stdout, stderr io.Writer) int {
 		return render.ExitCannotRun
 	}
 	fmt.Fprintf(stdout, "Accepted %s by hand at %s: run the deploy (mintmark render) again.\n", r.Identity, a.At().Format("2006-01-02T15:04:05Z"))
+	return render.ExitOK
+}
+
+func runLedgerInit(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mintmark ledger init", flag.ContinueOnError)
+	var ledgerPath onceString
+	fs.Var(&ledgerPath, "ledger", "the host ledger (default "+ledger.DefaultPath+")")
+	rest, code, ok := parseFlags(fs, args, ledgerUsage, stdout, stderr)
+	if !ok {
+		return code
+	}
+	if len(rest) != 0 {
+		return usageError(stderr, fs.Name(), ledgerUsage, "ledger init takes no arguments")
+	}
+	p := orDefault(ledgerPath, ledger.DefaultPath)
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(stderr, "%s: %s\n", fs.Name(), fmt.Sprintf(format, a...))
+		return code
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return fail(render.ExitCannotRun, "cannot create the ledger's folder: %v", err)
+	}
+	lock, err := ledger.TakeLock(p, render.DefaultLockTimeout)
+	if err != nil {
+		return fail(render.ExitCannotRun, "%v", err)
+	}
+	defer lock.Unlock()
+	if _, err := os.Lstat(p); err == nil {
+		return fail(render.ExitRefused, "there is already a ledger at %s; nothing was changed", p)
+	} else if !errors.Is(err, iofs.ErrNotExist) {
+		return fail(render.ExitCannotRun, "%v", err)
+	}
+	if err := ledger.Write(p, &ledger.Ledger{}); err != nil {
+		return fail(render.ExitCannotRun, "cannot write the ledger: %v", err)
+	}
+	fmt.Fprintf(stdout, "Started an empty ledger at %s. The next render records every secret as new.\n", p)
 	return render.ExitOK
 }
 

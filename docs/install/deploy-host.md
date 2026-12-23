@@ -26,6 +26,10 @@ sudo ./install-tools.sh --sops-only         # sops, checked against its pinned c
 mount instead: `sudo install -D -m 0755 mintmark /opt/mintmark/bin/mintmark` and
 `sudo ./install-tools.sh --sops-only --prefix /opt/mintmark/bin`.
 
+**With several hosts, or none you want cosign on,** check the release once on your workstation, then
+copy `mintmark` and `sops` from there (`scp`, same architecture) and install them with
+`sudo install -m 0755`. Nothing updates them by itself: replace both on every host when you upgrade.
+
 The host also needs **`git`**, from its packages, and **the host's age key** where `sops` finds
 it: `SOPS_AGE_KEY_FILE` set to its path wherever `render` runs.
 
@@ -63,26 +67,38 @@ sudo mintmark trust add-operator --out /etc/mintmark/operator_signers "<your ope
 of. `trust add-operator` shows the key's fingerprint and asks: compare it with
 `ssh-keygen -lf <your key>.pub` on your workstation.
 
+**If the host cannot reach the minter** (a good sign: hosts never need to), make both files on
+your workstation with the same two commands, giving `--out` paths in an empty folder there. Check both
+fingerprints, copy the files over, and install them:
+
+```sh
+sudo install -d -m 0755 /etc/mintmark
+sudo install -m 0644 allowed_signers operator_signers /etc/mintmark/
+```
+
 ## 4. Start the ledger
 
 The host ledger remembers what the host deployed, which is what stops a never-rotate secret
-changing, or an old value coming back, without your approval. Start it with the first render,
-run once by hand with `--init-ledger`:
+changing, or an old value coming back, without your approval. Start it once, by hand:
 
 ```sh
 sudo install -d -m 0700 -o deploy /var/lib/mintmark
+sudo -u deploy mintmark ledger init
+```
+
+It is a step of its own, never part of the deploy command, on purpose: a ledger that goes missing later must stop the
+deploy, not start again silently, since an empty one accepts whatever the repository holds. Back up
+`/var/lib/mintmark` with the host's other state; if it is lost,
+[Rebuilding a host](../operator-guide.md#rebuilding-a-host) restores it.
+
+Then the first render. The app's secrets must already be merged and pulled:
+
+```sh
 sudo install -d -o deploy /srv/myapp        # the app's folder, where its .env goes
 cd /srv/infra
 sudo -u deploy env SOPS_AGE_KEY_FILE=/etc/age/host.key \
-  mintmark render --dir hosts/app-host-01 --service myapp --out /srv/myapp/.env --init-ledger
+  mintmark render --dir hosts/app-host-01 --service myapp --out /srv/myapp/.env
 ```
-
-The app's secrets must already be merged and pulled: with none for the service, `render` stops and starts
-no ledger.
-
-Never put `--init-ledger` in the deploy command: a ledger that goes missing later must stop the
-deploy, not start again silently. Back up `/var/lib/mintmark` with the host's other state; if it is
-lost, [Rebuilding a host](../operator-guide.md#rebuilding-a-host) restores it.
 
 ## 5. Deploy with render
 
@@ -102,9 +118,15 @@ compose file.
 ### With Komodo
 
 `render` runs as each stack's pre-deploy command, inside the Periphery container, so everything
-it needs goes into that container. One stack per app, its compose file in the app's own folder
-below the host's folder (for example `hosts/app-host-01/myapp/compose.yaml`, run directory
-`hosts/app-host-01/myapp`).
+it needs goes into that container. Two layouts work. The steps below show the first; the second
+differs only where step 4 says:
+
+- **One stack per app**, its compose file in the app's own folder below the host's folder
+  (`hosts/app-host-01/myapp/compose.yaml`, run directory `hosts/app-host-01/myapp`). Each app gets
+  only its own secrets.
+- **One stack per host**, one compose file for everything on it
+  (`hosts/app-host-01/compose.yaml`, run directory `hosts/app-host-01`). Simpler, with every secret of the
+  host in one `.env`.
 
 1. **On the host,** as root: `mintmark` and `sops` in `/opt/mintmark/bin` (step 1), the keys
    pinned into `/etc/mintmark` (step 3, running `/opt/mintmark/bin/mintmark`), and the ledger's
@@ -140,17 +162,30 @@ below the host's folder (for example `hosts/app-host-01/myapp/compose.yaml`, run
    - **no minted name in the stack's Environment:** Komodo passes its own `.env` last, and it wins;
    - config files to track: `../secrets/mintmark.index` (and `../.env.sops` if included), so a
      newly minted or rotated secret redeploys the stack.
-5. **Start the ledger:** deploy the stack once. Its pre-deploy step fails saying the host has no
-   ledger, which is expected (nothing is started). Komodo has now cloned the repository, so run
-   the first render once by hand in that folder, inside the container (by default
-   `/etc/komodo/stacks/<stack name>/<run directory>`):
+
+   **For one stack per host** instead: pre-deploy command `mintmark render --dir . --out .env`; no
+   additional env file, since Compose reads `.env` itself; the stack's Environment left **empty**, or
+   Komodo writes its own `.env` over it; and config files `secrets/mintmark.index` and `.env.sops`.
+5. **Start the ledger**, once per host: `docker exec <periphery container> mintmark ledger init`.
+6. **Rehearse the first render** before a deploy depends on it. Press **Pull** on the stack, so Komodo
+   clones the repository without deploying. Then render by hand in the run directory (by default
+   `/etc/komodo/stacks/<stack name>/<run directory>`) to a spare file that `.gitignore` covers:
 
    ```sh
    docker exec -w /etc/komodo/stacks/myapp/hosts/app-host-01/myapp <periphery container> \
-     mintmark render --dir .. --service myapp --out mintmark.env --init-ledger
+     mintmark render --dir .. --service myapp --out rehearsal.mintmark-tmp-1
    ```
 
-   Then deploy again. Later `render` and `ledger` commands run the same way:
+   If the app already runs from an `.env` made another way, check that both give the same
+   configuration. The two checksums must match, and neither command shows a value:
+
+   ```sh
+   docker compose --env-file <the .env in use> config | sha256sum
+   docker compose --env-file rehearsal.mintmark-tmp-1 config | sha256sum
+   ```
+
+   Delete the spare file, which holds every value in plain text, then deploy. Later `render` and
+   `ledger` commands run the same way:
    `docker exec -it -w <that folder> <periphery container> mintmark <command> ... --dir ..`.
 
 ## Check it works

@@ -226,7 +226,7 @@ func TestAction_FR007_RefusesTamperedRelease(t *testing.T) {
 // pinned action and version, and defaults the token to the workflow's own.
 func TestAction_FR007_ActionFile(t *testing.T) {
 	a := readFile(t, "action.yml")
-	for _, want := range []string{"using: composite", "sigstore/cosign-installer@", "cosign-release: v3.1.6",
+	for _, want := range []string{"using: composite", "sigstore/cosign-installer@", "cosign-release: v3.1.7",
 		`"$GITHUB_ACTION_PATH/scripts/action-verify.sh"`, "MM_VERSION: ${{ inputs.version }}",
 		"GH_TOKEN: ${{ inputs.token }}", "default: ${{ github.token }}"} {
 		if !strings.Contains(a, want) {

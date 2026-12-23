@@ -46,6 +46,21 @@ func TestVerify_FR016_BadTrustFiles(t *testing.T) {
 		f.remove(DefaultAllowedSigners)
 		expectCannotRun(t, f.verify(), "no .mintmark/allowed_signers")
 	})
+	t.Run("no allowed_signers, only sealed files", func(t *testing.T) {
+		// Before the minter's first start: the operator's seals are checked, no minter key is trusted.
+		f := newFixture(t)
+		op := testkit.NewOperatorKey(t)
+		f.r.WriteOperatorSigners(testkit.OperatorSigner(op.PublicKey))
+		testkit.SignFile(t, f.r, ".sops.yaml", op.Signer(), testkit.NSSops)
+		f.remove(DefaultAllowedSigners)
+		res := f.verify()
+		if res.Code != 0 || !strings.Contains(string(res.Stderr), "no .mintmark/allowed_signers yet") {
+			t.Fatalf("exit %d\n%s%s", res.Code, res.Stdout, res.Stderr)
+		}
+		// One receipt is enough to need the minter's key: never verified without it.
+		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})
+		expectCannotRun(t, f.verify(), "there are receipts to check")
+	})
 	t.Run("malformed allowed_signers", func(t *testing.T) {
 		f := newFixture(t)
 		f.mint("MYAPP_JWT_SECRET", testkit.Fields{})

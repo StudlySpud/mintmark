@@ -20,8 +20,8 @@ Each release `vX.Y.Z` publishes, all built from the tagged commit:
   arm64 image is built from the same Dockerfile and the same Debian packages. There is no `latest` or other moving tag: a
   deployment names the exact version.
 
-The release notes are the version's section of `CHANGELOG.md`. Versions below 1.0.0 are marked
-as pre-releases.
+The release notes are the version's section of `CHANGELOG.md`. Versions below 1.0.0 were
+marked as pre-releases.
 
 ## Before the first release
 
@@ -33,12 +33,13 @@ first tag is not spent on it.
 
 ## Cutting a release
 
-1. **Choose the version.** Below 1.0.0, a release that changes behaviour or a file format raises
-   the minor version (`v0.2.0`); a fix raises the patch version (`v0.1.1`). A version number is
+1. **Choose the version.** A change that breaks a command, the API or a file format raises the
+   major version (`v2.0.0`); a new feature the minor (`v1.1.0`); a fix the patch (`v1.0.1`). A version number is
    used once, ever (see *When a release fails*).
 2. **Write the notes.** In a pull request to `main`, rename `CHANGELOG.md`'s `## [Unreleased]`
-   heading to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty `## [Unreleased]` above it. Check
-   the notes print:
+   heading to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty `## [Unreleased]` above it. Raise
+   the version the install guides download (the check below lists any it finds stale), and tag soon after
+   merging: until then `main`'s guides name a release that does not exist. Check the notes print:
 
    ```sh
    scripts/release-notes.sh vX.Y.Z
@@ -122,9 +123,7 @@ cosign verify-attestation --type spdxjson ghcr.io/studlyspud/mintmark:vX.Y.Z \
 The signatures are keyless: there is no Mintmark signing key to leak. Each one is recorded in
 Sigstore's public transparency log, Rekor, which is what lets anyone check it later.
 
-While the repository is private, downloading needs a GitHub token that can read it (for example
-`gh release download vX.Y.Z --repo StudlySpud/mintmark`), and pulling the image needs a
-`docker login ghcr.io` with one.
+cosign must be v3 or later: 2.x reports "no signatures found" for the image.
 
 ## Rebuilding a binary to compare
 

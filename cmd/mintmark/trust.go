@@ -43,7 +43,8 @@ there, or the dry run passed; 1 refused; 2 could not run. Runbook: docs/operator
 trust add-operator adds an operator's public key to an operator signers file: a deploy host's pinned
 /etc/mintmark/operator_signers, or the repository's .mintmark/operator_signers. Shows the key's
 type and fingerprint and asks first; adding a key already there changes nothing. The entry
-is for the operator namespaces only, so the key is never taken for a minter key. Runbook:
+is for the operator namespaces only, so the key is never taken for a minter key. Both commands
+make .mintmark at the top of a Git checkout when it is missing. Runbook:
 docs/operator-guide.md, "Adding or retiring an operator key".`
 
 func runTrust(args []string, stdout, stderr io.Writer) int {
@@ -78,8 +79,9 @@ func runTrust(args []string, stdout, stderr io.Writer) int {
 			return usageError(stderr, fs.Name(), trustUsage, "--name %v", err)
 		}
 	}
-	if fi, err := os.Stat(filepath.Dir(out.value)); err != nil || !fi.IsDir() {
-		fmt.Fprintf(stderr, "%s: the directory of %s does not exist\n", fs.Name(), out.value)
+	makeDir, err := signersFolder(out.value)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
 		return exitCannotRun
 	}
 	key, _, err := signers.ParsePublicKey(rest[0])
@@ -106,6 +108,12 @@ func runTrust(args []string, stdout, stderr io.Writer) int {
 	plan.Add("trust", out.value, "for the operator namespaces only, never as a minter key")
 	if proceed, code := operator.Confirm(io, &plan, operator.ConfirmOptions{Yes: yes.value}); !proceed {
 		return code
+	}
+	if makeDir {
+		if err := os.Mkdir(filepath.Dir(out.value), 0o755); err != nil && !errors.Is(err, fs2.ErrExist) {
+			fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
+			return exitCannotRun
+		}
 	}
 	res, err := signers.Add(out.value, rest[0], name.value)
 	if err != nil {
@@ -155,8 +163,9 @@ func runTrustAdd(args []string, stdout, stderr io.Writer) int {
 	if err := client.CheckCAFile(ca); err != nil {
 		return usageError(stderr, fs.Name(), trustUsage, "%v", err)
 	}
-	if fi, err := os.Stat(filepath.Dir(out.value)); err != nil || !fi.IsDir() {
-		return fail(exitCannotRun, "the directory of %s does not exist", out.value)
+	makeDir, err := signersFolder(out.value)
+	if err != nil {
+		return fail(exitCannotRun, "%v", err)
 	}
 	existing, data, mode, err := readSigners(out.value)
 	if err != nil {
@@ -216,11 +225,35 @@ func runTrustAdd(args []string, stdout, stderr io.Writer) int {
 	if _, err := sshsig.ParseAllowedSigners(data); err != nil {
 		return fail(exitCannotRun, "the new line does not parse (%v); nothing was written", err)
 	}
+	if makeDir {
+		if err := os.Mkdir(filepath.Dir(out.value), 0o755); err != nil && !errors.Is(err, fs2.ErrExist) {
+			return fail(exitCannotRun, "%v", err)
+		}
+	}
 	if err := signers.WriteAtomic(out.value, data, mode); err != nil {
 		return fail(exitCannotRun, "cannot write %s: %v", out.value, err)
 	}
 	fmt.Fprintf(stdout, "added the minter %s's key %s to %s\n", mk.Name, mk.Fingerprint, out.value)
 	return exitOK
+}
+
+// signersFolder checks that the folder of out exists. A missing .mintmark at the top of a Git
+// checkout is made when the file is written (true); any other missing folder is an error saying
+// how to make it.
+func signersFolder(out string) (bool, error) {
+	dir := filepath.Dir(out)
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		return false, nil
+	}
+	if filepath.Base(dir) == ".mintmark" {
+		_, atTop := os.Stat(filepath.Join(filepath.Dir(dir), ".git"))
+		_, exists := os.Lstat(dir)
+		if atTop == nil && errors.Is(exists, fs2.ErrNotExist) {
+			return true, nil
+		}
+		return false, fmt.Errorf("the directory of %s does not exist: run this at the top of your repository,\nwhere .mintmark belongs. Nothing was written", out)
+	}
+	return false, fmt.Errorf("the directory of %s does not exist: make it first (mkdir -p %s). Nothing was written", out, dir)
 }
 
 // trustBeforeWrite, when a test sets it, runs just before trust add re-reads the file to write.

@@ -93,7 +93,8 @@ mintmark trust add-operator [--name <principal>] [--yes] --out <file> "<public k
 ```
 
 Shows the key's type and fingerprint, asks for confirmation, then adds the entry to `<file>`,
-creating it if missing (its directory must exist). Used on deploy hosts and, by hand, for
+creating it if missing. Its directory must exist, except `.mintmark` at the top of a Git checkout,
+which is made. Used on deploy hosts and, by hand, for
 the repository's `.mintmark/operator_signers`.
 
 ## `mintmark trust add`
@@ -117,7 +118,7 @@ mintmark trust add --server <url> --out <file> [--fingerprint <SHA256:...>]
    setup script can run again. Refuse (exit 1) when the key is there in another line, or the
    name is used by another key there.
 5. Append the line atomically (new file 0644, an existing file keeps its mode; its folder must
-   exist; a file that does not parse as allowed_signers is never rewritten, exit 2). `--dry-run`
+   exist, or be `.mintmark` at the top of a Git checkout, which is made; a file that does not parse as allowed_signers is never rewritten, exit 2). `--dry-run`
    stops before. The file is read again just before writing; if it changed meanwhile, nothing
    is written (exit 2, "run again"). A symbolic link at `--out` is refused (give the real path);
    an existing file keeps its owner and group. The request goes through `HTTPS_PROXY`/`NO_PROXY` like the mint client's.

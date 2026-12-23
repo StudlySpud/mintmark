@@ -141,4 +141,4 @@ operator: say so in the pull request, and do not try to work around it.
 
 - Every flag and exit code: <https://github.com/StudlySpud/mintmark/blob/main/docs/reference/mint-client.md>.
 - How it works: <https://github.com/StudlySpud/mintmark/blob/main/docs/how-it-works.md>.
-- Until those are public, `mintmark mint --help` and `mintmark verify --help` give the same flags.
+- Offline, `mintmark mint --help` and `mintmark verify --help` give the same flags.

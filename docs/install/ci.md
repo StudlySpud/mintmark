@@ -7,6 +7,10 @@ itself. It decrypts nothing and needs no key.
 
 On GitHub, use Mintmark's Action. On any other CI, the recipe below does the same in a few lines.
 
+Add this check **after** the minter's key is in `.mintmark/allowed_signers` on your main branch
+([First setup](../operator-guide.md#first-setup), step 7): until then `verify --base` has no key to
+check receipts with and fails every change.
+
 ## On GitHub: the Action
 
 Add a workflow, for example `.github/workflows/secrets.yml`:
@@ -39,31 +43,8 @@ the pull request's base branch (on a push, the previous commit). It runs on Linu
 runners.
 
 Its other inputs are optional: `base`, a full ref (`refs/remotes/origin/main`) or commit to
-compare with instead; `path`, the repository root when it is not the workspace; and `token`,
-below. Its output `result` is `pass` or `fail`, for a later step.
-
-### While the Mintmark repository is private
-
-Two things are needed until Mintmark is public, and neither after:
-
-1. **Access to the Action.** A private repository's Action can be used only by repositories its
-   owner allows: in the Mintmark repository, *Settings*, *Actions*, *General*, *Access*. The
-   maintainer sets this.
-2. **A token to download the release.** The workflow's own token cannot read another private
-   repository. Store a fine-grained, read-only token (repository access: Mintmark only;
-   permission: *Contents*, read) as a secret of your repository, say `MINTMARK_RELEASE_TOKEN`,
-   and pass it:
-
-   ```yaml
-         - uses: StudlySpud/mintmark@<commit> # vX.Y.Z
-           with:
-             version: vX.Y.Z
-             token: ${{ secrets.MINTMARK_RELEASE_TOKEN }}
-   ```
-
-   The Action uses it for the download only; nothing after that sees it.
-
-Without them, the step fails saying it could not download the release, and names this guide.
+compare with instead; `path`, the repository root when it is not the workspace; and `token`, the
+token that downloads the release (default: the workflow's own), for a private fork of Mintmark. Its output `result` is `pass` or `fail`, for a later step.
 
 ## Make it a required check
 
@@ -86,21 +67,34 @@ Changes to those files fail `verify` on purpose, unless signed by an operator ke
 base branch (`.sops.yaml` and the policy), so they always reach the operator.
 [First setup](../operator-guide.md#first-setup) explains the order to add them in.
 
+**If merging deploys, make the deploy wait for `verify` too.** A required check stops a merge, but an
+administrator can bypass it, and a push straight to the branch may skip it. Where a workflow deploys,
+or moves the branch your deploy tool follows, make that job depend on this one, so a failure stops
+the deploy however the change arrived:
+
+```yaml
+  deploy:
+    needs: verify        # in the same workflow as the verify job
+```
+
+`render` on each host is the last line: it checks everything again with the keys pinned there.
+
 ## On any other CI
 
 The same steps by hand: download the release, check it, run `verify --base`. Your CI job needs
-`git`, `curl` (or `gh`), `cosign` v3 or later and the repository's full history.
+`git`, `curl`, `cosign` v3 or later and the repository's full history.
 
 ```sh
 set -eu
-VERSION=0.1.4                                   # the release, pinned
+VERSION=1.0.0                                   # the release, pinned
 FILE="mintmark_${VERSION}_linux_amd64.tar.gz"   # or linux_arm64, darwin_amd64, darwin_arm64
 BASE=refs/remotes/origin/main                   # the branch being merged into, named in full
 REPO=owner/name                                 # as the policy's repository: field says
 
 mkdir -p /tmp/mintmark && cd /tmp/mintmark
-gh release download "v$VERSION" --repo StudlySpud/mintmark \
-  -p "$FILE" -p checksums.txt -p checksums.txt.sigstore.json
+for f in "$FILE" checksums.txt checksums.txt.sigstore.json; do
+  curl -fLO "https://github.com/StudlySpud/mintmark/releases/download/v$VERSION/$f"
+done
 cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "https://github.com/StudlySpud/mintmark/.github/workflows/release.yml@refs/tags/v$VERSION"
@@ -111,10 +105,6 @@ cd -
 git fetch --no-tags origin "+refs/heads/main:$BASE"   # the base, if the clone lacks it
 /tmp/mintmark/mintmark verify --base "$BASE" --repository "$REPO"
 ```
-
-While the Mintmark repository is private, give `gh` a read-only token as `GH_TOKEN` (the same
-kind as above), from your CI's secret store. Once it is public, `curl -fLO` on each release file
-works without one.
 
 Name the base in full, as above. A short name such as `main` that also names a tag is refused,
 since anyone who can push a tag could otherwise choose which keys CI trusts. A shallow clone is

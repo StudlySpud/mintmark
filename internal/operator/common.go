@@ -130,6 +130,9 @@ func ClosingVerify(io *IO, repo string, changed bool) int {
 	fmt.Fprintln(io.Stdout, "\nmintmark verify:")
 	v := verify.Run(verify.Options{Repo: repo})
 	v.WriteText(io.Stdout, io.Stderr)
+	for _, n := range v.Notes {
+		fmt.Fprintln(io.Stdout, n)
+	}
 	code := v.ExitCode()
 	switch {
 	case code == ExitCannotRun && changed:

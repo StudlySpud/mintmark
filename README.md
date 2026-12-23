@@ -5,6 +5,10 @@
   </picture>
 </h1>
 
+[![CI](https://github.com/StudlySpud/mintmark/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/StudlySpud/mintmark/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/StudlySpud/mintmark)](https://github.com/StudlySpud/mintmark/releases/latest)
+[![License](https://img.shields.io/github/license/StudlySpud/mintmark)](LICENSE)
+
 > *Mints secrets your agents can deliver but never read, each with a signed mark of origin.*
 
 Mintmark is a small, self-hosted service for GitOps repositories that keep their secrets in
@@ -109,8 +113,8 @@ host.
 
 ## Versions
 
-Mintmark is below 1.0. Until then, any release may change commands or file formats, and only the
-latest release gets fixes. Each release's changes are in [CHANGELOG.md](CHANGELOG.md).
+From 1.0, versions follow [Semantic Versioning](https://semver.org): commands, the API and file
+formats keep working until the next major version. Only the latest release gets fixes. Each release's changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Please read before relying on it
 

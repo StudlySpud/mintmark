@@ -2,7 +2,7 @@
 
 What a deploy host runs before starting its services: the checks it repeats against the keys pinned
 on the host, the host ledger ([ledger-format.md](ledger-format.md)), the `.env` it writes, and
-`ledger accept` and `ledger show`.
+`ledger accept`, `ledger init` and `ledger show`.
 
 ## Synopsis
 
@@ -142,6 +142,17 @@ neither and no terminal refuses). `--service` and `--include` give the same scop
 `{identity, from_sha256, to_sha256, accepted_at}` in the ledger's
 `accepted_by_hand` list; the next `render` that sees that exact content passes it, records it
 as "accepted by hand at <time>", and removes the pending item. Exit status as `render`.
+
+## `mintmark ledger init`
+
+```text
+mintmark ledger init [--ledger <file>]
+```
+
+Starts an empty ledger, mode 0600, on a new or rebuilt host, and its folder, mode 0700, if missing. Takes
+the lock. Refuses, changing nothing, when there is already a file at that path (exit 1). Run it once by hand, as the
+deploy user; `render --init-ledger` does the same as part of a first render. Neither belongs in a
+deploy command: a lost ledger must stop the deploy.
 
 ## `mintmark ledger show`
 

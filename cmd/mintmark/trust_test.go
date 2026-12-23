@@ -67,6 +67,35 @@ func TestTrust_US6_4_AddOperator(t *testing.T) {
 	}
 }
 
+// TestTrust_MakesMintmarkFolder: in a repository with no .mintmark yet, the first operator key
+// makes it, once confirmed; below the top, or for any other missing folder, it says what to do.
+func TestTrust_MakesMintmarkFolder(t *testing.T) {
+	k := testkit.NewOperatorKey(t)
+	r := testkit.NewRepo(t)
+	out := r.Path(".mintmark/operator_signers")
+	os.RemoveAll(filepath.Dir(out))
+
+	res := mm(t, "trust", "add-operator", "--out", out, k.PublicKey) // no terminal to confirm on
+	if _, err := os.Stat(filepath.Dir(out)); res.code == exitOK || err == nil {
+		t.Fatalf("made the folder without confirmation: %v\n%s", err, res.all())
+	}
+	wantCode(t, mm(t, "trust", "add-operator", "--out", out, "--yes", k.PublicKey), exitOK, "first key")
+	if _, err := os.Stat(out); err != nil {
+		t.Error(err)
+	}
+
+	sub := filepath.Join(r.Dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res = mm(t, "trust", "add-operator", "--out", filepath.Join(sub, ".mintmark", "operator_signers"), "--yes", k.PublicKey)
+	wantCode(t, res, exitCannotRun, "below the top")
+	wantOut(t, res, "below the top", "top of your repository")
+	res = mm(t, "trust", "add-operator", "--out", filepath.Join(sub, "etc", "operator_signers"), "--yes", k.PublicKey)
+	wantCode(t, res, exitCannotRun, "another folder")
+	wantOut(t, res, "another folder", "mkdir -p")
+}
+
 // TestTrust_Usage: refusals that change nothing and never echo a private key.
 func TestTrust_Usage(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "operator_signers")
