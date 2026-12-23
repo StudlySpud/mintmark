@@ -50,7 +50,7 @@ Hardware key recommended.
 ## How it meets them
 
 - **It writes a new file rather than editing one.** Adding a value to an existing SOPS file needs
-  a private key; creating a new file needs only the hosts' public keys. So Mintmark creates one
+  a private key; creating a new file needs only the hosts' public keys. So the minter creates one
   new encrypted file per secret, and holds no key that can decrypt anything. Each secret can then
   be added, rotated or removed on its own.
 - **It generates every value itself.** A request names the secrets and their types, never their
@@ -67,9 +67,9 @@ Hardware key recommended.
 - **Recipients come from the operator, never the request.** Who can decrypt is set in an
   operator-signed policy or the repository's `.sops.yaml`.
 - **Post-quantum by default.** Hosts' keys are age's hybrid post-quantum keys, and a classic key
-  is refused unless the operator signs a policy allowing it. Changing who can decrypt a file is
-  an ordinary `sops updatekeys`: receipts bind a file's values, not its recipients, so they keep
-  verifying.
+  is refused unless the operator signs a policy allowing it. Changing who can decrypt is one
+  command for the operator, `mintmark rekey`: receipts bind a file's values, not its recipients, so
+  they keep verifying.
 - **The workflow barely changes.** The requester commits the files, CI checks them, and the
   host's deploy step becomes one command that verifies, decrypts with the host's own key and
   writes the `.env`.
@@ -125,11 +125,20 @@ formats keep working until the next major version. Only the latest release gets 
 
 ## What it is, and is not
 
-Mintmark creates **random secrets no person needs to know**: session-signing keys, encryption
-keys, internal passwords. It does not handle secrets issued by someone else (a vendor's API token)
-or secrets a person must type (an admin password). It never decrypts, never stores a value, and
-never writes to your repository: the requester commits what it is given, CI and each deploy host
-verify it, and the host decrypts as it always has.
+Mintmark covers both kinds of secret a service needs:
+
+- **Random secrets no person needs to know** (session-signing keys, encryption keys, internal
+  passwords). An agent asks, the minter makes them, and no one ever sees the value.
+- **Secrets a person already has** (a vendor's API token, an admin password you must type). The
+  operator writes these on their own workstation with `mintmark edit`, which encrypts the file
+  and seals it with their key. CI and each deploy host check the seal just as they check a receipt.
+
+An agent can only ask for the first kind: nothing it sends can carry a value in.
+
+It is not a secret store or a vault. The encrypted files live in your Git repository, and the minter
+keeps no copy of a value, holds no key that could decrypt one, and never writes to your
+repository: whoever asked commits what it is given. Decryption happens only where the keys already
+are, on each deploy host and the operator's workstation, and `sops` does it.
 
 ## Security, contributing, license
 
