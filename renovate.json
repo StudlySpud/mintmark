@@ -5,6 +5,10 @@
     "helpers:pinGitHubActionDigests"
   ],
   "automerge": false,
+  "reviewers": [
+    "StudlySpud"
+  ],
+  "assignAutomerge": true,
   "vulnerabilityAlerts": {
     "labels": [
       "security"
@@ -45,6 +49,23 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Ordinary updates arrive as one pull request a month. Major versions come on their own, on any day. Security fixes ignore this rule: Renovate raises each at once, by itself. First in the list, so the rules below keep SOPS, the base images and Go in pull requests of their own.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "pinDigest"
+      ],
+      "groupName": "monthly updates",
+      "schedule": [
+        "* 0-3 1 * *"
+      ],
+      "prBodyNotes": [
+        "CI fails while a tool in `scripts/install-tools.sh` has a new version but its old checksum: run `scripts/update-tool-sums.sh` on this branch, review the new sums and commit them."
+      ]
+    },
     {
       "description": "The SOPS Go module and the sops command line always move together (product spec N10).",
       "matchPackageNames": [
@@ -99,9 +120,12 @@
       ]
     },
     {
-      "description": "cosign in the install script and in the Action move together, so releases are signed and checked with the same version.",
+      "description": "A new major cosign moves in the install script and in the Action together, so releases are signed and checked with the same version. Smaller updates are together already, in the monthly pull request.",
       "matchDepNames": [
         "sigstore/cosign"
+      ],
+      "matchUpdateTypes": [
+        "major"
       ],
       "groupName": "cosign"
     },

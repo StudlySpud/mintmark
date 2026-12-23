@@ -147,10 +147,12 @@ names, so any recent Go works.
 
 ## When to release
 
-Releases happen when the maintainer chooses, with two exceptions that mean **release soon**:
+Releases happen when the maintainer chooses. Renovate raises ordinary dependency updates in one
+pull request on the 1st of each month, with SOPS, the base images and Go in their own, so a release
+after merging those is a good rhythm. Two exceptions mean **release soon**:
 
-- **A security fix that reaches Mintmark's code.** Renovate opens a pull request labelled
-  `security`, with the advisory linked. Check whether the code can reach it: the weekly
+- **A security fix that reaches Mintmark's code.** Renovate opens a pull request at once, labelled
+  `security`, with the advisory and its severity. Check whether the code can reach it: the weekly
   govulncheck run opens an issue titled *govulncheck: reachable vulnerability* when it can, and
   CI's `vulncheck` job fails. Reachable: merge the fix and release the next patch version. Not
   reachable: merge it with the next ordinary release.
