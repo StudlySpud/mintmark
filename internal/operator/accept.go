@@ -17,7 +17,6 @@ import (
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/rotation"
 	"github.com/StudlySpud/mintmark/internal/seal"
-	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 )
 
@@ -126,7 +125,7 @@ func Accept(io *IO, o AcceptOptions) int {
 	if _, err := approval.Parse(signed); err != nil {
 		return report(io, Failed("%s: the approval could not be read back (%v); it was not written", rel, err))
 	}
-	if err := signers.WriteAtomic(filepath.Join(repo, filepath.FromSlash(rel))+approvalSuffix, signed, 0o644); err != nil {
+	if err := writeCommitted(filepath.Join(repo, filepath.FromSlash(rel))+approvalSuffix, signed); err != nil {
 		return report(io, Failed("writing %s%s: %v", rel, approvalSuffix, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s%s\n", rel, approvalSuffix)
@@ -536,7 +535,7 @@ func acceptDeletion(io *IO, o AcceptOptions, repo, abs string) int {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return report(io, Failed("creating the folder of %s: %v", out, err))
 	}
-	if err := signers.WriteAtomic(dst, deletion.Assemble(m, sig), 0o644); err != nil {
+	if err := writeCommitted(dst, deletion.Assemble(m, sig)); err != nil {
 		return report(io, Failed("writing %s: %v", out, err))
 	}
 	fmt.Fprintf(io.Stdout, "wrote %s\n", out)

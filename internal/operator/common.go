@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/StudlySpud/mintmark/internal/gitread"
+	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/verify"
 	"golang.org/x/term"
 )
@@ -153,4 +154,11 @@ func evalAbs(dir string) (string, error) {
 		return "", err
 	}
 	return filepath.EvalSymlinks(abs)
+}
+
+// writeCommitted writes a file the repository holds, such as a seal or a signature: a new one with
+// mode 0644, an existing one with the mode it has, so that a checkout shared through a group stays
+// writable by it.
+func writeCommitted(path string, data []byte) error {
+	return signers.WriteAtomic(path, data, signers.KeptMode(path, 0o644))
 }

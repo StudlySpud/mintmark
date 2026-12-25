@@ -641,11 +641,23 @@ the password, or pick one without those characters (see
 changes nothing. A new path is created with the recipients `.sops.yaml` gives it. Minted files
 are refused.
 
+In a YAML, JSON or INI file, a key ending `_unencrypted` stays readable in Git: that is SOPS's own
+convention, for notes and settings that are not secret. `edit` and `seal` list those keys, such as
+`readable in Git: smtp.note_unencrypted`. If one of them is a secret, rename the key and edit again; if you
+had already committed it, replace the secret, because Git history keeps the old one. `render` does not
+deliver these files, only dotenv ones.
+
+**In a checkout several people share** through a group, with the group able to write, any of them can edit
+a file another one sealed. The new seal belongs to whoever ran `edit`, with the same group and mode. If
+the seal cannot be replaced, `edit` says so before it opens the editor.
+
 Commit the file and its `.seal`. **CI** lists the file as `changed`. **How to tell it worked:**
 `mintmark verify` passes.
 
-**If it fails halfway:** if the edit was saved but sealing was refused (a duplicate variable name,
-a plaintext value, a value Docker Compose would change), fix the file with `mintmark edit` again; `verify` fails until it is sealed.
+**If it fails halfway:** `verify` fails until the file is sealed. If the edit was saved but sealing was
+refused (a duplicate variable name, a plaintext value, a value Docker Compose would change), fix the
+file with `mintmark edit` again. If the edit was saved but the seal could not be signed or written (no touch
+on the security key, a full disk), fix that and run `mintmark seal <file>`.
 
 ### Choosing a hand-written value
 

@@ -2,7 +2,9 @@ package operator
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/seal"
+	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrules"
 	"github.com/StudlySpud/mintmark/internal/sopsrun"
@@ -71,6 +74,9 @@ func Edit(io *IO, o EditOptions) int {
 		return code
 	}
 
+	if err := canSeal(repo, rel); err != nil {
+		return report(io, err)
+	}
 	res, err := sopsEdit(context.Background(), repo, rel)
 	if err != nil {
 		return report(io, Failed("%v. %s and its seal were left as they were.", err, rel))
@@ -99,6 +105,9 @@ func Edit(io *IO, o EditOptions) int {
 	}
 	checkDuplicateNames(repo, working, []*candidate{c})
 	if c.refusal == "" {
+		c.refusal = c.unencrypted()
+	}
+	if c.refusal == "" {
 		c.refusal = composeUnsafe(repo, rel)
 	}
 	if c.refusal != "" {
@@ -106,13 +115,36 @@ func Edit(io *IO, o EditOptions) int {
 		return ExitFailed
 	}
 	if err := op.reseal(repo, rel); err != nil {
-		return report(io, Failed("%s was written by sops but its seal was not: %v", rel, err))
+		return report(io, Failed("%s was written by sops but its seal was not: %v.\nverify fails until it is sealed: once that is fixed, run mintmark seal %s", rel, err, repopath.ShellQuote(rel)))
 	}
 	fmt.Fprintf(io.Stdout, "sealed %s\n", rel)
+	if note := c.readableNote(); note != "" {
+		fmt.Fprintf(io.Stdout, "%s\n", note)
+	}
 	if err := refreshIndexes(io, repo, []string{rel}, nil); err != nil {
 		return report(io, Failed("%s was written and sealed, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", rel, err))
 	}
 	return ClosingVerify(io, repo, true)
+}
+
+// canSeal refuses an edit whose seal could not be written afterwards, before the editor opens:
+// sops saves the file first, so finding out later leaves a changed file that fails verify (#62).
+func canSeal(repo, rel string) error {
+	sealPath := filepath.Join(repo, filepath.FromSlash(rel)) + ".seal"
+	if _, err := os.Stat(filepath.Dir(sealPath)); errors.Is(err, fs.ErrNotExist) {
+		return nil // sops edit creates the folder
+	}
+	err := signers.CanWrite(sealPath, signers.KeptMode(sealPath, 0o644))
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, signers.ErrOwner):
+		return CannotRun("cannot replace %s.seal: it is not yours, and not shared with you through a group you are in.\n"+
+			"The editor was not opened and nothing was changed. Run edit as the seal's owner, or have them share it:\n"+
+			"chgrp <your shared group> %[2]s && chmod g+rw %[2]s",
+			rel, repopath.ShellQuote(rel+".seal"))
+	}
+	return CannotRun("cannot write %s.seal: %v. The editor was not opened and nothing was changed.", rel, err)
 }
 
 // editTarget is the file's repository path; unlike other commands it may not exist yet, nor its
