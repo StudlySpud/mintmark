@@ -39,7 +39,7 @@ in the same change.
 
 ### Shared checkouts (#62)
 
-- **FR-005** Before it opens the editor, `edit` checks that it can write the seal, and otherwise stops
+- **FR-005** Before it opens the editor, `edit` checks that it can write the file and its seal, and otherwise stops
   with nothing changed, saying what to do.
 - **FR-006** Replacing a file as a user other than root, where the owner cannot be kept: accepted when
   the file keeps its group and its mode lets the group read it. Otherwise refused, as

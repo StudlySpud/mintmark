@@ -647,9 +647,21 @@ convention, for notes and settings that are not secret. `edit` and `seal` list t
 had already committed it, replace the secret, because Git history keeps the old one. `render` does not
 deliver these files, only dotenv ones.
 
-**In a checkout several people share** through a group, with the group able to write, any of them can edit
-a file another one sealed. The new seal belongs to whoever ran `edit`, with the same group and mode. If
-the seal cannot be replaced, `edit` says so before it opens the editor.
+**In a checkout several users share,** such as you and an agent with its own account, Git gives each file it
+writes to whoever ran it. Any of you can still `seal` and `edit` it, whoever owns it, when you share a
+group that can write. Set that up once, at the top of the checkout:
+
+```bash
+sudo chgrp -R <group> .
+sudo chmod -R g+rwX .
+sudo find . -type d -exec chmod g+s {} +      # new files keep the group
+git config core.sharedRepository group
+```
+
+Then set `umask 002` for every one of them (in the shell profile, or a service's own settings):
+otherwise the next `git pull` writes files the group can read and not write. The new seal belongs to whoever ran `edit`,
+with the same group and mode. If the file or its seal could not be written, `edit` says so before it opens
+the editor.
 
 Commit the file and its `.seal`. **CI** lists the file as `changed`. **How to tell it worked:**
 `mintmark verify` passes.

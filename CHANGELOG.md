@@ -23,7 +23,7 @@ A drop-in update: no file format changes, and `verify` and `render` accept every
 ### Fixed
 
 - `edit`, and every command that rewrites a seal, works in a checkout shared through a group when a colleague owns the file.
-- `edit` checks that it can write the seal before it opens the editor, instead of leaving a changed file unsealed.
+- `edit` checks that it can write the file and its seal before it opens the editor, instead of losing the edit or leaving a changed file unsealed.
 - The documents no longer say that every value in a sealed YAML, JSON or INI file is encrypted, and say that `render` neither delivers such a file nor records it in the ledger.
 
 ## [1.0.0] - 2026-12-23

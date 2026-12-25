@@ -206,7 +206,7 @@ memory to refuse a value Docker Compose would change (the list is in
 [render](render.md#steps-stop-at-the-first-failure), step 6; the message names the variable and the
 reason, never the value), then seals; if they fail, the file is left as `sops`
 wrote it, unsealed, and the command exits 1 naming the problem. Readable keys are listed after `sealed
-<file>`. Before it runs `sops`, it checks that it can write the seal, and otherwise exits 2 with nothing
+<file>`. Before it runs `sops`, it checks that it can write the file and its seal, and otherwise exits 2 with nothing
 changed. `--dry-run` shows whether it would edit or create the file and seal
 it, runs neither `sops` nor `ssh-keygen`, and exits 0.
 

@@ -74,7 +74,7 @@ func Edit(io *IO, o EditOptions) int {
 		return code
 	}
 
-	if err := canSeal(repo, rel); err != nil {
+	if err := canSave(repo, rel); err != nil {
 		return report(io, err)
 	}
 	res, err := sopsEdit(context.Background(), repo, rel)
@@ -127,14 +127,31 @@ func Edit(io *IO, o EditOptions) int {
 	return ClosingVerify(io, repo, true)
 }
 
-// canSeal refuses an edit whose seal could not be written afterwards, before the editor opens:
-// sops saves the file first, so finding out later leaves a changed file that fails verify (#62).
-func canSeal(repo, rel string) error {
-	sealPath := filepath.Join(repo, filepath.FromSlash(rel)) + ".seal"
-	if _, err := os.Stat(filepath.Dir(sealPath)); errors.Is(err, fs.ErrNotExist) {
-		return nil // sops edit creates the folder
+// canSave refuses, before the editor opens, an edit that could not be saved or sealed afterwards.
+// sops writes into the file itself, so one the user cannot write loses what they typed; and it saves
+// before the seal is made, so a seal that cannot be written leaves a changed file that fails verify
+// (#62). It changes nothing.
+func canSave(repo, rel string) error {
+	file := filepath.Join(repo, filepath.FromSlash(rel))
+	f, err := os.OpenFile(file, os.O_WRONLY, 0) // neither creates nor truncates it
+	switch {
+	case err == nil:
+		f.Close()
+	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrPermission):
+		return CannotRun("cannot write %s: you do not have permission. The editor was not opened and nothing was changed.\n"+
+			"Run edit as the file's owner, or have them let the group you share write it: chmod g+w %s", rel, repopath.ShellQuote(rel))
+	default:
+		return CannotRun("cannot write %s: %v. The editor was not opened and nothing was changed.", rel, err)
 	}
-	err := signers.CanWrite(sealPath, signers.KeptMode(sealPath, 0o644))
+	sealPath := file + ".seal"
+	if dir := filepath.Dir(file); !isDir(dir) { // sops edit creates the folder, in the nearest one there is
+		for !isDir(dir) && dir != filepath.Dir(dir) {
+			dir = filepath.Dir(dir)
+		}
+		sealPath = filepath.Join(dir, filepath.Base(sealPath))
+	}
+	err = signers.CanWrite(sealPath, signers.KeptMode(sealPath, 0o644))
 	switch {
 	case err == nil:
 		return nil
@@ -145,6 +162,11 @@ func canSeal(repo, rel string) error {
 			rel, repopath.ShellQuote(rel+".seal"))
 	}
 	return CannotRun("cannot write %s.seal: %v. The editor was not opened and nothing was changed.", rel, err)
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // editTarget is the file's repository path; unlike other commands it may not exist yet, nor its

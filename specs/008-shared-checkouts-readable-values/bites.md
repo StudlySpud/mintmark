@@ -8,6 +8,7 @@
 | | no check of the mode | a private file changes hands |
 | | no check for root | root loses the owner |
 | `TestEdit_FR005_ChecksTheSealFirst` | no check before the editor | the file was edited though its seal could not be written |
+| `TestCanSave_FR005` | no check of the file; none of a new file's folder | each accepted |
 | `TestEdit_FR008_KeepsModes` | mode 0644 always | the seal has mode 0644 after `edit` and `seal` |
 | `TestRelease_Workflow_M7` | no `attestations: write`; no attest step; image not verified | each named |
 | `TestDocTests_ListsEveryTestThatReadsADocument_FR012` | a test left off; a listed test renamed; a new test that reads a guide | each named |
