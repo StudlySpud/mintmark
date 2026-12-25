@@ -11,7 +11,8 @@
 #   - Renovate's branches run once, for their pull request, not again for the push.
 #   - The changes job looks at what a branch or pull request changes. When it is only documents
 #     that no test reads (specs, CHANGELOG.md, ...) the four jobs are skipped; when it is only
-#     documents some test reads (docs/, README.md, SECURITY.md, skills/, examples' .md, a quickstart.md) only test runs. A skipped job
+#     documents some test reads (docs/, README.md, SECURITY.md, skills/, examples' .md) only test
+#     runs, and only the tests that read documents (scripts/doc-tests.sh). A skipped job
 #     reports success, so main's required checks are still met. main, the weekly run and a
 #     manual run always run everything, and so does every job if changes itself fails.
 #   - Each job keeps its own Go build cache, and the image build keeps its layers in the
@@ -169,19 +170,27 @@ jobs:
           scripts/install-tools.sh --prefix "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # Only documents changed: the tests that read them, not the whole suite.
+      - name: Documentation tests
+        if: ${{ needs.changes.result == 'success' && needs.changes.outputs.code != 'true' }}
+        run: scripts/doc-tests.sh
+
       # The audit-file test needs unprivileged user namespaces, which Ubuntu restricts by default
       # through AppArmor (6.3). It fails rather than skips in CI.
       - name: Allow unprivileged user namespaces
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.code == 'true' }}
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # -count=1: a cached result could hide a change, since tests that run the built binary
       # from another package are not re-run when only cmd/mintmark changed.
       - name: Test
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.code == 'true' }}
         run: go test -race -count=1 ./...
 
       # The process-protection and audit-file tests, again with -v so the log shows they ran,
       # not skipped (N8, 6.3).
       - name: Security startup tests, shown
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.code == 'true' }}
         run: go test -count=1 -v -run 'TestServe_N8_NotDumpableNoCore|TestServe_6_3_AuditFileFatal' ./internal/serve
 
   vulncheck:

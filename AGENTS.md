@@ -52,6 +52,8 @@ with the reasoning.
   `go test -short ./...` skips the slow scale and performance tests. A test that runs the built
   binary from another package is not re-run by Go's test cache when only `cmd/mintmark`
   changed: use `-count=1`.
+- `scripts/doc-tests.sh` runs only the tests that read documents, as CI does for a change to documents
+  only. A new test that reads one is added there; `internal/archtest` fails until it is.
 - CI also runs `govulncheck`, and its `image` job builds the image and runs the test kit's whole
   loop (`examples/local/setup.sh --loop`) in the hardened container. Docker is not needed
   locally.
