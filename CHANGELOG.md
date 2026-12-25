@@ -6,6 +6,26 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+A drop-in update: no file format changes, and `verify` and `render` accept everything 1.0.0 did.
+
+### Added
+
+- `seal` and `edit` list what stays readable in a YAML, JSON or INI file: keys ending `_unencrypted`, SOPS's own convention, and comments that are not encrypted.
+- Releases carry GitHub build provenance for every file and the image, so `gh attestation verify` checks a download without cosign.
+
+### Changed
+
+- `seal` and `edit` refuse a YAML, JSON or INI file with a readable value under any other key, which `sops` could not decrypt.
+- A seal, signature, approval or secrets index that is rewritten keeps its mode, so a checkout shared through a group stays writable.
+
+### Fixed
+
+- `edit`, and every command that rewrites a seal, works in a checkout shared through a group when a colleague owns the file.
+- `edit` checks that it can write the seal before it opens the editor, instead of leaving a changed file unsealed.
+- The documents no longer say that every value in a sealed YAML, JSON or INI file is encrypted, and say that `render` neither delivers such a file nor records it in the ledger.
+
 ## [1.0.0] - 2026-12-23
 
 The first stable release, after a first real deployment. Commands, the API and file formats now

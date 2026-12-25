@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -120,8 +121,10 @@ func TestRelease_Workflow_M7(t *testing.T) {
 			TimeoutMinutes int               `yaml:"timeout-minutes"`
 			Permissions    map[string]string `yaml:"permissions"`
 			Steps          []struct {
-				Name string `yaml:"name"`
-				Run  string `yaml:"run"`
+				Name string            `yaml:"name"`
+				Run  string            `yaml:"run"`
+				Uses string            `yaml:"uses"`
+				With map[string]string `yaml:"with"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
@@ -154,7 +157,8 @@ func TestRelease_Workflow_M7(t *testing.T) {
 	if gate.Permissions["checks"] != "read" {
 		t.Errorf("gate permissions %v: want checks: read, to see CI's results on the tag", gate.Permissions)
 	}
-	if rel.Permissions["id-token"] != "write" || rel.Permissions["contents"] != "write" || rel.Permissions["packages"] != "write" {
+	if rel.Permissions["id-token"] != "write" || rel.Permissions["contents"] != "write" || rel.Permissions["packages"] != "write" ||
+		rel.Permissions["attestations"] != "write" {
 		t.Errorf("release job permissions %v", rel.Permissions)
 	}
 	var g, r []string
@@ -162,6 +166,10 @@ func TestRelease_Workflow_M7(t *testing.T) {
 		g = append(g, s.Run)
 	}
 	for _, s := range rel.Steps {
+		// An action step as one line, so the order below covers it: its name and what it attests.
+		if action, _, ok := strings.Cut(s.Uses, "@"); ok {
+			r = append(r, fmt.Sprintf("uses %s %s%s%s", action, s.With["subject-checksums"], s.With["subject-name"], s.With["subject-digest"]))
+		}
 		r = append(r, s.Run)
 	}
 	gs, rs := strings.Join(g, "\n"), strings.Join(r, "\n")
@@ -176,7 +184,11 @@ func TestRelease_Workflow_M7(t *testing.T) {
 			t.Errorf("gate does not check %q", want)
 		}
 	}
-	order := []string{"goreleaser release", "cosign attest", "cosign verify-blob", "sha256sum --check",
+	order := []string{"goreleaser release", "cosign attest",
+		"uses actions/attest dist/checksums.txt", "uses actions/attest ${{ env.IMAGE }}${{ env.DIGEST }}",
+		"cosign verify-blob", "sha256sum --check",
+		`gh attestation verify "$1" --repo "$GITHUB_REPOSITORY" --cert-identity "$IDENTITY"`,
+		`do provenance "$name"; done < checksums.txt`, `provenance "oci://$IMAGE@$DIGEST"`,
 		"version --json", "cosign verify ", "cosign verify-attestation", `scripts/check-image.sh "$IMAGE@$pd" "$platform"`, "-F draft=false"}
 	at := 0
 	for _, want := range order {

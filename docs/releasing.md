@@ -19,6 +19,9 @@ Each release `vX.Y.Z` publishes, all built from the tagged commit:
   cosign and carrying a signed SBOM attestation. The SBOM is taken from the amd64 image; the
   arm64 image is built from the same Dockerfile and the same Debian packages. There is no `latest` or other moving tag: a
   deployment names the exact version.
+- From 1.1.0, GitHub build provenance for every file in `checksums.txt` and for the image: GitHub's own
+  signed record of the workflow, commit and tag that built it. GitHub keeps it, under the repository's
+  *Attestations*, not among the release's files or beside the image.
 
 The release notes are the version's section of `CHANGELOG.md`. Versions below 1.0.0 were
 marked as pre-releases.
@@ -60,10 +63,11 @@ first tag is not spent on it.
       passed, has no `CHANGELOG.md` section, or whose image tag already exists, before building
       anything. CI does not run again for the tag: the commit already passed it on `main`. If
       the tag was pushed before main's CI finished, wait for it, then re-run the release;
-   2. builds everything, signs it, pushes the image and uploads a **draft** release;
+   2. builds everything, signs it, pushes the image, uploads a **draft** release and attests the build
+      provenance of every file and the image;
    3. checks the draft as a user would: downloads every file, checks the signature and every
       checksum, that all four archives and the four packages are there, the binary's
-      `mintmark version`, the image's signature and SBOM attestation, and the hardening of both
+      `mintmark version`, the image's signature and SBOM attestation, the build provenance of every file and the image, and the hardening of both
       the amd64 and arm64 images;
    4. publishes the release only if every check passed.
 
@@ -124,6 +128,21 @@ The signatures are keyless: there is no Mintmark signing key to leak. Each one i
 Sigstore's public transparency log, Rekor, which is what lets anyone check it later.
 
 cosign must be v3 or later: 2.x reports "no signatures found" for the image.
+
+### With the GitHub CLI instead
+
+From 1.1.0, [`gh`](https://cli.github.com), logged in to any GitHub account, checks one file in one step,
+with no `checksums.txt` and no cosign:
+
+```sh
+gh attestation verify mintmark_X.Y.Z_linux_amd64.tar.gz --repo StudlySpud/mintmark \
+  --signer-workflow StudlySpud/mintmark/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
+gh attestation verify oci://ghcr.io/studlyspud/mintmark:vX.Y.Z --repo StudlySpud/mintmark \
+  --signer-workflow StudlySpud/mintmark/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
+```
+
+It proves the same thing: this repository's release workflow built exactly this file, for exactly that
+tag. Releases before 1.1.0 have no provenance, so this reports none for them: use cosign.
 
 ## Rebuilding a binary to compare
 
