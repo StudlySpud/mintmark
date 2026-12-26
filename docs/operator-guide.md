@@ -641,11 +641,35 @@ the password, or pick one without those characters (see
 changes nothing. A new path is created with the recipients `.sops.yaml` gives it. Minted files
 are refused.
 
+In a YAML, JSON or INI file, a key ending `_unencrypted` stays readable in Git: that is SOPS's own
+convention, for notes and settings that are not secret. `edit` and `seal` list those keys, such as
+`readable in Git: smtp.note_unencrypted`. If one of them is a secret, rename the key and edit again; if you
+had already committed it, replace the secret, because Git history keeps the old one. `render` does not
+deliver these files, only dotenv ones.
+
+**In a checkout several users share,** such as you and an agent with its own account, Git gives each file it
+writes to whoever ran it. Any of you can still `seal` and `edit` it, whoever owns it, when you share a
+group that can write. Set that up once, at the top of the checkout:
+
+```bash
+sudo chgrp -R <group> .
+sudo chmod -R g+rwX .
+sudo find . -type d -exec chmod g+s {} +      # new files keep the group
+git config core.sharedRepository group
+```
+
+Then set `umask 002` for every one of them (in the shell profile, or a service's own settings):
+otherwise the next `git pull` writes files the group can read and not write. The new seal belongs to whoever ran `edit`,
+with the same group and mode. If the file or its seal could not be written, `edit` says so before it opens
+the editor.
+
 Commit the file and its `.seal`. **CI** lists the file as `changed`. **How to tell it worked:**
 `mintmark verify` passes.
 
-**If it fails halfway:** if the edit was saved but sealing was refused (a duplicate variable name,
-a plaintext value, a value Docker Compose would change), fix the file with `mintmark edit` again; `verify` fails until it is sealed.
+**If it fails halfway:** `verify` fails until the file is sealed. If the edit was saved but sealing was
+refused (a duplicate variable name, a plaintext value, a value Docker Compose would change), fix the
+file with `mintmark edit` again. If the edit was saved but the seal could not be signed or written (no touch
+on the security key, a full disk), fix that and run `mintmark seal <file>`.
 
 ### Choosing a hand-written value
 

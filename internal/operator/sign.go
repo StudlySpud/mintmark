@@ -316,7 +316,7 @@ func Sign(io *IO, o SignOptions) int {
 			}
 			fmt.Fprintf(io.Stdout, "wrote %s (serial %d)\n", displayPath(repo, t.path), stamp.NewSerial)
 		}
-		if err := signers.WriteAtomic(outFile, out(sig), 0o644); err != nil {
+		if err := writeCommitted(outFile, out(sig)); err != nil {
 			return report(io, Failed("writing %s: %v", outFile, err))
 		}
 		fmt.Fprintf(io.Stdout, "wrote %s\n", displayPath(repo, outFile))

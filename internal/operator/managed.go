@@ -13,7 +13,6 @@ import (
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/repopath"
 	"github.com/StudlySpud/mintmark/internal/seal"
-	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sopsrun"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
@@ -140,7 +139,7 @@ func (o *operator) reseal(repo, rel string) error {
 	if err != nil {
 		return err
 	}
-	return signers.WriteAtomic(filepath.Join(repo, filepath.FromSlash(rel))+".seal", seal.Assemble(manifest, sig), 0o644)
+	return writeCommitted(filepath.Join(repo, filepath.FromSlash(rel))+".seal", seal.Assemble(manifest, sig))
 }
 
 // signWhole writes path.sig, the operator's signature over the whole file in namespace ns.
@@ -151,7 +150,7 @@ func (o *operator) signData(path, ns string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return signers.WriteAtomic(path+".sig", sig, 0o644)
+	return writeCommitted(path+".sig", sig)
 }
 
 // signedNow reports whether path.sig is a valid signature over path by one of the operator keys.

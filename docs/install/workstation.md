@@ -12,7 +12,7 @@ Mintmark runs on Linux and macOS, on amd64 and arm64. On Windows, use the Linux 
 Pick the release on the repository's *Releases* page and set it once:
 
 ```sh
-VERSION=1.0.0                 # the release, without the v
+VERSION=1.1.0                 # the release, without the v
 OS=linux                      # or darwin for macOS
 ARCH=amd64                    # or arm64 (Apple silicon, Raspberry Pi and other ARM machines)
 ```
@@ -47,7 +47,17 @@ file. Delete the folder and download again; if it still fails, report it as
 
 The checksum alone only proves the archive matches a list that came from the same place. The
 signature is what ties both to Mintmark's release workflow, so skip it only if you cannot install
-cosign, and know what you gave up.
+cosign or `gh`, and know what you gave up.
+
+**Without cosign:** the [GitHub CLI](https://cli.github.com) (`gh`), logged in to any GitHub account, makes
+both checks in one, for releases from 1.1.0:
+
+```sh
+gh attestation verify "mintmark_${VERSION}_${OS}_${ARCH}.tar.gz" --repo StudlySpud/mintmark \
+  --signer-workflow StudlySpud/mintmark/.github/workflows/release.yml --source-ref "refs/tags/v$VERSION"
+```
+
+Expected: `✓ Verification succeeded!`. If it fails, stop, as above.
 
 ## 3. Install it
 
@@ -86,7 +96,7 @@ mintmark version
 sops --version --disable-version-check
 ```
 
-Expected: `mintmark v1.0.0` (your version), with the commit and build date it was built from,
+Expected: `mintmark v1.1.0` (your version), with the commit and build date it was built from,
 then `sops 3.13.3`. Then, in any checkout of a repository that uses Mintmark, `mintmark verify`
 checks its secret files and needs no key at all.
 

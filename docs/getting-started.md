@@ -25,7 +25,7 @@ steps 1 to 4. Expected: `mintmark version` prints the release.
 **2. Get the kit.** The test kit is in Mintmark's source, at the same release:
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/StudlySpud/mintmark ~/mintmark-src
+git clone --branch v1.1.0 --depth 1 https://github.com/StudlySpud/mintmark ~/mintmark-src
 ```
 
 (Once the repository is public, `git clone` works too.)

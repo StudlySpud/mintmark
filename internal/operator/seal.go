@@ -98,6 +98,38 @@ type candidate struct {
 	dotenv  *sopsfile.File
 	meta    *sopsfile.Meta
 	refusal string
+	// readable is what anyone can read in a file that is not dotenv; nil for a dotenv file, whose
+	// strict parsing refuses any value that is not encrypted.
+	readable *sopsfile.Readable
+}
+
+// maxShownKeys caps the keys one message lists.
+const maxShownKeys = 20
+
+func shownKeys(keys []string) string {
+	if n := len(keys) - maxShownKeys; n > 0 {
+		return strings.Join(keys[:maxShownKeys], ", ") + fmt.Sprintf(" and %d more", n)
+	}
+	return strings.Join(keys, ", ")
+}
+
+// readableNote names what the file leaves readable on purpose, or "": keys SOPS does not encrypt
+// because of their name, and plaintext comments. Never a value.
+func (c *candidate) readableNote() string {
+	if c.readable == nil || len(c.readable.Named) == 0 {
+		return ""
+	}
+	return "readable in Git: " + shownKeys(c.readable.Named)
+}
+
+// unencrypted is why the file must not be sealed when it holds a value that is readable though
+// its key does not say so, or "".
+func (c *candidate) unencrypted() string {
+	if c.readable == nil || len(c.readable.Unexpected) == 0 {
+		return ""
+	}
+	return "not encrypted: " + shownKeys(c.readable.Unexpected) + ". sops cannot decrypt a file with a readable value,\n" +
+		"  unless its key ends in _unencrypted. If the value is a secret and was committed, replace it"
 }
 
 func (c *candidate) hash() string {
@@ -195,6 +227,9 @@ func Seal(io *IO, o SealOptions) int {
 			fmt.Fprintf(io.Stderr, "refused: %s: %s\n", c.rel, c.refusal)
 		case sealMatches(repo, c, op):
 			fmt.Fprintf(io.Stdout, "%s: already sealed, and its seal matches; left as it is\n", c.rel)
+		case c.unencrypted() != "":
+			refused = true
+			fmt.Fprintf(io.Stderr, "refused: %s: %s\n", c.rel, c.unencrypted())
 		default:
 			detail := "format " + sopsfile.FormatFor(c.rel)
 			if n := c.names(); n != nil {
@@ -203,12 +238,15 @@ func Seal(io *IO, o SealOptions) int {
 					detail = "dotenv, 1 name"
 				}
 			}
+			if note := c.readableNote(); note != "" {
+				detail += "; " + note
+			}
 			plan.Add("seal", c.rel, detail)
 			todo = append(todo, c)
 		}
 	}
 	if refused {
-		fmt.Fprintln(io.Stderr, "Every file listed above would fail verify, so nothing was sealed. Fix them and run mintmark seal again.")
+		fmt.Fprintln(io.Stderr, "No file listed above can be used as it is, so nothing was sealed. Fix them and run mintmark seal again.")
 		return ExitFailed
 	}
 	if proceed, code := Confirm(io, &plan, o.Confirm); !proceed {
@@ -221,7 +259,7 @@ func Seal(io *IO, o SealOptions) int {
 		if err != nil {
 			return report(io, Failed("%s: %v; its seal was not written", c.rel, err))
 		}
-		if err := signers.WriteAtomic(filepath.Join(repo, filepath.FromSlash(c.rel))+".seal", seal.Assemble(m, sig), 0o644); err != nil {
+		if err := writeCommitted(filepath.Join(repo, filepath.FromSlash(c.rel))+".seal", seal.Assemble(m, sig)); err != nil {
 			return report(io, Failed("writing %s.seal: %v", c.rel, err))
 		}
 		fmt.Fprintf(io.Stdout, "wrote %s.seal\n", c.rel)
@@ -263,7 +301,9 @@ func examine(repo, rel string, rules *sopsrules.Rules) *candidate {
 		}
 		c.dotenv, err = sopsfile.ParseSealed(rel, data)
 	} else {
-		c.meta, err = sopsfile.Metadata(rel, data)
+		if c.meta, err = sopsfile.Metadata(rel, data); err == nil {
+			c.readable, err = sopsfile.FindReadable(rel, data)
+		}
 	}
 	if err != nil {
 		var se *sopsfile.Error

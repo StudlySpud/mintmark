@@ -12,7 +12,6 @@ import (
 	"github.com/StudlySpud/mintmark/internal/gitread"
 	"github.com/StudlySpud/mintmark/internal/receipt"
 	"github.com/StudlySpud/mintmark/internal/seal"
-	"github.com/StudlySpud/mintmark/internal/signers"
 	"github.com/StudlySpud/mintmark/internal/sopsfile"
 	"github.com/StudlySpud/mintmark/internal/sshsig"
 	"github.com/StudlySpud/mintmark/internal/verify"
@@ -202,7 +201,7 @@ func SealMinted(io *IO, o SealMintedOptions) int {
 	}
 	// The seal first: if the run stops here, the file has both, verify says so, and running
 	// seal --minted again finishes the job.
-	if err := signers.WriteAtomic(file+".seal", seal.Assemble(m, sig), 0o644); err != nil {
+	if err := writeCommitted(file+".seal", seal.Assemble(m, sig)); err != nil {
 		return report(io, Failed("writing %s.seal: %v", rel, err))
 	}
 	if err := os.Remove(file + ".mint"); err != nil {

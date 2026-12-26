@@ -56,6 +56,9 @@ mintmark render --dir <folder> --out <file>
      same**: its `.env` lacks the service's minted secrets, and the note is the only sign.
    - A file whose path the ledger cannot record ([ledger-format.md](ledger-format.md)): exit 2, check
      `ledger`, naming the file.
+   - A sealed YAML, JSON, INI or binary file is never in scope: step 3 checks its seal, and that is all.
+     It is not decrypted or written anywhere, `--include` refuses it, and the ledger does not record it,
+     so an older sealed version put back in the repository is not refused on the host.
 5. Ledger rules for the secrets in scope. Refusal: exit 1, naming the secret,
    the rule, both content hashes, and the ways through (an approval: `mintmark accept <file>` on
    the operator's workstation; break glass: `mintmark ledger accept` with the refused render's

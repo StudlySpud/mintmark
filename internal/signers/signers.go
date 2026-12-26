@@ -220,24 +220,17 @@ func Overlap(minter, operator []sshsig.Signer) []string {
 	return out
 }
 
+// ErrOwner is a file that cannot be replaced because the new one could not keep its owner and
+// group, and might then be closed to someone who can read it now.
+var ErrOwner = errors.New("cannot keep the file's owner and group (run as its owner, or as root)")
+
 // WriteAtomic writes data to path through a temporary file in the same directory: written,
-// synced, given mode and, when path exists, its owner and group, renamed over path, and the
-// directory synced. A symbolic link at path is refused rather than replaced by a regular file,
-// which would leave its target stale. A failure leaves path as it was.
+// synced, given mode and, when path exists, its owner and group (keepOwner says when the owner may
+// change), renamed over path, and the directory synced. A symbolic link at path is refused rather
+// than replaced by a regular file, which would leave its target stale. A failure leaves path as it
+// was.
 func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
-	old, err := os.Lstat(path)
-	switch {
-	case err == nil && old.Mode()&fs.ModeSymlink != 0:
-		return fmt.Errorf("%s is a symbolic link: give the path of the file it points to", path)
-	case err == nil && !old.Mode().IsRegular():
-		return fmt.Errorf("%s is not a regular file", path)
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return err
-	case err != nil:
-		old = nil
-	}
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	f, err := replacement(path, mode)
 	if err != nil {
 		return err
 	}
@@ -252,14 +245,6 @@ func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
-	if err := f.Chmod(mode); err != nil {
-		return err
-	}
-	if old != nil {
-		if err := keepOwner(f, old); err != nil {
-			return fmt.Errorf("%s: %v; nothing was written", path, err)
-		}
-	}
 	if err := f.Sync(); err != nil {
 		return err
 	}
@@ -270,9 +255,60 @@ func WriteAtomic(path string, data []byte, mode fs.FileMode) error {
 		return err
 	}
 	ok = true
-	if d, err := os.Open(dir); err == nil {
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
 		_ = d.Sync()
 		d.Close()
 	}
 	return nil
+}
+
+// CanWrite reports why WriteAtomic could not write path with mode, or nil. It makes the temporary
+// file WriteAtomic would and removes it, leaving path alone, so a command can find out before it
+// starts something it could not finish.
+func CanWrite(path string, mode fs.FileMode) error {
+	f, err := replacement(path, mode)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
+}
+
+// KeptMode is the mode to rewrite the file at path with: its own, or def when there is none.
+func KeptMode(path string, def fs.FileMode) fs.FileMode {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		return fi.Mode().Perm()
+	}
+	return def
+}
+
+// replacement creates the empty temporary file that will replace path, with its mode, owner and
+// group already set. On an error none is left.
+func replacement(path string, mode fs.FileMode) (*os.File, error) {
+	old, err := os.Lstat(path)
+	switch {
+	case err == nil && old.Mode()&fs.ModeSymlink != 0:
+		return nil, fmt.Errorf("%s is a symbolic link: give the path of the file it points to", path)
+	case err == nil && !old.Mode().IsRegular():
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	case err != nil:
+		old = nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return nil, err
+	}
+	if err = f.Chmod(mode); err == nil && old != nil {
+		if err = keepOwner(f, old, mode); err != nil {
+			err = fmt.Errorf("%s: %w; nothing was written", path, err)
+		}
+	}
+	if err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return nil, err
+	}
+	return f, nil
 }

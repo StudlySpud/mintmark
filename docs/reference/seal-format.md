@@ -10,6 +10,10 @@ new version line. `mintmark seal`, `edit`, `rekey`, `move` and `sign` write exac
 A **sealed file** is a SOPS file (milestone 2's detection) with a `<file>.seal` beside it and no
 `<file>.mint`. Any format: dotenv (`.env.sops`, `*.env.sops`), YAML, JSON, INI or binary.
 
+A seal says that the operator approved these exact bytes, not that every value in them is encrypted. In
+YAML, JSON and INI, SOPS leaves a value under a key ending `_unencrypted` readable. The seal covers it
+like the rest, so changing it afterwards fails `content-hash`.
+
 ## Layout
 
 As a receipt ([receipt-format.md](receipt-format.md)):

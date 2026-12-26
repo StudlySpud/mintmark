@@ -143,8 +143,10 @@ repository it checks, among other things, that:
 
 - it has exactly one receipt or seal, which parses strictly and is signed by a trusted key;
 - its content matches the hash in that receipt or seal;
-- it is encrypted to exactly the recipients `.sops.yaml` and the policy give its path, and every
-  value is encrypted;
+- it is encrypted to exactly the recipients `.sops.yaml` and the policy give its path;
+- every value in a `.env.sops` file is encrypted. In a hand-written YAML, JSON or INI file, SOPS's own
+  convention applies: a value under a key ending `_unencrypted` is readable by design, and `seal` lists
+  those keys when the operator signs;
 - no variable name appears in two files that the same host reads;
 - no plain `.env` is in the repository;
 - each secrets index lists exactly the files in its folder;
@@ -201,6 +203,11 @@ Secrets a person must type, such as a vendor's API token, are still written by a
 its encrypted content with the operator key. A hand-written-looking file with no valid seal fails
 CI and is refused by every host, so a requester cannot slip in a file with values it chose.
 
+A seal covers a SOPS file of any format, but `render` writes only dotenv files into the `.env`. For a
+sealed YAML, JSON or INI file it checks the seal and does nothing else: another tool must deliver the
+file, and the host's ledger does not record it, so the host does not notice an older sealed version
+being put back.
+
 ## Re-keying and moving
 
 When a host's key changes, or a recipient is added or removed, the operator edits `.sops.yaml`
@@ -256,7 +263,8 @@ auto-merge rule merges is your decision, made with that in mind.
 - **One host per secret.** A secret shared by two hosts is minted for one and copied by hand.
 - **No key pairs** (a secret whose public half the app also needs).
 - **No secrets a person must know**, such as admin passwords.
-- **Minted files are dotenv only.** Hand-written files of any SOPS format are covered by seals.
+- **Minted files are dotenv only.** Hand-written files of any SOPS format are covered by seals, and
+  only the dotenv ones are delivered by `render`.
 - **age recipients only**, not PGP or cloud KMS.
 - **No scheduled rotation.** Rotation is a new mint, scheduled by whoever wants it.
 - **It does not limit which secrets each service can read.** Any service on a host can read any

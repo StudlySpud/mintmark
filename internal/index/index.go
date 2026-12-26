@@ -376,8 +376,13 @@ func readExisting(abs string) ([]byte, error) {
 	return data, nil
 }
 
-// writeAtomic writes data to a temporary file beside p, syncs it and renames it into place.
+// writeAtomic writes data to a temporary file beside p, syncs it and renames it into place. A new
+// index has mode 0644; an existing one keeps its mode, so a shared checkout stays writable.
 func writeAtomic(p string, data []byte) error {
+	mode := os.FileMode(0o644)
+	if fi, err := os.Lstat(p); err == nil {
+		mode = fi.Mode().Perm()
+	}
 	f, err := os.CreateTemp(filepath.Dir(p), "."+FileName+".tmp-*")
 	if err != nil {
 		return err
@@ -388,7 +393,7 @@ func writeAtomic(p string, data []byte) error {
 		f.Close()
 		return err
 	}
-	if err := f.Chmod(0o644); err != nil {
+	if err := f.Chmod(mode); err != nil {
 		f.Close()
 		return err
 	}

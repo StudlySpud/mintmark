@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"os"
 	"strings"
 	"testing"
 
@@ -161,4 +162,68 @@ func TestEdit_FinalReview_J1_ComposeUnsafe(t *testing.T) {
 	if res.ExitCode != 0 || !strings.Contains(string(res.Transcript), "sealed "+p) {
 		t.Fatalf("password hash: exit %d\n%s", res.ExitCode, res.Transcript)
 	}
+}
+
+// TestEdit_FR005_ChecksTheSealFirst: when the seal could not be written afterwards, edit stops before
+// the editor opens, with the file as it was (#62): otherwise sops has saved a file that fails verify.
+func TestEdit_FR005_ChecksTheSealFirst(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	if err := os.Rename(r.Path(p+".seal"), r.Path("elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(r.Path("elsewhere"), r.Path(p+".seal")); err != nil { // never replaced
+		t.Fatal(err)
+	}
+	file := string(r.ReadFile(p))
+	res := r.editPTY(t, []byte("SMTP_PASSWORD="+testkit.Canary("new")+"\n"), true, p)
+	if res.ExitCode != 2 || !strings.Contains(string(res.Transcript), "The editor was not opened and nothing was changed") {
+		t.Errorf("exit %d, want 2 and a refusal before the editor\n%s", res.ExitCode, res.Transcript)
+	}
+	if string(r.ReadFile(p)) != file {
+		t.Error("the file was edited though its seal could not be written")
+	}
+}
+
+// TestEdit_FR008_KeepsModes: edit and seal keep the seal's mode, and the index's, so a checkout shared through a
+// group stays writable by it (#62).
+func TestEdit_FR008_KeepsModes(t *testing.T) {
+	r := newSealRepo(t)
+	p := sealHost + "mail.env.sops"
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	testkit.Seal(t, r.Repo, p, r.opKey.Signer(), testkit.SealFields{SealedBy: "alice"})
+	ix := "hosts/app-host-01/mintmark.index"
+	if res := mm(t, "index", "--repo", r.Dir, r.Path("hosts/app-host-01")); res.code != 0 {
+		t.Fatalf("index: exit %d\n%s", res.code, res.stderr)
+	}
+	shared := []string{p + ".seal", ix}
+	for _, f := range shared {
+		if err := os.Chmod(r.Path(f), 0o664); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := string(r.ReadFile(p+".seal")) + string(r.ReadFile(ix))
+	check := func(step string) {
+		t.Helper()
+		now := string(r.ReadFile(p+".seal")) + string(r.ReadFile(ix))
+		if now == before {
+			t.Errorf("%s: nothing was rewritten: this test proves nothing", step)
+		}
+		before = now
+		for _, f := range shared {
+			fi, err := os.Stat(r.Path(f))
+			if err != nil || fi.Mode().Perm() != 0o664 {
+				t.Errorf("%s: %s has mode %v (%v), want 0664", step, f, fi.Mode().Perm(), err)
+			}
+		}
+	}
+	if res := r.editPTY(t, []byte("SMTP_PASSWORD="+testkit.Canary("new")+"\n"), true, p); res.ExitCode != 0 {
+		t.Fatalf("edit: exit %d\n%s", res.ExitCode, res.Transcript)
+	}
+	check("edit")
+	r.handDotenv(t, p, "SMTP_PASSWORD")
+	wantCode(t, r.seal(t, r.Path(p)), exitOK, "seal")
+	check("seal")
 }

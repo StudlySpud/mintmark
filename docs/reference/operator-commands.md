@@ -33,6 +33,11 @@ in the [operator guide](../operator-guide.md).
   (without `--base`) and printing its verdict.
 - **Output** names files, hosts, variable names, recipients and fingerprints; never a value
  .
+- **Files they rewrite** (a seal, signature, approval, trust file or secrets index) keep their mode; a new
+  one is 0644. As root, a seal, signature, approval or trust file also keeps its owner and group, or the
+  command fails. As anyone else, one that another user owns becomes yours when it keeps its group and the
+  group can read it, as in a checkout shared through a group; otherwise the command fails and the file is
+  left as it was.
 - **`--help`** names the runbook in the operator guide for the command.
 
 ## `mintmark policy check`
@@ -132,9 +137,22 @@ mintmark seal [--repo <dir>] [--key <file>] [--operator-signers <file>]
               [--yes | --dry-run] (--all | <file> ...)
 ```
 
-For each file: refuses one with a `.mint` receipt, and one that would fail verify's `recipients`, `parse` or `duplicates` check; leaves a file whose seal already matches unchanged; otherwise writes and signs
+For each file: refuses one with a `.mint` receipt, and one that would fail verify's `recipients`, `parse` or `duplicates` check, or that holds a readable value it should not (below); leaves a file whose seal already matches unchanged; otherwise writes and signs
 `<file>.seal` ([seal-format.md](seal-format.md)). `--all` lists every SOPS file in the repository
 with neither a receipt nor a seal and seals them after one confirmation. Decrypts nothing.
+
+**Readable values.** A dotenv file with any value that is not encrypted is refused. In a YAML, JSON or
+INI file:
+
+- The plan lists what SOPS leaves readable on purpose, `readable in Git: smtp.note_unencrypted`: each key
+  ending `_unencrypted`, which stands for everything under it, and a comment that is not encrypted.
+  The file is sealed: the operator sees the names before confirming.
+- Any other readable value is refused, naming its key: `not encrypted: smtp.password`. `sops` cannot
+  decrypt such a file. Empty strings, nulls and empty lists and maps are not counted: SOPS leaves them
+  as they are.
+
+At most 20 keys are listed, then how many more there are. A value or a comment's text is never shown. A
+file whose seal already matches is not looked at again.
 
 `seal --minted --since <date> [--confirm-sha256 <hash>] [--base <ref>] <file>` replaces a minted
 file's receipt with a minted-file seal, after the minter's signing key may have been copied: see
@@ -183,11 +201,13 @@ mintmark edit [--repo <dir>] [--key <file>] [--operator-signers <file>] [--dry-r
 Steps, in order. Needs a terminal on standard input, except with `--dry-run`. Refuses a file with a `.mint`.
 Runs `sops edit` with the terminal attached; `sops`'s "unchanged" (exit 200) leaves the file and
 seal alone and exits 0. A new path is created through `sops edit` with the rule `.sops.yaml` gives
-it. After a change, runs the `seal` checks and, for a dotenv file, has `sops` decrypt it once in
+it. After a change, runs the `seal` checks, the one for readable values included, and, for a dotenv file, has `sops` decrypt it once in
 memory to refuse a value Docker Compose would change (the list is in
 [render](render.md#steps-stop-at-the-first-failure), step 6; the message names the variable and the
 reason, never the value), then seals; if they fail, the file is left as `sops`
-wrote it, unsealed, and the command exits 1 naming the problem. `--dry-run` shows whether it would edit or create the file and seal
+wrote it, unsealed, and the command exits 1 naming the problem. Readable keys are listed after `sealed
+<file>`. Before it runs `sops`, it checks that it can write the file and its seal, and otherwise exits 2 with nothing
+changed. `--dry-run` shows whether it would edit or create the file and seal
 it, runs neither `sops` nor `ssh-keygen`, and exits 0.
 
 ## `mintmark rekey`
