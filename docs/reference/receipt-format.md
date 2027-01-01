@@ -46,8 +46,8 @@ An SSH signature as `ssh-keygen -Y sign` writes it (OpenSSH `PROTOCOL.sshsig`):
 - first line `-----BEGIN SSH SIGNATURE-----`, last line `-----END SSH SIGNATURE-----`;
 - base64 lines between them, each 70 characters except the last, which is 1 to 70;
 - the decoded blob is an `SSHSIG` version 1 signature with namespace **`mintmark/v1`**, an empty
-  reserved field, hash algorithm **`sha512`**, and a key of type **`ssh-ed25519`** (more types
-  may be added later, never removed).
+  reserved field, hash algorithm **`sha512`**, and a key of type **`ssh-ed25519`** or, from
+  1.2.0, **`ssh-mldsa44-ed25519`** (more types may be added later, never removed).
 
 The signature is over the manifest bytes. It is valid if it verifies with a key in the
 `allowed_signers` in use (see [verify.md](verify.md)) such that, on that same entry:

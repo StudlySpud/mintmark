@@ -80,13 +80,13 @@ func (e *ParseError) Error() string {
 }
 
 // ParseAllowedSigners parses the minter's allowed_signers file: the strict subset of OpenSSH's
-// allowed_signers format of ParseSigners, with ssh-ed25519 keys only.
+// allowed_signers format of ParseSigners, with keys of ReceiptKeyTypes only.
 func ParseAllowedSigners(data []byte) ([]Signer, error) {
-	return ParseSigners(data, receiptKeyTypes)
+	return ParseSigners(data, ReceiptKeyTypes)
 }
 
-// ParseOperatorSigners parses an operator signers file: the same subset, with the three
-// operator key types (F39).
+// ParseOperatorSigners parses an operator signers file: the same subset, with keys of
+// OperatorKeyTypes (F39).
 func ParseOperatorSigners(data []byte) ([]Signer, error) {
 	ss, err := ParseSigners(data, OperatorKeyTypes)
 	var pe *ParseError
@@ -150,6 +150,9 @@ func ParseSigners(data []byte, keyTypes []string) ([]Signer, error) {
 		raw, err := base64.StdEncoding.Strict().DecodeString(rest[1])
 		if err != nil {
 			return nil, fail("key is not valid base64")
+		}
+		if err := CheckSupported(rest[0]); err != nil {
+			return nil, fail("%v", err)
 		}
 		key, err := ssh.ParsePublicKey(raw)
 		if err != nil || key.Type() != rest[0] {

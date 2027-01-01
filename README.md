@@ -69,7 +69,7 @@ Hardware key recommended.
 - **Post-quantum by default.** Hosts' keys are age's hybrid post-quantum keys, and a classic key
   is refused unless the operator signs a policy allowing it. Changing who can decrypt is one
   command for the operator, `mintmark rekey`: receipts bind a file's values, not its recipients, so
-  they keep verifying.
+  they keep verifying. A new minter's signing key is post-quantum too.
 - **The workflow barely changes.** The requester commits the files, CI checks them, and the
   host's deploy step becomes one command that verifies, decrypts with the host's own key and
   writes the `.env`.

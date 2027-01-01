@@ -315,6 +315,7 @@ func guideSigningKeyExample(t *testing.T) string {
 // receipt the old key signs after the cutoff is refused. For a copied key the old line is
 // removed, and the files it minted fail until they are re-minted.
 func TestKit_F34_ReplacingTheSigningKey(t *testing.T) {
+	UseHybridKeygen(t) // the new key is the guide's post-quantum type; the kit's old one is Ed25519
 	example := guideSigningKeyExample(t)
 	k := startKit(t)
 	k.mint(kitMyapp)
@@ -340,7 +341,7 @@ func TestKit_F34_ReplacingTheSigningKey(t *testing.T) {
 		}
 	}
 	// With signing_key_file the minter generates nothing: the guide's ssh-keygen line.
-	run(t, k.dir, nil, nil, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "mint-01", "-f", key)
+	run(t, k.dir, nil, nil, "ssh-keygen", "-q", "-t", "mldsa44-ed25519", "-N", "", "-C", "mint-01", "-f", key)
 	if out, err := k.minterSh("start"); err != nil || !strings.Contains(out, "and ready") {
 		logs, _ := k.minterSh("logs")
 		t.Fatalf("minter.sh start with a new key: %v\n%s\n%s", err, out, logs)

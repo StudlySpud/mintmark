@@ -4,7 +4,8 @@
 #   build  the static mintmark binary, with the Go that go.mod's toolchain names;
 #   final  Debian slim with openssh-client from Debian's own packages, because the minter signs
 #          receipts and generates its key through ssh-keygen and never itself (invariant 2).
-#          A mainstream package, updated by Debian, rather than hand-copied binaries.
+#          A mainstream package, updated by Debian, rather than hand-copied binaries. It comes from
+#          Debian's backports: post-quantum signing keys need OpenSSH 10.6, and Debian 13 has 10.0.
 #
 # Hardening is in how it runs (section 7.4): a non-root user, read-only root filesystem, all
 # capabilities dropped, no-new-privileges, core dumps off, a memory limit with no swap
@@ -34,9 +35,14 @@ FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b
 # ssh-keygen looks its user up (getpwuid), so the minter's uid has an entry; no home, no login.
 # No file keeps a setuid or setgid bit (su, mount, passwd, ...), and ssh-keysign, which only
 # host-based ssh logins use, is removed: the image stays safe even when run without
-# no-new-privileges (N8). CI checks that none remain.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-client \
+# no-new-privileges (N8). CI checks that none remain. Only openssh-client and openssh-common, which
+# holds ssh-keygen, come from backports, signed by the same Debian keys; systemd-standalone-sysusers, from
+# Debian 13 itself, is the smallest package that meets its dependency, which systemd would otherwise.
+RUN echo 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian trixie-backports main' \
+      > /etc/apt/sources.list.d/backports.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends openssh-client/trixie-backports openssh-common/trixie-backports \
+      systemd-standalone-sysusers \
  && rm -rf /var/lib/apt/lists/* \
  && rm -f /usr/lib/openssh/ssh-keysign \
  && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \

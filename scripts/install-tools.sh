@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the pinned tools Mintmark's tests need, sops, age and govulncheck, and makes sure
-# ssh-keygen is present. (The Go tests make age keys with the age Go library, which comes with
+# ssh-keygen is present, with one that makes post-quantum keys for the tests (ssh-keygen-pq). (The Go tests make age keys with the age Go library, which comes with
 # SOPS and is verified by Go's checksum database; the age binaries are for the local test kit,
 # examples/local/, and its test.) Used by CI, by contributors, and by the setup script of a
 # Claude cloud environment for this repository.
@@ -36,6 +36,8 @@
 #     from each release's checksums file too. For Trivy it also checks that checksums file's
 #     keyless signature against Trivy's release workflow, since a Trivy release was forged in
 #     March 2026 (CVE-2026-33634): a person reviews and commits the new sums.
+#   - ssh-keygen-pq: no version for Renovate to raise. The sums are those in the Packages index of
+#     Debian's trixie-backports, which Debian signs. It goes once CI's own OpenSSH is 10.6 or later.
 #   - govulncheck: built with `go install`, which checks the module against Go's checksum
 #     database (sum.golang.org), so no sum is pinned here.
 set -euo pipefail
@@ -77,6 +79,14 @@ TRIVY_SHA256_LINUX_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babf
 GITLEAKS_VERSION=8.30.1
 GITLEAKS_SHA256_LINUX_AMD64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 GITLEAKS_SHA256_LINUX_ARM64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+
+# ssh-keygen of OpenSSH 10.6p2, for the tests only: the first release with ssh-mldsa44-ed25519 keys,
+# from Debian's openssh-common 1:10.6p2-1~bpo13+1. snapshot.debian.org keeps every file Debian
+# published, by its SHA-1; the SHA-256 is what is checked.
+OPENSSH_PQ_FILE_AMD64=c763abe0dfcbeb46256226ecf29b4db0c16e7539
+OPENSSH_PQ_FILE_ARM64=aa008497d96bc42c2593ef09798f3827a7355f43
+OPENSSH_PQ_SHA256_LINUX_AMD64=d4ce4e43779ff91f88b1af7f49e94275b0180cbdeef384a03fb5ceadd3d0c682
+OPENSSH_PQ_SHA256_LINUX_ARM64=b6f5db70d2a43c517577a07c539e8f7c1465fc79dd8380b5c4694a8b3373545f
 
 die() { echo "install-tools: $*" >&2; exit 1; }
 
@@ -261,6 +271,31 @@ elif [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null; then
 	echo "installed ssh-keygen (openssh-client)"
 else
 	die "ssh-keygen is missing: install your system's OpenSSH client"
+fi
+
+# ssh-keygen-pq: for the tests of post-quantum signing keys, unless the system's own will do.
+makes_pq() { rm -f "$work/pq" "$work/pq.pub"; "$1" -q -t mldsa44-ed25519 -N "" -f "$work/pq" >/dev/null 2>&1; }
+if makes_pq ssh-keygen; then
+	echo "ssh-keygen makes post-quantum keys: ssh-keygen-pq is not needed"
+elif makes_pq "$prefix/ssh-keygen-pq"; then
+	echo "ssh-keygen-pq already installed"
+else
+	case "$arch" in
+	amd64) pq_file=$OPENSSH_PQ_FILE_AMD64 pq_sha256=$OPENSSH_PQ_SHA256_LINUX_AMD64 ;;
+	arm64) pq_file=$OPENSSH_PQ_FILE_ARM64 pq_sha256=$OPENSSH_PQ_SHA256_LINUX_ARM64 ;;
+	esac
+	fetch "https://snapshot.debian.org/file/$pq_file" "$work/openssh.deb" "$pq_sha256"
+	if command -v dpkg-deb >/dev/null; then
+		dpkg-deb --fsys-tarfile "$work/openssh.deb" >"$work/openssh.tar"
+	elif command -v ar >/dev/null && command -v xz >/dev/null; then
+		ar p "$work/openssh.deb" data.tar.xz | xz -dc >"$work/openssh.tar"
+	else
+		die "dpkg-deb, or ar and xz, are required to unpack ssh-keygen-pq"
+	fi
+	tar -xf "$work/openssh.tar" -C "$work" ./usr/bin/ssh-keygen
+	makes_pq "$work/usr/bin/ssh-keygen" || die "the ssh-keygen of OpenSSH 10.6 does not run here: it needs OpenSSL 3 and a glibc as new as Debian 13's"
+	install -m 0755 "$work/usr/bin/ssh-keygen" "$prefix/ssh-keygen-pq"
+	echo "installed ssh-keygen-pq (OpenSSH 10.6p2)"
 fi
 
 case ":$PATH:" in

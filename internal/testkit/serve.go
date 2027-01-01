@@ -203,7 +203,8 @@ func RunServe(t testing.TB, o ServeOptions) *Minter {
 		bin = Binary(t)
 	}
 	m.cmd = exec.Command(bin, args...)
-	m.cmd.Env = toolEnv(o.Env)
+	// The minter generates a post-quantum key by default, which needs the image's OpenSSH.
+	m.cmd.Env = toolEnv(append([]string{"PATH=" + HybridKeygenPath(t)}, o.Env...))
 	// Its own process group, so Stop can kill serve's children (ssh-keygen) too, and a bounded
 	// wait for the output pipes, which a surviving child would otherwise hold open for ever.
 	m.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

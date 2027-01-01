@@ -36,12 +36,26 @@ func TestParseSigningKey_R13(t *testing.T) {
 	}
 	_, otherPub := testkit.NewSigningKey(t)
 	otherKey, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(otherPub))
+	// A minter with a post-quantum key (issue #64) answers the same way.
+	hybrid := strings.Join(strings.Fields(testkit.NewHybridKey(t, "mint-01").PublicKey)[:2], " ")
+	hk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(hybrid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk, err = ParseSigningKey(enc(map[string]string{"name": "mint-01", "public_key": hybrid, "fingerprint": sshsig.Fingerprint(hk),
+		"allowed_signers": `mint-01 namespaces="mintmark/v1" ` + hybrid}))
+	if err != nil || mk.Key.Type() != testkit.HybridKeyType {
+		t.Errorf("a post-quantum key: %+v %v", mk, err)
+	}
 	for name, change := range map[string]func(m map[string]string){
-		"no name":           func(m map[string]string) { delete(m, "name") },
-		"bad name":          func(m map[string]string) { m["name"] = "Mint_01" },
-		"name with escape":  func(m map[string]string) { m["name"] = "mint\x1b[2J" },
-		"key with comment":  func(m map[string]string) { m["public_key"] += " me@host" },
-		"key type rsa":      func(m map[string]string) { m["public_key"] = "ssh-rsa " + strings.Fields(m["public_key"])[1] },
+		"no name":          func(m map[string]string) { delete(m, "name") },
+		"bad name":         func(m map[string]string) { m["name"] = "Mint_01" },
+		"name with escape": func(m map[string]string) { m["name"] = "mint\x1b[2J" },
+		"key with comment": func(m map[string]string) { m["public_key"] += " me@host" },
+		"key type rsa":     func(m map[string]string) { m["public_key"] = "ssh-rsa " + strings.Fields(m["public_key"])[1] },
+		"key type not the key's": func(m map[string]string) {
+			m["public_key"] = testkit.HybridKeyType + " " + strings.Fields(m["public_key"])[1]
+		},
 		"key not base64":    func(m map[string]string) { m["public_key"] = "ssh-ed25519 !!!" },
 		"other fingerprint": func(m map[string]string) { m["fingerprint"] = sshsig.Fingerprint(otherKey) },
 		"line other key": func(m map[string]string) {

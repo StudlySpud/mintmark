@@ -231,7 +231,12 @@ Steps, in order; an interrupted run is resumed as described under "Resuming" bel
 4. `sops updatekeys` each listed file; save, re-key and re-seal each sealed non-dotenv one.
 5. `verify`; summary.
 6. A reminder: the minter encrypts to the old recipients until it loads the new
-   `.sops.yaml`; in this milestone, check it by hand. A warning that removed recipients can still decrypt the copies in Git history.
+   `.sops.yaml`; in this milestone, check it by hand.
+7. Only when a recipient was removed from a file: what its key can still open, and the steps that shut
+   it out, in order. `rekey` keeps each file's data key, so for each sealed file it prints the
+   `sops rotate ... && mintmark seal ...` line to paste, and it names each minted file to replace. A
+   run that stops halfway prints this too, for every file in its plan: the next run no longer sees the
+   recipients of the files already done. `rekey` never makes a new data key itself.
 
 A second run with nothing to do prints "nothing to re-key" and exits 0.
 
@@ -251,7 +256,9 @@ content (move or rename one first). A refusal changes nothing, and `--dry-run` g
 that appears at a destination after the plan was made is never overwritten: the move stops, naming it
 and the files already moved; move or remove it, then run `move` again. Each file's receipt, seal and approval move with it unchanged;
 sealed non-dotenv files are re-sealed. Prints the secrets moved, which are `rotation: forbidden`,
-and each one's `minted_for`. Compose files are not touched.
+and each one's `minted_for`. Compose files are not touched. For each sealed file that lost a
+recipient, normally the source host, it prints the `sops rotate` line as `rekey` does; a minted
+file's value never changes in place, so there it says nothing.
 
 ## Resuming
 

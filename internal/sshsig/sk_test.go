@@ -32,6 +32,14 @@ func operatorKeys(t *testing.T) []opKey {
 			return testkit.Sign(t, ed.Private, msg, namespace, "")
 		},
 	}}
+	hybrid := testkit.NewHybridKey(t, "alice")
+	keys = append(keys, opKey{
+		typ: ssh.KeyAlgoMLDSA44Ed25519,
+		pub: hybrid.PublicKey,
+		sign: func(t *testing.T, msg []byte, namespace string, _ byte) []byte {
+			return testkit.Sign(t, hybrid.Private, msg, namespace, "")
+		},
+	})
 	for _, typ := range []string{testkit.SKEd25519, testkit.SKECDSA} {
 		sk := testkit.NewSKKey(t, typ)
 		keys = append(keys, opKey{
@@ -76,8 +84,8 @@ func verifyOperatorBoth(t *testing.T, allowed string, msg, armored []byte, names
 	return ours, theirs
 }
 
-// TestVerify_F39_OperatorKeyTypesAgreeWithSSHKeygen: signatures by each of the three operator key
-// types verify in Mintmark and with ssh-keygen; a changed message or a wrong namespace fails on
+// TestVerify_F39_OperatorKeyTypesAgreeWithSSHKeygen: signatures by each operator key type
+// verify in Mintmark and with ssh-keygen; a changed message or a wrong namespace fails on
 // both sides.
 func TestVerify_F39_OperatorKeyTypesAgreeWithSSHKeygen(t *testing.T) {
 	msg := []byte("schema: mintmark-policy/v1\n")
@@ -108,7 +116,7 @@ func TestVerify_F39_OperatorKeyTypesAgreeWithSSHKeygen(t *testing.T) {
 // is otherwise valid, so the flag alone is why.
 func TestVerify_F39_UserPresenceRequired(t *testing.T) {
 	msg := []byte("schema: mintmark-policy/v1\n")
-	for _, k := range operatorKeys(t)[1:] {
+	for _, k := range operatorKeys(t)[2:] {
 		t.Run(k.typ, func(t *testing.T) {
 			ours, theirs := verifyOperatorBoth(t, "operator "+k.pub, msg, k.sign(t, msg, opNS, 0), opNS)
 			if ours == nil {
@@ -123,10 +131,10 @@ func TestVerify_F39_UserPresenceRequired(t *testing.T) {
 	}
 }
 
-// TestVerify_ReceiptsStayEd25519: receipts accept ssh-ed25519 only (receipt contract), even when a
-// security-key signature is otherwise valid; and the minter's allowed_signers still refuses
-// other key types.
-func TestVerify_ReceiptsStayEd25519(t *testing.T) {
+// TestVerify_ReceiptsRefuseSecurityKeys: a receipt signed by a security key is refused (receipt
+// contract), even when the signature is otherwise valid; and the minter's allowed_signers refuses
+// the key.
+func TestVerify_ReceiptsRefuseSecurityKeys(t *testing.T) {
 	sk := testkit.NewSKKey(t, testkit.SKEd25519)
 	msg := []byte("mintmark/v1\n")
 	blob, err := Unarmor(sk.Sign(t, msg, ns, testkit.SKFlagUserPresent, 1))
@@ -149,7 +157,7 @@ func TestVerify_ReceiptsStayEd25519(t *testing.T) {
 	}
 }
 
-// TestParseOperatorSigners: the three F39 types parse with their options and comment kept as
+// TestParseOperatorSigners: every operator key type parses with its options and comment kept as
 // written; any other type is refused.
 func TestParseOperatorSigners(t *testing.T) {
 	keys := operatorKeys(t)
@@ -170,8 +178,8 @@ func TestParseOperatorSigners(t *testing.T) {
 			t.Errorf("entry %d: options lost: %+v", i, s)
 		}
 	}
-	if signers[0].Comment != "operator-test  two  spaces" || signers[1].Comment != "my-yubikey" {
-		t.Errorf("comments %q, %q", signers[0].Comment, signers[1].Comment)
+	if signers[0].Comment != "operator-test  two  spaces" || signers[1].Comment != "alice" || signers[2].Comment != "my-yubikey" {
+		t.Errorf("comments %q, %q, %q", signers[0].Comment, signers[1].Comment, signers[2].Comment)
 	}
 	for _, bad := range []string{
 		"operator ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7",

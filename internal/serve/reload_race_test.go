@@ -36,6 +36,7 @@ type inProcess struct {
 }
 
 func newInProcess(t *testing.T) *inProcess {
+	testkit.UseHybridKeygen(t)
 	repo, op := testkit.NewRepo(t), testkit.NewOperatorKey(t)
 	_, host := testkit.NewAgeKey(t, true)
 	_, opAge := testkit.NewAgeKey(t, true)

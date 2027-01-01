@@ -41,7 +41,8 @@ type rekeyTarget struct {
 // Rekey runs mintmark rekey (F78, FR-025 to FR-027, FR-026a): policy check against the edited
 // .sops.yaml; a plan; signing .sops.yaml and the policy where their signatures are stale; sops
 // updatekeys on exactly the files whose recipients differ; re-sealing sealed files that are not
-// dotenv; verify; and the F82 and F67 reminders. A second run with nothing to do changes nothing.
+// dotenv; verify; the F82 reminder; and, when a recipient was removed, what its key can still open
+// (F67, issue #65). A second run with nothing to do changes nothing.
 func Rekey(io *IO, o RekeyOptions) int {
 	repo, err := Repo(o.Repo)
 	if err != nil {
@@ -224,11 +225,16 @@ func Rekey(io *IO, o RekeyOptions) int {
 		}
 		fmt.Fprintf(io.Stdout, "signed %s\n", displayPath(repo, s.path))
 	}
+	// A run that stops halfway still says what the removed keys can open: the next run finds the
+	// files done so far already without them, and would not.
+	lostSealed, lostMinted := lostRecipients(targets)
 	for _, t := range targets {
 		if err := rekeyOne(repo, pending, op, t); err != nil {
+			removedNote(io, lostSealed, lostMinted)
 			return report(io, Failed("%s: %v. Run mintmark rekey again to finish; it carries on from here.", t.rel, err))
 		}
 		if err := stepDone(t.rel); err != nil {
+			removedNote(io, lostSealed, lostMinted)
 			return report(io, Failed("%s: %v. Run mintmark rekey again to finish; it carries on from here.", t.rel, err))
 		}
 	}
@@ -237,12 +243,12 @@ func Rekey(io *IO, o RekeyOptions) int {
 		rekeyed = append(rekeyed, t.rel)
 	}
 	if err := refreshIndexes(io, repo, rekeyed, nil); err != nil {
+		removedNote(io, lostSealed, lostMinted)
 		return report(io, Failed("the files were re-keyed, but the secrets index was not updated: %v. Run mintmark index to rewrite it.", err))
 	}
 	code := ClosingVerify(io, repo, true)
 	minterReminder(io, o.CheckMinter, policyPath, sopsPath)
-	fmt.Fprintln(io.Stdout, "Removed recipients can still decrypt the copies of these files in Git history: if a key\n"+
-		"was removed because it leaked, rotate the secrets it could read.")
+	removedNote(io, lostSealed, lostMinted)
 	return code
 }
 

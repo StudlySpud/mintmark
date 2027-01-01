@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -284,9 +285,16 @@ func loadSigningKey(ctx context.Context, cfg *config.Config, dataDir string, log
 		_, pubErr := os.Lstat(k.Path + ".pub")
 		switch {
 		case errors.Is(keyErr, fs.ErrNotExist) && errors.Is(pubErr, fs.ErrNotExist):
+			if err := sshsig.CheckSupported("ssh-" + cfg.SigningKeyType); err != nil {
+				return nil, fatalf("cannot generate the signing key: %v; or set signing_key_type: %s in mintmark.yaml for a key that is not post-quantum", err, config.KeyTypeEd25519)
+			}
 			gctx, cancel := context.WithTimeout(ctx, keygenTimeout)
-			err := sign.GenerateKey(gctx, k.Path, cfg.Name)
+			err := sign.GenerateKey(gctx, k.Path, cfg.SigningKeyType, cfg.Name)
 			cancel()
+			if err != nil && cfg.SigningKeyType == config.KeyTypeHybrid {
+				return nil, fatalf("%v\nA %s key needs OpenSSH 10.6 or later, which the minter's image has. Elsewhere, install it, or set signing_key_type: %s in mintmark.yaml for a key that is not post-quantum",
+					err, config.KeyTypeHybrid, config.KeyTypeEd25519)
+			}
 			if err != nil {
 				return nil, fatalf("%v", err)
 			}
@@ -324,21 +332,24 @@ func loadSigningKey(ctx context.Context, cfg *config.Config, dataDir string, log
 	return k, nil
 }
 
-// readPublicKey reads exactly one ed25519 public key from an authorized_keys-format file.
+// readPublicKey reads exactly one public key, of a type receipts may be signed with, from an authorized_keys-format file.
 func readPublicKey(path string) (ssh.PublicKey, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("the signing key's public key: %v", err)
 	}
 	pub, _, _, rest, err := ssh.ParseAuthorizedKey(data)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return nil, fmt.Errorf("%s: %w", path, sshsig.CheckSupported(ssh.KeyAlgoMLDSA44Ed25519))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s is not an SSH public key: %v", path, err)
 	}
 	if strings.TrimSpace(string(rest)) != "" {
 		return nil, fmt.Errorf("%s holds more than one key", path)
 	}
-	if pub.Type() != ssh.KeyAlgoED25519 {
-		return nil, fmt.Errorf("%s is a %s key: the signing key must be ed25519", path, pub.Type())
+	if !slices.Contains(sshsig.ReceiptKeyTypes, pub.Type()) {
+		return nil, fmt.Errorf("%s is a %s key: the signing key must be %s", path, pub.Type(), strings.Join(sshsig.ReceiptKeyTypes, " or "))
 	}
 	return pub, nil
 }
@@ -350,7 +361,7 @@ func probe(ctx context.Context, k *SigningKey) error {
 	defer cancel()
 	armored, err := sign.SignAs(pctx, k.Path, probeNamespace, msg)
 	if err != nil {
-		return fatalf("the signing key cannot sign unattended (%v): it must be an ed25519 key with no passphrase, with its own public key in %s.pub", err, k.Path)
+		return fatalf("the signing key cannot sign unattended (%v): it must be a key with no passphrase, with its own public key in %s.pub, of a type this ssh-keygen knows (%s needs OpenSSH 10.6 or later)", err, k.Path, ssh.KeyAlgoMLDSA44Ed25519)
 	}
 	signers, err := sshsig.ParseAllowedSigners([]byte(`probe namespaces="` + probeNamespace + `" ` + k.Line() + "\n"))
 	if err != nil {

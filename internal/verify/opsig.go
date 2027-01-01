@@ -20,7 +20,7 @@ const (
 	NSSops   = "mintmark-sops/v1"
 )
 
-// maxSigSize bounds a .sig file; an armored operator signature is well under 1 KiB.
+// maxSigSize bounds a .sig file; an armored operator signature is at most about 5.3 KiB.
 const maxSigSize = 64 << 10
 
 // policyFile is the policy check 8 checks: its name as shown, its bytes and its signature's.

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -28,16 +29,28 @@ const (
 
 	// HashAlg is the only hash accepted in this version: ssh-keygen's default.
 	HashAlg = "sha512"
-	// KeyType is the only key type accepted for receipts and in the minter's allowed_signers.
-	KeyType = ssh.KeyAlgoED25519
 )
 
 // OperatorKeyTypes are the key types an operator key may have, in the operator signer files and
-// on every operator signature: policy, .sops.yaml, seals and approvals (F39).
-var OperatorKeyTypes = []string{ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoED25519}
+// on every operator signature: policy, .sops.yaml, seals and approvals (F39, issue #64). Types are
+// added, never removed.
+var OperatorKeyTypes = []string{ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoED25519, ssh.KeyAlgoMLDSA44Ed25519}
 
-// receiptKeyTypes are the key types a receipt may be signed with.
-var receiptKeyTypes = []string{KeyType}
+// ReceiptKeyTypes are the key types a receipt may be signed with, and so the types a minter's
+// signing key may have, there and in allowed_signers. Types are added, never removed.
+var ReceiptKeyTypes = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoMLDSA44Ed25519}
+
+// CheckSupported returns an error saying what to do when this build of mintmark cannot verify
+// signatures by keys of keyType: ML-DSA needs Go 1.27 or later, without the FIPS 140-3 module
+// v1.0.0 (golang.org/x/crypto/ssh). A type unknown to everyone is not its concern.
+func CheckSupported(keyType string) error {
+	// A key of that type and nothing else: refused as unsupported, or as cut short.
+	_, err := ssh.ParsePublicKey(appendString(nil, []byte(keyType)))
+	if errors.Is(err, errors.ErrUnsupported) {
+		return fmt.Errorf("this build of mintmark (%s) cannot check %s signatures: use a released mintmark, or build it with Go 1.27 or later and without GOFIPS140=v1.0.0", runtime.Version(), keyType)
+	}
+	return nil
+}
 
 // Fingerprint returns the key's fingerprint as ssh-keygen -l prints it: "SHA256:" and the
 // unpadded base64 SHA-256 of the key's wire form.
@@ -111,6 +124,10 @@ func ParseSignature(blob []byte) (*Signature, error) {
 		return nil, errors.New("SSHSIG reserved field is not empty")
 	}
 	key, err := ssh.ParsePublicKey(pub)
+	if errors.Is(err, errors.ErrUnsupported) {
+		typ, _ := readString(&pub)
+		return nil, CheckSupported(string(typ))
+	}
 	if err != nil {
 		return nil, errors.New("malformed public key in signature")
 	}
@@ -139,12 +156,12 @@ func verifyErr(format string, a ...any) error {
 	return &VerifyError{Msg: fmt.Sprintf(format, a...)}
 }
 
-// Verify checks a receipt signature: a valid ssh-ed25519 signature over message in namespace,
-// by a key listed in signers on an entry that names principal, permits namespace and is valid
+// Verify checks a receipt signature: a valid signature of a ReceiptKeyTypes type over message in
+// namespace, by a key listed in signers on an entry that names principal, permits namespace and is valid
 // at the time at (research R5: the receipt's minted_at, not the current time). It returns that
 // entry.
 func Verify(message []byte, sig *Signature, namespace, principal string, at time.Time, signers []Signer) (*Signer, error) {
-	return VerifyWith(message, sig, Options{Namespace: namespace, Principal: principal, KeyTypes: receiptKeyTypes, At: at}, signers)
+	return VerifyWith(message, sig, Options{Namespace: namespace, Principal: principal, KeyTypes: ReceiptKeyTypes, At: at}, signers)
 }
 
 // Options says what VerifyWith accepts.

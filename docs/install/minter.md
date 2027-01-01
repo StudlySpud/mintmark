@@ -86,7 +86,7 @@ listen: ":8080"
 ```
 
 That is all it needs to start. HTTPS is [step 6](#6-reach-it-over-https); every other key
-(`trusted_proxies`, `limits`, `log`, `signing_key_file`) is in
+(`trusted_proxies`, `limits`, `log`, `signing_key_file`, `signing_key_type`) is in
 [the configuration reference](../reference/mintmark-config.md).
 
 ## 4. Start it
