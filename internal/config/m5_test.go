@@ -70,6 +70,14 @@ func TestConfig_FR010_FixedFieldsDiffer(t *testing.T) {
 		"signing_key_file": strings.Replace(full, "signing_key_file: /keys/minter", "signing_key_file: /keys/other", 1),
 		"tls":              strings.Replace(full, "tls:\n  cert_file: /tls/cert.pem\n  key_file: /tls/key.pem\n", "", 1),
 	}
+	generates := strings.Replace(full, "signing_key_file: /keys/minter\n", "", 1)
+	if a, err := Parse([]byte(generates)); err != nil || a.SigningKeyType != KeyTypeHybrid {
+		t.Errorf("the default key type: %v %v, want %s", a, err, KeyTypeHybrid)
+	} else if b, err := Parse([]byte(generates + "signing_key_type: ed25519\n")); err != nil {
+		t.Error(err)
+	} else if d := a.FixedFieldsDiffer(b); len(d) != 1 || d[0] != "signing_key_type" {
+		t.Errorf("signing_key_type changed: %q", d)
+	}
 	for field, text := range cases {
 		c, err := Parse([]byte(text))
 		if err != nil {

@@ -178,12 +178,14 @@ after merging those is a good rhythm. Two exceptions mean **release soon**:
 - **A fixable High or Critical vulnerability in the published image's Debian packages.** The
   weekly image scan (Debian packages only; the Go code is govulncheck's job) opens an issue titled *Image scan: fixable High/Critical in vX.Y.Z*. Most of the image's
   packages come with the Debian base image, which the `Dockerfile` pins by digest; only
-  `openssh-client`, and what it adds, is installed at its current version when the image is built. So
+  `openssh-client` (from Debian's backports), and what it adds, is installed at its current version when the image is built. So
   releasing again is not enough by itself: first update the `debian:` digest in the `Dockerfile`
   to the tag's current one (`docker buildx imagetools inspect debian:<tag>` shows it), then
   release the next patch version, even with no code change. Renovate raises the digest too, but
   only once a month. If Debian has the fix and the base image does not yet, wait for the base
-  image to be rebuilt. The issue closes itself after a clean scan.
+  image to be rebuilt. The issue closes itself after a clean scan. OpenSSH itself comes from
+  backports, which Debian's security team does not cover: a fix comes from the package's maintainer, so
+  watch OpenSSH's own announcements too.
 
 Both issues carry the `security` label and close themselves once a later run finds nothing.
 

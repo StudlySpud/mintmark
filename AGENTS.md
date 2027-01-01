@@ -45,7 +45,8 @@ with the reasoning.
 - Go, one module, one binary (`cmd/mintmark`), everything else under `internal/`. Linux and macOS.
 - Run `scripts/install-tools.sh` first: it installs `sops`, `age` and `govulncheck` at the pinned
   versions (CI uses it too; `--link-go` when your own Go is older than `go.mod`'s toolchain).
-  Tests also need `ssh-keygen`, `ssh-agent`, `ssh-add`, `script` (util-linux), `git`, `curl` and
+  It also installs `ssh-keygen-pq`, OpenSSH 10.6's, where your own is older: tests of post-quantum
+  signing keys use a real one, never a stand-in. Tests also need `ssh-keygen`, `ssh-agent`, `ssh-add`, `script` (util-linux), `git`, `curl` and
   `openssl` on `PATH`; a missing one fails the test. The operator-key tests use inotify, so they
   run on Linux.
 - `go build ./...`, `go vet ./...` and `go test ./...` must pass before a change is proposed.

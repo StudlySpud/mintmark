@@ -247,7 +247,19 @@ func Move(io *IO, o MoveOptions) int {
 	if err := refreshIndexes(io, repo, touched, create); err != nil {
 		return report(io, Failed("the files were moved, but the secrets index was not updated: %v. To finish, run %s.", err, finish))
 	}
-	return ClosingVerify(io, repo, true)
+	code := ClosingVerify(io, repo, true)
+	// The source host's key is no longer a recipient. A minted file's value never changes in place,
+	// so that key can read only what it always could; a sealed file is edited in place, so a value
+	// added later would be in its reach too.
+	var sealed []string
+	for _, it := range items {
+		lost := slices.ContainsFunc(it.src.recipients(), func(r string) bool { return !slices.Contains(destSet, r) })
+		if it.src.sealed() && lost {
+			sealed = append(sealed, it.dstRel)
+		}
+	}
+	removedNote(io, sealed, nil)
+	return code
 }
 
 // finishMove is the commands that finish a move once every file is at its destination: running move

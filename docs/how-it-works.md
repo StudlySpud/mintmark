@@ -217,6 +217,14 @@ its recipient lines, so a re-keyed minted file keeps its receipt, while any chan
 still fails. `mintmark move` moves a service's secrets to another host the same way. The minter
 never re-keys: it holds no key that could.
 
+Re-keying changes who can open a file, not the key its values are encrypted with (SOPS's data key).
+So a removed recipient, who can open the old copies in Git history, can get that data key from them
+and read the file as it is now, and any value added to it later. For a minted file that is only the
+value it always could read, since a new value is a new file. For a sealed file, `sops rotate` makes a new data
+key. `rekey` does not do that itself: it changes every encrypted value, so `rekey` could no longer
+show that only recipients changed. It names the files and prints the commands instead
+([Rebuilding a host](operator-guide.md#rebuilding-a-host)).
+
 ## Threat model
 
 | Threat | What stops it |
@@ -241,6 +249,7 @@ never re-keys: it holds no key that could.
 | A stolen operator key | The thief can sign, but every change still passes CI and review, and re-keying needs an age private key. A security-key operator key cannot be copied. Re-sign with a trusted key and revoke the stolen one. |
 | A copied minter signing key | The thief can sign a receipt for a value they chose, so replace the key, remove the old one everywhere it is pinned, and mint again every secret it signed. A forbidden secret it signed is vouched for again by the operator with a minted-file seal. |
 | A future quantum computer and today's copies of the repository | Recipients are post-quantum by default; a classic one is refused unless the operator signs a policy allowing it. |
+| A future quantum computer and forged signatures | A new minter's key is `ssh-mldsa44-ed25519`: post-quantum ML-DSA-44 and Ed25519, both checked. Operator keys may be too, but no security key can make that type yet, and we still recommend a security key: a thief with your files is the likelier danger. While any trusted key is Ed25519 or ECDSA alone, whoever breaks that algorithm can sign as it: with a post-quantum minter and an Ed25519 operator key, they can still forge the policy, seals and approvals. Full protection needs both keys moved, and the old ones no longer trusted. |
 | Values leaking through logs or errors | Never logged, echoed or returned; tests check every success and failure path for leaks. |
 | Malformed input | A strict schema, size and time limits, fuzzing. |
 | Server-side request forgery | The minter makes no outbound requests. |

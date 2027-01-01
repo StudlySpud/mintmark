@@ -6,6 +6,20 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+Upgrade CI, every deploy host and the minter as usual: existing keys and files keep working. A **new** minter now makes a key that Mintmark before 1.2.0 refuses, so upgrade CI and hosts before setting one up or replacing a minter's key.
+
+### Added
+
+- Post-quantum signing keys: `ssh-mldsa44-ed25519` is accepted for the minter and the operator, beside every type accepted before.
+- `signing_key_type` in `mintmark.yaml`: the type of key a minter makes, `mldsa44-ed25519` or `ed25519`.
+- `move` says what the old host's key can still open, for sealed files.
+
+### Changed
+
+- A minter with no signing key makes an `ssh-mldsa44-ed25519` one. An existing key is kept.
+- `rekey` says how to shut out a removed recipient, with the commands to paste, and only when one was removed.
+- The minter's image has OpenSSH 10.6, from Debian's backports. Outside the image, making the new key type needs OpenSSH 10.6 or later.
+
 ## [1.1.0] - 2026-12-25
 
 A drop-in update: no file format changes, and `verify` and `render` accept everything 1.0.0 did.

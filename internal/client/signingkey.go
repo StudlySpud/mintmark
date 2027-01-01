@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -33,7 +34,8 @@ type signingKeyBody struct {
 }
 
 // SigningKey calls GET /v1/signing-key, with no token, and checks the answer strictly
-// (research R13): every field present and nothing else; a valid minter name; an Ed25519 key
+// (research R13): every field present and nothing else; a valid minter name; a key of a type
+// receipts may be signed with (sshsig.ReceiptKeyTypes),
 // written exactly as ssh-keygen writes it, without a comment; the fingerprint that key's; the
 // allowed_signers line exactly what the name and key give. Anything else is a *BadResponse.
 func (c *Caller) SigningKey(ctx context.Context) (*MinterKey, error) {
@@ -60,16 +62,19 @@ func ParseSigningKey(body []byte) (*MinterKey, error) {
 		return nil, bad("its name %q is not a valid minter name", clean(b.Name, 64))
 	}
 	fields := strings.Split(b.PublicKey, " ")
-	if len(fields) != 2 || fields[0] != sshsig.KeyType {
-		return nil, bad("its public_key is not one %s key without a comment", sshsig.KeyType)
+	if len(fields) != 2 || !slices.Contains(sshsig.ReceiptKeyTypes, fields[0]) {
+		return nil, bad("its public_key is not one key without a comment, of type %s", strings.Join(sshsig.ReceiptKeyTypes, " or "))
 	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(fields[1])
 	if err != nil {
 		return nil, bad("its public_key is not valid base64")
 	}
+	if err := sshsig.CheckSupported(fields[0]); err != nil {
+		return nil, err // this mintmark's shortcoming, not the minter's answer
+	}
 	key, err := ssh.ParsePublicKey(raw)
-	if err != nil || key.Type() != sshsig.KeyType {
-		return nil, bad("its public_key is not a valid %s key", sshsig.KeyType)
+	if err != nil || key.Type() != fields[0] {
+		return nil, bad("its public_key is not a valid %s key", fields[0])
 	}
 	if got := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))); got != b.PublicKey {
 		return nil, bad("its public_key is not written as ssh-keygen writes it")

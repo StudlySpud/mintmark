@@ -128,6 +128,11 @@ func TestResume_R10_RekeyInterrupted(t *testing.T) {
 	if code != ExitFailed || !strings.Contains(out, "Run mintmark rekey again") {
 		t.Fatalf("interrupted run: exit %d\n%s", code, out)
 	}
+	// Issue #65: every file that loses the recipient is named, since the second run no longer
+	// sees the first file's.
+	if !strings.Contains(out, "Recipients were removed.") || !strings.Contains(out, "     "+r.minted+"\n") || !strings.Contains(out, " && mintmark seal "+r.yaml+"\n") {
+		t.Errorf("the interrupted run does not say what the removed key can open:\n%s", out)
+	}
 	code, out = r.run(t, false, r.rekey)
 	if code != ExitOK {
 		t.Fatalf("second run: exit %d\n%s", code, out)

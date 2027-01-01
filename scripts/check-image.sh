@@ -21,14 +21,24 @@ w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 chmod 0777 "$w"
 
-# ssh-keygen signs, read-only, as non-root; the signature verifies outside the image.
+# ssh-keygen signs, read-only, as non-root, with each key type; the signature verifies.
 run() { docker run "${plat[@]}" --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
 	-v "$w:/w" --entrypoint /usr/bin/ssh-keygen "$image" "$@"; }
-run -q -t ed25519 -N "" -C probe -f /w/probe
 printf 'mintmark image probe\n' >"$w/msg"
-run -Y sign -f /w/probe -n mintmark/v1 /w/msg
-printf 'probe namespaces="mintmark/v1" %s\n' "$(cat "$w/probe.pub")" >"$w/allowed"
-ssh-keygen -Y verify -f "$w/allowed" -I probe -n mintmark/v1 -s "$w/msg.sig" <"$w/msg"
+for type in ed25519 mldsa44-ed25519; do # every type a minter may generate (signing_key_type)
+	rm -f "$w/msg.sig"
+	run -q -t "$type" -N "" -C probe -f "/w/$type" ||
+		{ echo "the image's ssh-keygen makes no $type key"; exit 1; }
+	run -Y sign -f "/w/$type" -n mintmark/v1 /w/msg
+	printf 'probe namespaces="mintmark/v1" %s\n' "$(cat "$w/$type.pub")" >"$w/allowed"
+	if [ "$type" = ed25519 ]; then
+		ssh-keygen -Y verify -f "$w/allowed" -I probe -n mintmark/v1 -s "$w/msg.sig" <"$w/msg"
+	else # this machine's ssh-keygen may be older than OpenSSH 10.6: the image's own checks it
+		docker run "${plat[@]}" -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true -v "$w:/w" \
+			--entrypoint /usr/bin/ssh-keygen "$image" \
+			-Y verify -f /w/allowed -I probe -n mintmark/v1 -s /w/msg.sig <"$w/msg"
+	fi
+done
 
 [ "$(docker image inspect -f '{{.Config.User}}' "$image")" = "65532:65532" ] ||
 	{ echo "the image does not run as 65532"; exit 1; }

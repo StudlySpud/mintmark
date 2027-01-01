@@ -78,7 +78,8 @@ func TestDockerfile_GoMatchesToolchain(t *testing.T) {
 }
 
 // TestDockerfile_FinalStage_N8: the final stage is Debian slim with ssh-keygen from Debian's
-// openssh-client package (invariant 2: the minter signs through it; research R9), runs as the
+// openssh-client package (invariant 2: the minter signs through it; research R9), from backports
+// for post-quantum keys (issue #64) and without systemd, runs as the
 // non-root user 65532, which exists so ssh-keygen can look it up, strips every setuid and setgid
 // bit and removes ssh-keysign (N8), declares no VOLUME so a missing /data mount fails loudly,
 // and starts mintmark serve (N23).
@@ -91,7 +92,8 @@ func TestDockerfile_FinalStage_N8(t *testing.T) {
 	}
 	final := s[i:j] // the shared base, which both images are (TestDockerfile_ReleaseTarget_M7)
 	for _, want := range []string{
-		"FROM debian:", "-slim@sha256:", "apt-get install -y --no-install-recommends openssh-client",
+		"FROM debian:", "-slim@sha256:", "apt-get install -y --no-install-recommends openssh-client/trixie-backports openssh-common/trixie-backports",
+		"systemd-standalone-sysusers",
 		"rm -rf /var/lib/apt/lists/*", "--uid 65532", "USER 65532:65532",
 		"rm -f /usr/lib/openssh/ssh-keysign", "find / -xdev -perm /6000 -type f -exec chmod a-s {} +",
 		"install -d -o 65532 -g 65532 -m 0700 /data",

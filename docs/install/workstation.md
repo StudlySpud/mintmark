@@ -118,6 +118,10 @@ the file on disk is only a handle, useless without that device. It also means th
 backed up. If the device is lost, you make a new operator key and trust it everywhere
 ([Replacing an operator key](../operator-guide.md#replacing-an-operator-key)).
 
+No security key can make a post-quantum signing key yet. `-t mldsa44-ed25519` (OpenSSH 10.6 or later)
+makes one as a file: protect it with a passphrase. We still recommend the security key
+([why](../how-it-works.md#threat-model)).
+
 It is never the minter's signing key: Mintmark refuses a key listed as both.
 
 **An age identity** is a different kind of key: the operator key *approves*, an age identity

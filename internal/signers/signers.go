@@ -74,6 +74,9 @@ func ParsePublicKey(keyLine string) (ssh.PublicKey, string, error) {
 		}
 		return nil, "", errors.New("not a public key line, or it starts with options: give only <key type> <base64> [comment]")
 	}
+	if err := sshsig.CheckSupported(fields[0]); err != nil {
+		return nil, "", err
+	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(fields[1])
 	if err != nil {
 		return nil, "", errors.New("the key is not valid base64")

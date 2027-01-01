@@ -21,7 +21,7 @@ endings.
 - Every other line is one entry, starting at the first column (no leading space or tab):
 
   ```text
-  <principals> [<options>] ssh-ed25519 <base64 key> [<comment>]
+  <principals> [<options>] <key type> <base64 key> [<comment>]
   ```
 
   Fields are separated by spaces or tabs; text inside double quotes is one field.
@@ -54,8 +54,17 @@ Refused, naming the line: `cert-authority` (v1 uses no certificates) and any oth
 
 ### Key
 
-Only `ssh-ed25519` in this version; other key types may be added later, never removed. The
-base64 key must decode to a key of that type.
+The type is one of these; others may be added later, never removed. The base64 key must decode to
+a key of that type.
+
+| Type | |
+|---|---|
+| `ssh-mldsa44-ed25519` | from 1.2.0; post-quantum ML-DSA-44 with Ed25519, both checked. What a new minter makes. About 1,800 characters |
+| `ssh-ed25519` | every version |
+
+An older `mintmark` refuses a file holding `ssh-mldsa44-ed25519` (exit 2), so update CI and every
+host before adding one. So does one built without ML-DSA (Go before 1.27, or `GOFIPS140=v1.0.0`),
+saying so; released binaries have it.
 
 ## Retiring and removing a key
 

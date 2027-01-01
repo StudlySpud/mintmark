@@ -208,3 +208,17 @@ func TestParse_ErrorNamesLine(t *testing.T) {
 		t.Errorf("got %v, want an error on line 6", err)
 	}
 }
+
+// TestMaxSize_64_HybridSignatureFits: the largest receipt the grammar allows, signed by a real
+// ssh-keygen with a post-quantum key (issue #64), is within MaxSize and parses.
+func TestMaxSize_64_HybridSignatureFits(t *testing.T) {
+	label := strings.Repeat("h", 63)
+	manifest := testkit.Manifest(testkit.Fields{Name: strings.Repeat("N", 64), Service: label, MintedFor: label,
+		Rotation: "forbidden", Requester: label, MintedBy: label, RequestID: "0b7d6c1e-5a4f-4c2e-9d1b-7e3f2a9c3f2a",
+		Comment: strings.Repeat("\U0001F511", 200)}, file)
+	data := append(append(manifest, '\n'), testkit.Sign(t, testkit.NewHybridKey(t, label).Private, manifest, Version, "")...)
+	if _, err := Parse(data); err != nil {
+		t.Errorf("the largest receipt, %d bytes: %v", len(data), err)
+	}
+	t.Logf("the largest receipt: %d of %d bytes", len(data), MaxSize)
+}

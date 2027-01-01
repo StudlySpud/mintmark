@@ -34,13 +34,18 @@ operator namespaces="mintmark-policy/v1,mintmark-sops/v1,mintmark-seal/v1,mintma
 
 ## Key types
 
-Exactly three, wherever an operator key is added or a signature by one is checked:
+Exactly four, wherever an operator key is added or a signature by one is checked:
 
 | Type | Made with |
 |---|---|
 | `sk-ssh-ed25519@openssh.com` | `ssh-keygen -t ed25519-sk` (recommended) |
 | `sk-ecdsa-sha2-nistp256@openssh.com` | `ssh-keygen -t ecdsa-sk`, where the device lacks Ed25519 |
 | `ssh-ed25519` | `ssh-keygen -t ed25519` |
+| `ssh-mldsa44-ed25519` | `ssh-keygen -t mldsa44-ed25519` (OpenSSH 10.6 or later); from 1.2.0, post-quantum |
+
+A security key stays the recommendation, though none can hold a post-quantum key yet: it cannot be
+copied, and each signature needs a touch. An `ssh-mldsa44-ed25519` key is a file. An older `mintmark`, or
+one built without ML-DSA, refuses a file listing it: update CI, the minter and every host first.
 
 Any other type is refused. A security-key signature without the user-presence flag is refused. (`ssh-keygen -Y verify`
 does not check the flag, so a hand check accepts such a signature; Mintmark is the stricter of

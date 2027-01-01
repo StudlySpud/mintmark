@@ -32,6 +32,7 @@ const baseConfig = "name: mint-01\nrepository: " + testkit.TestRepository + "\nl
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	testkit.UseHybridKeygen(t) // the minters generate their keys: post-quantum ones (issue #64)
 	f := &fixture{t: t, repo: testkit.NewRepo(t), op: testkit.NewOperatorKey(t), data: t.TempDir(), config: baseConfig}
 	f.hostKey, f.host = testkit.NewAgeKey(t, true)
 	f.opAgeKey, f.opAge = testkit.NewAgeKey(t, true)

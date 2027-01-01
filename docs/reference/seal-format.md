@@ -37,8 +37,8 @@ value outside its rule, a tab or any control character fails the seal.
 
 ## Signature
 
-Namespace **`mintmark-seal/v1`**, hash `sha512`, key of type `ssh-ed25519`,
-`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`, from the **operator
+Namespace **`mintmark-seal/v1`**, hash `sha512`, key of an operator key type
+([operator-signers.md](operator-signers.md#key-types)), from the **operator
 signers** in use, never the minter's `allowed_signers`. The entry's options must permit the
 namespace, its principals must include `sealed_by`, and its `valid-after`/`valid-before`,
 if any, must contain `sealed_at`. A mismatch names both the claimed name and the entry's

@@ -17,7 +17,8 @@ const (
 	NamespaceSops   = "mintmark-sops/v1"
 )
 
-// maxSigSize bounds a .sig file; an armored ed25519 or security-key signature is well under it.
+// maxSigSize bounds a .sig file; an armored operator signature of any
+// accepted type (at most about 5.3 KiB, a hybrid one) is well under it.
 const maxSigSize = 16 << 10
 
 // maxSopsSize bounds .sops.yaml as the minter reads it.

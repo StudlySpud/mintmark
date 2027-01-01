@@ -65,7 +65,7 @@ func TestTrustAdd_US4(t *testing.T) {
 	wantCode(t, r, exitOK, "add")
 	wantOut(t, r, "add", "added the minter mint-01's key "+fp)
 	got, err := os.ReadFile(out)
-	if err != nil || string(got) != line+"\n" || !strings.HasPrefix(line, `mint-01 namespaces="mintmark/v1" ssh-ed25519 `) {
+	if err != nil || string(got) != line+"\n" || !strings.HasPrefix(line, `mint-01 namespaces="mintmark/v1" `+testkit.HybridKeyType+" ") {
 		t.Fatalf("file %q (%v), want exactly %q", got, err, line+"\n")
 	}
 	if fi, _ := os.Stat(out); fi.Mode().Perm() != 0o644 {
@@ -81,7 +81,7 @@ func TestTrustAdd_US4(t *testing.T) {
 	}
 
 	// The same key under another name: a conflict, exit 1.
-	key := line[strings.Index(line, "ssh-ed25519"):]
+	key := line[strings.Index(line, testkit.HybridKeyType):]
 	if err := os.WriteFile(out, []byte(`mint-09 namespaces="mintmark/v1" `+key+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

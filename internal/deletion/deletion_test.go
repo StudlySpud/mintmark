@@ -96,3 +96,16 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// TestMaxSize_64_HybridSignatureFits: the largest deletion approval the grammar allows, signed by a
+// real ssh-keygen with a post-quantum key (issue #64), is within MaxSize and parses.
+func TestMaxSize_64_HybridSignatureFits(t *testing.T) {
+	label := strings.Repeat("h", 63)
+	m := []byte("mintmark-delete/v1\nminted_for: " + label + "\nname: " + strings.Repeat("N", 64) + "\nservice: " + label + "\ndeleted_sha256: " + hash +
+		"\nreason: " + strings.Repeat("\U0001F511", 200) + "\naccepted_by: " + label + "\naccepted_at: 2026-12-06T09:10:11Z\n")
+	data := append(append(m, '\n'), testkit.Sign(t, testkit.NewHybridKey(t, label).Private, m, Namespace, "")...)
+	if _, err := Parse(data); err != nil {
+		t.Errorf("the largest deletion approval, %d bytes: %v", len(data), err)
+	}
+	t.Logf("the largest: %d of %d bytes", len(data), MaxSize)
+}

@@ -53,7 +53,7 @@ func TestServe_6_3_Fatal(t *testing.T) {
 				t.Fatalf("%v: %s", err, out)
 			}
 			f.config += "signing_key_file: " + key + "\n"
-		}, "it must be an ed25519 key with no passphrase"},
+		}, "it must be a key with no passphrase"},
 		{"key in the wrong format", func(t *testing.T, f *fixture) {
 			key := supplied(t, f)
 			if err := os.WriteFile(key, []byte("not a private key\n"), 0o600); err != nil {

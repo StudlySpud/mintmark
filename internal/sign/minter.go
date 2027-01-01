@@ -24,10 +24,10 @@ const maxStderr = 512
 // waitDelay bounds the wait for ssh-keygen's pipes after its context ends.
 const waitDelay = time.Second
 
-// GenerateKey makes the minter's ed25519 signing key at path, with no passphrase and the given
-// comment, by running ssh-keygen; ssh-keygen writes path (mode 0600) and path.pub. It refuses to
+// GenerateKey makes the minter's signing key at path, of keyType as ssh-keygen -t names it, with no
+// passphrase and the given comment, by running ssh-keygen; ssh-keygen writes path (mode 0600) and path.pub. It refuses to
 // replace a key that exists.
-func GenerateKey(ctx context.Context, path, comment string) error {
+func GenerateKey(ctx context.Context, path, keyType, comment string) error {
 	for _, p := range []string{path, path + ".pub"} {
 		if _, err := os.Lstat(p); err == nil {
 			return fmt.Errorf("%s already exists: not replacing a signing key", p)
@@ -35,7 +35,7 @@ func GenerateKey(ctx context.Context, path, comment string) error {
 			return err
 		}
 	}
-	_, err := run(ctx, nil, "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path)
+	_, err := run(ctx, nil, "-q", "-t", keyType, "-N", "", "-C", comment, "-f", path)
 	if err != nil {
 		return fmt.Errorf("generating the signing key %s: %w", path, err)
 	}

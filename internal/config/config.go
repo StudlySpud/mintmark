@@ -37,12 +37,19 @@ const (
 	LevelError = "error"
 )
 
+// Signing key types, as ssh-keygen -t names them (issue #64).
+const (
+	KeyTypeHybrid  = "mldsa44-ed25519" // ssh-mldsa44-ed25519: ML-DSA-44 and Ed25519, post-quantum
+	KeyTypeEd25519 = "ed25519"
+)
+
 // Config is a parsed mintmark.yaml (data-model.md Operational configuration).
 type Config struct {
 	Name           string
 	Repository     string // the repository whose signed policy this minter serves
 	Listen         string // default ":8080"
 	SigningKeyFile string // empty: generated in the data directory
+	SigningKeyType string // what to generate: KeyTypeHybrid (default) or KeyTypeEd25519
 	TrustedProxies []netip.Prefix
 	TLS            *TLS // native TLS; nil: plain HTTP behind a reverse proxy
 	Limits         Limits
@@ -108,8 +115,10 @@ func Parse(data []byte) (*Config, error) {
 		TrustedProxies: []netip.Prefix{},
 		Limits:         Limits{PerTokenPerMinute: 30, GlobalPerMinute: 120, AuthFailuresPerIPPerMinute: 10},
 		LogLevel:       LevelInfo,
+		SigningKeyType: KeyTypeHybrid,
 	}
 	haveName, haveRepo := false, false
+	var typeNode *yaml.Node
 	for i, k := range keys {
 		v := vals[i]
 		switch k {
@@ -140,6 +149,13 @@ func Parse(data []byte) (*Config, error) {
 			if c.SigningKeyFile, err = absPath(v, k); err != nil {
 				return nil, err
 			}
+		case "signing_key_type":
+			typeNode = v
+			s, err := yamlstrict.Str(v, k)
+			if err != nil || (s != KeyTypeHybrid && s != KeyTypeEd25519) {
+				return nil, errAt(v, "signing_key_type must be %s (the default) or %s", KeyTypeHybrid, KeyTypeEd25519)
+			}
+			c.SigningKeyType = s
 		case "trusted_proxies":
 			if c.TrustedProxies, err = proxies(v); err != nil {
 				return nil, err
@@ -165,6 +181,9 @@ func Parse(data []byte) (*Config, error) {
 	}
 	if !haveRepo {
 		return nil, errAt(root, "repository is missing: the repository whose signed policy this minter serves, such as repository: acme/app")
+	}
+	if typeNode != nil && c.SigningKeyFile != "" {
+		return nil, errAt(typeNode, "signing_key_type is for a key the minter generates, and signing_key_file supplies one: remove signing_key_type")
 	}
 	return c, nil
 }
@@ -283,7 +302,7 @@ func narrowEnough(p netip.Prefix) (netip.Prefix, bool) {
 }
 
 // FixedFieldsDiffer names the settings that differ between c and other and that a running
-// minter cannot change: name, repository, listen, signing_key_file, and whether tls is set
+// minter cannot change: name, repository, listen, signing_key_file, signing_key_type, and whether tls is set
 // (milestone 5 FR-010). The tls file paths, trusted_proxies, limits and log level may change.
 // The minter's trust load may read only fields named here, since a request pairs the trust and
 // the configuration it read separately (internal/serve state.go).
@@ -300,6 +319,9 @@ func (c *Config) FixedFieldsDiffer(other *Config) []string {
 	}
 	if c.SigningKeyFile != other.SigningKeyFile {
 		d = append(d, "signing_key_file")
+	}
+	if c.SigningKeyType != other.SigningKeyType {
+		d = append(d, "signing_key_type")
 	}
 	if (c.TLS == nil) != (other.TLS == nil) {
 		d = append(d, "tls")

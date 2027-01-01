@@ -34,6 +34,7 @@ merge keys, tags, duplicate keys). Exactly these keys:
 | `repository` | yes | string | | the repository whose signed policy this minter serves, as in the policy's `repository` ([policy-format.md](policy-format.md)); a policy naming another is refused as not validly signed | needs a restart |
 | `listen` | no | string | `":8080"` | `host:port`, port 1 to 65535; host empty, an IP literal or `localhost` | needs a restart |
 | `signing_key_file` | no | string | (generated in data dir) | absolute path; `<path>.pub` must exist | needs a restart |
+| `signing_key_type` | no | string | `mldsa44-ed25519` | the type of key to generate, as `ssh-keygen -t` names it: `mldsa44-ed25519` (post-quantum) or `ed25519`. Only for a key that does not exist yet: an existing one is kept, whatever its type. Refused beside `signing_key_file` | needs a restart |
 | `trusted_proxies` | no | list of CIDR | `[]` | 0 to 64, valid CIDRs, no duplicates; each IPv4 prefix /8 or longer, each IPv6 prefix /16 or longer (an IPv4-mapped IPv6 prefix is judged as IPv4) | applied |
 | `tls` | no | mapping | | `cert_file`, `key_file`, both absolute paths | paths applied; adding or removing `tls` needs a restart |
 | `limits` | no | mapping | see below | positive integers ≤ 1,000,000 | applied |
@@ -61,8 +62,9 @@ Order, stopping at the first fatal:
    minter holding `<data>/serve.lock`: fatal, `"another minter is using the data directory"`
    (one minter per data directory; the lock is held until exit).
 5. Signing key: with `signing_key_file`, its mode has group or other bits, or its `.pub` is
-   missing or not one ed25519 public key: fatal. Without, `<data>/signing_key` missing: generate
-   with `ssh-keygen` and log `signing_key_generated` with public key and fingerprint; present but group or
+   missing or not one `ssh-ed25519` or `ssh-mldsa44-ed25519` public key: fatal. Without, `<data>/signing_key` missing: generate
+   one of `signing_key_type` with `ssh-keygen` (an `ssh-keygen` too old for the type, before OpenSSH 10.6: fatal,
+   never another type instead) and log `signing_key_generated` with public key and fingerprint; present but group or
    other readable: fatal.
 5a. With `tls`: `key_file`'s mode has group or other bits → fatal, naming the file and mode,
    before it is opened; the pair fails to load or does not match, or the certificate is not yet

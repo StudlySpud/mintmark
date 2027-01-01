@@ -91,7 +91,8 @@ its own message (`docs/operator-guide.md, "<runbook>"`).
 - A token: [Revoking a token](#revoking-a-token) (`token revoke --all` stops every token at once).
 - The minter's signing key, or its data directory or a backup of it:
   [Replacing the minter's signing key](#replacing-the-minters-signing-key).
-- A host's age key: [Rebuilding a host](#rebuilding-a-host), then rotate what it could read.
+- A host's age key: [Rebuilding a host](#rebuilding-a-host), then
+  [shut the old key out](#if-a-removed-key-may-have-leaked) and rotate what it could read, in that order.
 
 **Planned changes**
 
@@ -489,8 +490,8 @@ drops the acceptance and says so, so it can never pass that content later.
 not match the new rules, with a hint to run `mintmark rekey`.
 
 **How the hosts react:** the rebuilt host can decrypt with its new key once the change is
-deployed. The removed key can still decrypt the copies in Git history: if it was removed because
-it leaked, rotate the secrets it could read.
+deployed. The removed key can still decrypt the copies in Git history: if it may have leaked, go on
+with [the next section](#if-a-removed-key-may-have-leaked).
 
 **On the host:** a rebuilt host has no ledger. Set it up again as in
 [deploy hosts](install/deploy-host.md) (with Komodo, its *With Komodo* steps): pin the keys,
@@ -503,6 +504,35 @@ rotated, and a forbidden one that changed is refused as usual.
 interrupted between re-keying and re-sealing, `rekey` kept a copy of its old ciphertext in
 `~/.local/state/mintmark/pending/` and re-seals it only if nothing but the recipients changed;
 otherwise it stops, names the file, and asks you to check it and run `mintmark seal` on it.
+
+### If a removed key may have leaked
+
+This holds for any age key you remove from a file: a host's, an operator's or the master key's.
+Re-keying keeps each file's data key, the key its values are encrypted with. Whoever has the removed key and
+the repository can take the data key from an old copy in Git history, and with it open the sealed
+file as it is now and **any value you add later**. So the order matters: a new data key first, new
+values after.
+
+1. Commit the re-key.
+2. Give each **sealed** file that lost the key a new data key, and seal it again. `rekey` prints these
+   lines ready to paste, one for each file, for the repository's root:
+
+   ```bash
+   sops rotate -i --input-type dotenv --output-type dotenv hosts/app-host-01/.env.sops && mintmark seal hosts/app-host-01/.env.sops
+   ```
+
+   It needs an age identity that can decrypt the file, as `rekey` did. Values stay the same. Commit
+   the result.
+3. Only now change every value in those files: get a new one from whoever issued it (a vendor's
+   token, for example) and enter it with `mintmark edit`.
+4. Replace each **minted** secret with `mintmark mint --replace`. Its new file has a new data key, so
+   step 2 is not needed. A `rotation: forbidden` one needs
+   [an approval](#approving-a-forbidden-rotation), and its data re-encrypted first.
+
+**How to tell it worked:** `mintmark verify` passes, and `git log -p` on a sealed file shows its
+recipient lines and every encrypted value changed in step 2.
+
+If you lost the message, the commit that re-keyed shows which files lost the key: `git show --stat`.
 
 ## Updating the minter after a re-key
 
@@ -841,7 +871,8 @@ if your everyday age identity is lost.
 2. Add (or replace) it under the policy's `operator_recipients`, in every `.sops.yaml` rule, and
    in every inline host's recipients in the policy.
 3. Run `mintmark rekey`: it signs both files and re-keys every file of every host.
-4. Commit the result alone.
+4. Commit the result alone. If you replaced a master key that may have leaked, go on with
+   [If a removed key may have leaked](#if-a-removed-key-may-have-leaked).
 
 **How to tell it worked:** `SOPS_AGE_KEY_FILE=master.age sops decrypt --input-type dotenv
 --output-type dotenv <file> > /dev/null && echo decrypts` prints `decrypts` (without showing the
@@ -964,7 +995,14 @@ want a new one on schedule, or it may have been copied. The key is replaceable, 
 precious: losing it costs a re-pin, never a secret. **A copied key is different**: follow the
 steps below, but at step 3 remove its line rather than date it, and re-mint (see step 3).
 
-**You need:** your operator key, to merge the trust-file change.
+This is also how a minter set up before Mintmark 1.2.0 gets a post-quantum key: an upgrade never
+changes its key. Nothing requires it. Your operator key can stay as it is.
+
+**You need:** your operator key, to merge the trust-file change; and Mintmark 1.2.0 or later
+**everywhere a receipt is checked: CI and every deploy host first, then the minter**. A new key is
+post-quantum by default (`ssh-mldsa44-ed25519`), and an older `mintmark` refuses the line that trusts it,
+so CI and the hosts' deploys would stop. To keep Ed25519, set `signing_key_type: ed25519` in
+`mintmark.yaml` before step 1.
 
 1. **Give the minter a new key.** Stop it, move the old key aside, and start it: it generates a
    new one and logs `signing_key_generated` with the new public key and fingerprint.
@@ -988,8 +1026,11 @@ steps below, but at step 3 remove its line rather than date it, and re-mint (see
    runs as (it refuses a key that user cannot read, or that others can), and start it again:
 
    ```bash
-   ssh-keygen -q -t ed25519 -N "" -C mint-01 -f <signing_key_file>
+   ssh-keygen -q -t mldsa44-ed25519 -N "" -C mint-01 -f <signing_key_file>
    ```
+
+   That type needs OpenSSH 10.6 or later (`ssh -V`), which the minter's image has; `-t ed25519`
+   works everywhere.
 
 2. **Add the new line to `.mintmark/allowed_signers`**, keeping the old one for now, and merge
    it (a trust-file change, so CI asks for your review). Both lines carry the same name: the new
@@ -1184,6 +1225,10 @@ seal or approval unchanged, re-keyed for the new host; sealed files that are not
 re-sealed. It lists every file and its `rotation: forbidden` secrets. It refuses, changing
 nothing, a name the target host already has, a host missing from the policy or `.sops.yaml`, a
 target path that already holds a different file, or two files that would land on the same path.
+
+The old host's key can still open the old copies in Git history and, for a **sealed** file, through
+them the moved file too. If that key may have leaked, or the old host should not see later values, run
+the commands `move` prints: [If a removed key may have leaked](#if-a-removed-key-may-have-leaked).
 
 Commit the moved files together with the compose changes, in one commit. **CI** lists
 them as `moved`. **If it fails halfway:** run the same command again; it copies, re-keys,

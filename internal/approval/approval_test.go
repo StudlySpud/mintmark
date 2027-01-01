@@ -182,3 +182,16 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// TestMaxSize_64_HybridSignatureFits: an approval with the largest fields, for a file whose path
+// is 1,500 bytes, signed by a real ssh-keygen with a post-quantum key (issue #64), is within MaxSize.
+func TestMaxSize_64_HybridSignatureFits(t *testing.T) {
+	label := strings.Repeat("h", 63)
+	m := []byte("mintmark-accept/v1\npath: " + strings.Repeat("directory/", 150)[:1499] + "x\nfrom_sha256: " + from + "\nto_sha256: " + to +
+		"\nreason: " + strings.Repeat("\U0001F511", 200) + "\naccepted_by: " + label + "\naccepted_at: 2026-12-06T09:10:11Z\n")
+	data := append(append(m, '\n'), testkit.Sign(t, testkit.NewHybridKey(t, label).Private, m, Namespace, "")...)
+	if _, err := Parse(data); err != nil {
+		t.Errorf("an approval of %d bytes: %v", len(data), err)
+	}
+	t.Logf("%d of %d bytes", len(data), MaxSize)
+}

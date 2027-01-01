@@ -28,7 +28,7 @@ func fakeKeygen(t *testing.T, body string) {
 func TestGenerateKey_R2(t *testing.T) {
 	testkit.RequireTools(t)
 	key := filepath.Join(t.TempDir(), "signing_key")
-	if err := GenerateKey(context.Background(), key, "mint-01"); err != nil {
+	if err := GenerateKey(context.Background(), key, "ed25519", "mint-01"); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(key)
@@ -59,7 +59,7 @@ func TestGenerateKey_R2(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(key + ".pub")
-	if err := GenerateKey(context.Background(), key, "mint-01"); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if err := GenerateKey(context.Background(), key, "ed25519", "mint-01"); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("existing key: %v", err)
 	}
 	if after, _ := os.ReadFile(key + ".pub"); string(after) != string(before) {
@@ -124,7 +124,7 @@ func TestSignAs_KeyNeverOpenedHere(t *testing.T) {
 	if _, err := SignAs(context.Background(), key, "mintmark/v1", []byte("m")); err != nil {
 		t.Fatal(err)
 	}
-	_ = GenerateKey(context.Background(), key, "mint-01") // refused: it exists
+	_ = GenerateKey(context.Background(), key, "ed25519", "mint-01") // refused: it exists
 	if n := opens(); n != 0 {
 		t.Fatalf("the private key was opened %d times", n)
 	}
