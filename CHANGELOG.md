@@ -6,6 +6,8 @@ Notable changes to Mintmark, the software. Format:
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
 Upgrade CI, every deploy host and the minter as usual: existing keys and files keep working. A **new** minter now makes a key that Mintmark before 1.2.0 refuses, so upgrade CI and hosts before setting one up or replacing a minter's key.
 
 ### Added

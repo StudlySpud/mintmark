@@ -2,7 +2,7 @@
 
 **Created**: 2027-01-01
 
-**Status**: Built, not yet released
+**Status**: Released in v1.2.0
 
 **Input**: Two issues, to be released together as `v1.2.0`:
 
